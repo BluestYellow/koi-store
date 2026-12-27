@@ -68,14 +68,22 @@ if(BUILD_TESTING)
     add_executable(store-tests tests/tests.cpp)
     target_link_libraries(store-tests PRIVATE store)
     add_test(NAME engine COMMAND store-tests)
+    find_program(DBUS_RUN_SESSION dbus-run-session)
     find_program(FLATPAK_EXECUTABLE flatpak)
     if(FLATPAK_EXECUTABLE)
         add_executable(flatpak-tests tests/flatpak.cpp)
         target_link_libraries(flatpak-tests PRIVATE store)
-        add_test(NAME flatpak-lifecycle COMMAND flatpak-tests)
+        if(DBUS_RUN_SESSION AND NOT CMAKE_CROSSCOMPILING)
+            # Flatpak also connects to the system bus, absent in minimal CI containers.
+            # Keep both connections inside the disposable test session.
+            add_test(NAME flatpak-lifecycle COMMAND "${DBUS_RUN_SESSION}" -- sh -c
+                [=[export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" && exec "$1"]=]
+                flatpak-lifecycle "$<TARGET_FILE:flatpak-tests>")
+        else()
+            add_test(NAME flatpak-lifecycle COMMAND flatpak-tests)
+        endif()
         set_tests_properties(flatpak-lifecycle PROPERTIES TIMEOUT 60)
     endif()
-    find_program(DBUS_RUN_SESSION dbus-run-session)
     find_program(GDBUS gdbus)
     if(DBUS_RUN_SESSION AND GDBUS AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME activation COMMAND "${DBUS_RUN_SESSION}" -- sh
