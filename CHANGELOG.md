@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.17.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.17.2) - 2026-12-27
+
+- License Koi Store under BSD-3-Clause and include the license in the Debian package.
+- Publish an amd64 package for Cutefish on Debian 13 with a SHA-256 checksum.
+
+## Earlier development builds
+
 ### 0.17.1
 
 - Link to the public Koi Store repository from About and include the URL in copied details.

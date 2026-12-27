@@ -9,6 +9,16 @@ Koi Store is an independent software store for the [Cutefish desktop](https://cu
 
 [Light theme](screenshots/discover-light.png) · [Dark theme](screenshots/discover-dark.png) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md)
 
+## Install on Cutefish
+
+Download the [Debian package and SHA256SUMS](https://github.com/BluestYellow/koi-store/releases/tag/v0.17.2) into the same folder. The prebuilt package targets Debian 13 on amd64 and requires Cutefish Toolkit. Run these commands in the download folder. APT installs the package only if the checksum matches.
+
+```sh
+sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.17.2-1_amd64.deb
+```
+
+Open **Koi Store** from the launcher or run `koi-store` as your regular user.
+
 ## Review changes before installing
 
 Koi shows which Flatpak runtime an app needs and which dependencies APT plans to install or update. You can inspect Flatpak permissions, compare installation scopes, and [select individual updates](screenshots/review-updates.png).
@@ -59,7 +69,7 @@ cpack --config build/release/CPackConfig.cmake -G DEB -B build/packages
 cd build/packages
 sha256sum *.deb > SHA256SUMS
 sha256sum -c SHA256SUMS
-sudo apt install ./koi-store_0.17.1-1_amd64.deb
+sudo apt install ./koi-store_0.17.2-1_amd64.deb
 ```
 
 ## Feedback and contributions
@@ -74,4 +84,4 @@ I used Codex to assist in the development of Koi Store.
 
 ## License
 
-Koi Store does not yet have a project-wide license. The bundled [Cutefish surface blur protocol](src/protocols/cutefish-surface-blur-v1.xml) retains its [BSD 3-Clause license](src/protocols/LICENSE.cutefish-toolkit).
+Koi Store is licensed under the [BSD 3-Clause License](LICENSE). The bundled [Cutefish surface blur protocol](src/protocols/cutefish-surface-blur-v1.xml) retains its [BSD 3-Clause license](src/protocols/LICENSE.cutefish-toolkit).
