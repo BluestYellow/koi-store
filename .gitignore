@@ -1,0 +1,10 @@
+/build*/
+/out/
+/.cache/
+/.vscode/
+/.idea/
+*.user
+*.swp
+*.deb
+compile_commands.json
+CMakeUserPresets.json

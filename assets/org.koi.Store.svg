@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Koi Store</title>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#ebf1fa"/>
+    </linearGradient>
+    <linearGradient id="coral" x2=".25" y2="1">
+      <stop stop-color="#ff9863"/><stop offset="1" stop-color="#fc3657"/>
+    </linearGradient>
+    <linearGradient id="violet" x2=".6" y2="1">
+      <stop stop-color="#be92ff"/><stop offset="1" stop-color="#6635ed"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".3" y2="1">
+      <stop stop-color="#ffeb70"/><stop offset="1" stop-color="#ffa00b"/>
+    </linearGradient>
+    <linearGradient id="basket" x1=".2" y1="0" x2=".65" y2="1">
+      <stop stop-color="#14c6f4"/><stop offset=".58" stop-color="#0785f5"/><stop offset="1" stop-color="#1455dc"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#7ff4ff"/><stop offset="1" stop-color="#21b7fa"/>
+    </linearGradient>
+    <linearGradient id="koi" x2=".4" y2="1">
+      <stop stop-color="#ff9439"/><stop offset="1" stop-color="#ff481d"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="6" y="9" width="116" height="116" rx="33" fill="#233757" opacity=".09"/>
+  <rect x="8" y="10" width="112" height="114" rx="32" fill="#182d54" opacity=".15"/>
+  <rect x="8" y="7" width="112" height="114" rx="31" fill="#d1d9e4"/>
+  <rect x="8" y="6" width="112" height="113" rx="31" fill="url(#tile)" stroke="#132242" stroke-opacity=".07"/>
+  <rect x="9" y="7" width="110" height="111" rx="30" fill="none" stroke="#ffffff" stroke-width="2"/>
+
+  <!-- App tiles inside the basket -->
+  <rect x="20" y="43" width="88" height="22" rx="10" fill="#0957be"/>
+  <rect x="28" y="29" width="34" height="37" rx="8" transform="rotate(-17 45 47)" fill="url(#coral)"/>
+  <rect x="47" y="20" width="36" height="39" rx="9" transform="rotate(5 65 40)" fill="url(#violet)"/>
+  <rect x="71" y="31" width="30" height="32" rx="7" transform="rotate(19 86 47)" fill="url(#gold)"/>
+  <path d="M24 56H104L99 94Q97 108 83 108H45Q31 108 29 94Z" fill="#2156ba" opacity=".17"/>
+  <path d="M23 52H105L99 92Q97 105 84 105H44Q31 105 29 92Z" fill="#114dc5"/>
+  <path d="M23 51H105L99 90Q97 103 84 103H44Q31 103 29 90Z" fill="url(#basket)"/>
+  <rect x="20" y="47" width="88" height="12" rx="6" fill="#0c70d6" opacity=".45"/>
+  <rect x="20" y="46" width="88" height="11" rx="5.5" fill="url(#rim)"/>
+  <path d="M23 49Q24 47 27 47H101Q104 47 105 49" fill="none" stroke="#c5ffff" stroke-linecap="round"/>
+
+  <!-- A swimming koi curves across the front of the basket. -->
+  <path d="M54 80Q55 71 68 68L67 76ZM65 88Q67 96 79 94L75 85Z" fill="#c2f5ff"/>
+  <path d="M54 83Q44 90 36 82Q42 78 45 78Q39 72 41 62Q54 67 54 83Z" fill="#fff"/>
+  <path d="M51 78C65 81 66 59 88 62Q96 64 92 72C86 87 66 98 51 82Z" fill="#fff"/>
+  <path d="M76 64Q81 61 88 62Q94 63 93 68C87 72 83 67 81 73Q74 75 76 64Z" fill="url(#koi)"/>
+  <path d="M59 77C65 76 69 67 71 70C69 74 77 77 72 82C68 87 64 80 61 84Z" fill="url(#koi)"/>
+  <path d="M53 81Q46 74 47 66Q53 71 54 78L57 78L56 84Z" fill="#ff752b"/>
+  <circle cx="85" cy="73" r="2.4" fill="#122847"/>
+</svg>

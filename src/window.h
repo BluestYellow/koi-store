@@ -1,0 +1,153 @@
+#pragma once
+#include "design.h"
+#include "activity.h"
+#include "sources.h"
+#include "ratings.h"
+#include <QLineEdit>
+#include <QLabel>
+#include <QDateTime>
+#include <QProgressBar>
+#include <QListView>
+#include <QMainWindow>
+#include <QAbstractScrollArea>
+#include <QPointer>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QThreadPool>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <optional>
+
+class Window final : public QMainWindow {
+    Q_OBJECT
+public:
+    Window(bool smoke, const QString &localDeb, const QString &appId);
+    ~Window() override { listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
+    void activateStore(const QString &file,const QString &component);
+protected:
+    void closeEvent(QCloseEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+private Q_SLOTS:
+    void updateTheme();
+private:
+    using App = Store::App;
+    using Filter = Store::Filter;
+    using Action = Store::Action;
+    using Folder = Store::Folder;
+    template<class Work, class Finish>
+    void async(Work work, Finish finish, QThreadPool *workers = nullptr) {
+        (workers ? workers : &pool)->start([this, work, finish] {
+            auto value = work();
+            QMetaObject::invokeMethod(this, [finish, value = std::move(value)]() mutable {
+                finish(std::move(value));
+            });
+        });
+    }
+    void build();
+    void navigate(Filter next, const QString &topic = {});
+    struct Page {
+        Filter section;
+        QString query, key, collection;
+        int scroll;
+        Store::Deb local;
+    };
+    Page currentPage() const;
+    void rememberPage();
+    void travel(QList<Page> &from, QList<Page> &to);
+    void back();
+    void forward();
+    void restoreScroll(QAbstractScrollArea *area);
+    QList<Page> past, future;
+    QString query, collection;
+    QPointer<QAbstractScrollArea> scrollArea;
+    void render();
+    void discover(QVBoxLayout *body);
+    void requestRatings(bool refresh);
+    void loadVisibleListings();
+    void detail(QVBoxLayout *body, const App &app);
+    void inspectFolders(const App &app);
+    void showApp(App app, Store::Deb local = {}, bool remember = true);
+    void previewContent(QVBoxLayout *body, const App &app, const Store::PackageReview &review);
+    void loadImage();
+    void clearSelection();
+    void reload(bool refresh = false, bool updates = false, QString completion = {}, bool automatic = false);
+    void configureMonitor();
+    void scheduledCheck();
+    void finishScheduledCheck();
+    void updateOptions();
+    int autoMode = 0;
+    bool polling = false, nativeUpdates = false;
+    QTimer schedule;
+    QDateTime nextAttempt;
+    void buildFooter(QVBoxLayout *main);
+    void syncFooter();
+    void updateProgress(const Store::Progress &event);
+    void syncAction();
+    void busy(QString message, bool changing = false, const App *app = nullptr);
+    void notice(const QString &message, const QString &details = {});
+    void installFile(const QString &path);
+    void launch(const App &app);
+    void change(App app, Action action, Store::Deb deb = {});
+    void cleanup(const App &app);
+    QList<App> reviewUpdates(const QList<App> &updates);
+    void enqueue(const QList<Store::Job> &jobs);
+    void runNext();
+    void aboutDialog();
+    void activityDialog();
+    void manageSources();
+    void reviewFlatpakFile(Store::FlatpakFile file);
+    void sourcesDialog(const Store::Sources &available);
+    void notifyDesktop(const QString &summary, const QString &message);
+    Store::JobQueue queue;
+    std::stop_source cancelJob;
+    Store::ActivityLog log;
+    QList<QPair<Store::Job,QString>> failures;
+    QString logFile;
+    int successes = 0, errors = 0, cancellations = 0;
+    std::function<Store::Result(const Store::Job &)> simulateJob;
+    bool historySaved = true;
+    QStringList outcomes;
+    void verifyUi();
+    Design::Theme theme;
+    QThreadPool pool, previews, listingWorkers;
+    QTimer listingDelay, dailyRotation;
+    QSet<QString> fetching;
+    Store::Preview details;
+    Store::Deb reviewed;
+    QPixmap screenshot;
+    QPointer<QPushButton> imageButton;
+    int imageIndex = 0;
+    Store::Catalog catalog;
+    QSet<QString> completedUpdates;
+    QDateTime lastCheck;
+    bool restartNeeded = false;
+    std::optional<Store::Ratings> ratings;
+    Store::DiscoverPicks picks;
+    bool loadingRatings = false;
+    Filter section = Filter::Discover;
+    std::optional<App> selected;
+    QList<Folder> paths;
+    bool inspecting = false, loading = false, writing = false, checked = false;
+    bool smoke, darkPreview = false;
+    const bool integrated;
+    int generation = 0, scrollPosition = 0, sidebarWidth = 188;
+    QString pendingFile, pendingId;
+    QTimer debounce;
+    QLineEdit *search = nullptr;
+    QWidget *container = nullptr;
+    QWidget *installedTabs = nullptr;
+    QVBoxLayout *layout = nullptr;
+    QString statusMessage, statusDetails;
+    std::optional<App> activeApp;
+    Store::Progress activity;
+    QPointer<QPushButton> changeButton;
+    QWidget *footer = nullptr;
+    QLabel *status = nullptr, *activityIcon = nullptr, *stage = nullptr, *percent = nullptr, *rate = nullptr;
+    QProgressBar *progress = nullptr;
+    QPushButton *showDetails = nullptr, *dismiss = nullptr, *stopButton = nullptr;
+    QListView *list = nullptr;
+    Design::Model *model = nullptr;
+    QList<QPair<Filter,QPushButton *>> navigation;
+};

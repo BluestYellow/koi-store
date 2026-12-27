@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Koi Store Update Monitor
+Comment=Check for updates when enabled in Koi Store
+Exec=koi-store --background
+TryExec=koi-store
+Icon=org.koi.Store
+Terminal=false
+NoDisplay=true

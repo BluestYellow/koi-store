@@ -1,0 +1,120 @@
+#include "i18n.h"
+#include "window.h"
+#include "widgets.h"
+#include "controls.h"
+#include <QApplication>
+#include <QComboBox>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QSettings>
+
+using namespace Widgets;
+using namespace Store;
+
+void Window::activateStore(const QString &file,const QString &component) {
+    showNormal();
+    raise();
+    activateWindow();
+    if (!ratings) requestRatings(false);
+    listingDelay.start();
+    if (file.isEmpty() && component.isEmpty()) return;
+    if (loading) {
+        pendingFile = file;
+        pendingId = component;
+        return;
+    }
+    if (!file.isEmpty()) { installFile(file); return; }
+    for (int i = 0; i < catalog.apps.size(); ++i) {
+        const auto &app = catalog.apps.at(i);
+        if (app.isRuntime) continue;
+        if (app.id == component || app.componentId() == component) {
+            showApp(catalog.apps.at(catalog.preferred(i)));
+            return;
+        }
+    }
+    notice(Koi::tr("This application is not available in the current catalog."));
+}
+
+void Window::configureMonitor() {
+    if (smoke) return;
+    QSettings settings;
+    lastCheck = settings.value("updates/lastCheck").toDateTime();
+    autoMode = settings.value("updates/mode",0).toInt();
+    if (autoMode < 0 || autoMode > 2) autoMode = 0;
+    connect(&schedule,&QTimer::timeout,this,&Window::scheduledCheck);
+    schedule.start(60000);
+    QTimer::singleShot(15000,this,&Window::scheduledCheck);
+}
+
+void Window::updateOptions() {
+    QDialog dialog(this);
+    auto body = dialogBody(dialog,Koi::tr("Update Preferences"));
+    dialog.setFixedWidth(480);
+    auto preference = row(body);
+    preference->addWidget(label(Koi::tr("Automatic updates"),13,QFont::DemiBold));
+    preference->addStretch();
+    auto options = Controls::picker();
+    options->setAccessibleName(Koi::tr("Automatic updates"));
+    options->addItems({Koi::tr("Manual checks only"),Koi::tr("Notify me about available updates"),Koi::tr("Automatically update my Flatpak apps")});
+    options->setCurrentIndex(autoMode);
+    preference->addWidget(options);
+    body->addWidget(paragraph(Koi::tr("Automatic checks run every six hours from sign-in, including while the window is closed. Cutefish handles system update notifications when its update service is available."),false));
+    body->addWidget(paragraph(Koi::tr("Automatic installation applies to stable Flathub apps in your account and their dependencies. System installations, other remotes, APT, Homebrew, and changes to the reviewed permissions require manual review."),false));
+    auto buttons = row(body);
+    auto cancel = button(Koi::tr("Cancel"),"cancel");
+    auto save = button(Koi::tr("Save"),"action");
+    buttons->addWidget(cancel,1);
+    buttons->addWidget(save,1);
+    cancel->setDefault(true);
+    connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
+    connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
+    if (dialog.exec() != QDialog::Accepted || smoke) return;
+    autoMode = options->currentIndex();
+    QSettings().setValue("updates/mode",autoMode);
+    if (autoMode) QTimer::singleShot(1000,this,&Window::scheduledCheck);
+    render();
+}
+
+void Window::scheduledCheck() {
+    if (smoke || !autoMode || loading || polling || QApplication::activeModalWidget() ||
+        !checkDue(lastCheck,QDateTime::currentDateTime()) ||
+        (nextAttempt.isValid() && nextAttempt > QDateTime::currentDateTime())) return;
+    polling = true;
+    // Observe the session service without triggering a second system check.
+    auto request = QDBusMessage::createMethodCall("org.cutefish.Services",
+        "/org/cutefish/Services/SoftwareUpdate","org.freedesktop.DBus.Properties","Get");
+    request.setAutoStartService(false);
+    request << QString("org.cutefish.Services.SoftwareUpdate") << QString("state");
+    auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request,2500),this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher] {
+        QDBusPendingReply<QDBusVariant> result = *watcher;
+        watcher->deleteLater();
+        polling = false;
+        if (loading || !autoMode || QApplication::activeModalWidget()) return;
+        const auto state = result.isError() ? QString() : result.value().variant().toString();
+        if (!canCheckAlongsideDesktop(state)) return;
+        nativeUpdates = !state.isEmpty();
+        nextAttempt = QDateTime::currentDateTime().addSecs(3600);
+        reload(false,true,{},true);
+    });
+}
+
+void Window::finishScheduledCheck() {
+    if (!autoMode || smoke) return;
+    const auto pending = catalog.pendingUpdates();
+    QList<Job> jobs;
+    int manual = 0;
+    for (const auto &app : pending) {
+        if (nativeUpdates && app.source == Source::Apt) continue;
+        if (autoMode == 2 && automaticCandidate(app) && app.unchangedAccess)
+            jobs.emplaceBack(app,Action::Update);
+        else ++manual;
+    }
+    if (manual) notifyDesktop(Koi::tr("Updates available"),QString("%1 updates are ready to review in Koi Store.").arg(manual));
+    if (!jobs.isEmpty()) {
+        if (!QApplication::activeModalWidget()) enqueue(jobs);
+        else notifyDesktop(Koi::tr("Updates available"),"Review pending Flatpak updates in Koi Store.");
+    }
+}

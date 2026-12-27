@@ -1,0 +1,26 @@
+name: Linux
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins libapt-pkg-dev libappstream-dev libpackagekit-glib2-dev libflatpak-dev flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - name: Test as a desktop user
+        run: |
+          useradd --create-home tester
+          chown -R tester:tester build
+          runuser -u tester -- env HOME=/home/tester ctest --test-dir build --output-on-failure
+      - run: cd build && cpack -G DEB
+      - uses: actions/upload-artifact@v4
+        with:
+          name: koi-store-debian
+          path: build/*.deb

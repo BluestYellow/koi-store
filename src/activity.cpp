@@ -1,0 +1,265 @@
+#include "i18n.h"
+#include "window.h"
+#include "controls.h"
+#include "widgets.h"
+#include <QDialog>
+#include <QScrollArea>
+#include <QSignalBlocker>
+
+using namespace Widgets;
+
+QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
+    if (updates.isEmpty()) return {};
+    QDialog dialog(this);
+    auto body = dialogBody(dialog,Koi::tr("Review Updates"));
+    const int preferredHeight = 228 + qMin(5,int(updates.size())) * 72;
+    dialog.resize(qMin(780,width()-32),qMin(preferredHeight,height()-40));
+    auto heading = row(body);
+    auto summary = label({},14,QFont::DemiBold);
+    heading->addWidget(summary,1);
+    auto toggle = button(Koi::tr("Deselect All"),"text");
+    toggle->setObjectName("toggleSelection");
+    heading->addWidget(toggle);
+    auto area = new QScrollArea;
+    area->setAccessibleName(Koi::tr("Updates to apply"));
+    area->setWidgetResizable(true);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    Controls::useScrollBar(area);
+    auto sheet = new QWidget;
+    sheet->setObjectName("sheet");
+    auto stack = new QVBoxLayout(sheet);
+    stack->setContentsMargins(4,4,8,4);
+    auto rows = panel(stack);
+    rows->setSpacing(5);
+    QList<QCheckBox *> choices;
+    for (const auto &app : updates) {
+        const auto size = app.updateBytes < 0 ? Koi::tr("Size unknown") :
+            QLocale().formattedDataSize(app.updateBytes,1,QLocale::DataSizeSIFormat);
+        const auto identity = app.provider() + "  ·  " + (app.source == Store::Source::Flatpak ?
+            app.origin + "  ·  " + app.scope + "  ·  " + app.ref.section('/',2) : app.id) + "  " + app.arch;
+        const auto installed = app.version.isEmpty() ? Koi::tr("Unknown") : app.version;
+        if (!choices.isEmpty()) rows->addWidget(rule());
+        auto line = row(rows);
+        auto choice = Controls::checkBox(app.name);
+        choice->setObjectName("updateChoice");
+        choice->setAccessibleName(app.name);
+        choice->setAccessibleDescription(Koi::tr("%1. Installed %2. Available %3. Download %4.")
+                                         .arg(identity,installed,app.next,size));
+        choice->setToolTip(app.name);
+        choice->setMinimumWidth(0);
+        choice->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        choice->setChecked(true);
+        choices.append(choice);
+        line->addWidget(choice,1);
+        line->addWidget(label(size,12,QFont::Medium));
+        auto detail = row(rows,0);
+        detail->addSpacing(33);
+        detail->addWidget(paragraph(identity + "  ·  " + installed + "  →  " + app.next),1);
+    }
+    stack->addStretch();
+    area->setWidget(sheet);
+    body->addWidget(area,1);
+    body->addWidget(paragraph(Koi::tr("Estimates cover selected packages. Dependencies and cached files can change the download. Updates run in order. A failed update does not undo completed changes.")));
+    auto actions = row(body);
+    actions->addStretch();
+    auto cancel = button(Koi::tr("Cancel"),"cancel");
+    auto apply = button(Koi::tr("Update Selected"),"action");
+    actions->addWidget(cancel);
+    actions->addWidget(apply);
+    cancel->setDefault(true);
+    cancel->setFocus();
+    apply->setAutoDefault(false);
+    connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
+    connect(apply,&QPushButton::clicked,&dialog,&QDialog::accept);
+    QList<App> selection;
+    auto recalculate = [&] {
+        selection.clear();
+        for (int i = 0; i < updates.size(); ++i)
+            if (choices.at(i)->isChecked()) selection.append(updates.at(i));
+        summary->setText(QString("%1 selected  ·  %2").arg(selection.size()).arg(Store::updateSize(selection)));
+        const bool all = selection.size() == updates.size();
+        toggle->setText(all ? Koi::tr("Deselect All") : Koi::tr("Select All"));
+        apply->setText(all ? Koi::tr("Update All") : Koi::tr("Update Selected"));
+        apply->setEnabled(!selection.isEmpty());
+    };
+    for (auto choice : choices)
+        connect(choice,&QCheckBox::toggled,&dialog,recalculate);
+    connect(toggle,&QPushButton::clicked,&dialog,[&] {
+        const bool all = selection.size() != updates.size();
+        for (auto choice : choices) {
+            QSignalBlocker block(choice);
+            choice->setChecked(all);
+        }
+        recalculate();
+    });
+    recalculate();
+    return dialog.exec() == QDialog::Accepted ? selection : QList<App>{};
+}
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QJsonObject>
+
+void Window::notifyDesktop(const QString &summary, const QString &message) {
+    if (smoke) return;
+    auto call = QDBusMessage::createMethodCall("org.freedesktop.Notifications","/org/freedesktop/Notifications",
+                                               "org.freedesktop.Notifications","Notify");
+    call << QString("Koi Store") << uint(0) << QString("org.koi.Store") << summary
+         << message.toHtmlEscaped() << QStringList{} << QVariantMap{} << int(-1);
+    QDBusConnection::sessionBus().asyncCall(call);
+}
+
+void Window::enqueue(const QList<Store::Job> &jobs) {
+    if ((smoke && !simulateJob) || (loading && !queue.current) || jobs.isEmpty()) return;
+    for (const auto &job : jobs) {
+        if (completedUpdates.contains(job.app.updateId()) || !queue.enqueue(job)) continue;
+        failures.removeIf([&](const auto &failure) { return failure.first.app.updateId() == job.app.updateId(); });
+    }
+    syncAction();
+    runNext();
+}
+
+void Window::runNext() {
+    if ((smoke && !simulateJob) || queue.current) return;
+    if (!queue.startNext()) {
+        busy({});
+        QString summary = QString("%1 completed, %2 failed").arg(successes).arg(errors);
+        if (cancellations) summary += QString(", %1 canceled").arg(cancellations);
+        if (outcomes.size() == 1) summary = outcomes.first();
+        if (!historySaved) summary += " · Could not save history";
+        historySaved = true;
+        if (restartNeeded) summary += " · Restart required";
+        notifyDesktop(Koi::tr("Koi Store"),summary);
+        successes = errors = cancellations = 0;
+        outcomes.clear();
+        if (smoke) notice(summary);
+        else reload(false,false,summary);
+        return;
+    }
+    const auto job = *queue.current;
+    const auto prefix = job.action == Action::Install ? "Installing " :
+                        job.action == Action::Update ? "Updating " : "Removing ";
+    busy(prefix + job.app.name + "…",true,&job.app);
+    cancelJob = std::stop_source();
+    async([this,job,brew=catalog.brew,path=logFile,history=log,stop=cancelJob.get_token()] {
+        if (smoke) return std::make_pair(simulateJob(job),true);
+        const auto report = [this](const Store::Progress &event) {
+            QMetaObject::invokeMethod(this,[this,event] { updateProgress(event); },Qt::QueuedConnection);
+        };
+        auto result = job.action == Action::Remove ? Store::removeApp(job.app,brew,job.cleanup)
+            : Store::transact(job.app,job.action,brew,report,stop);
+        auto saved = history;
+        saved.append(job,result);
+        return std::make_pair(result,saved.save(path));
+    },[this,job](auto response) {
+        const auto &[result,saved] = response;
+        log.append(job,result);
+        queue.current.reset();
+        if (result.ok) {
+            ++successes;
+            completedUpdates.insert(job.app.updateId());
+            restartNeeded |= result.restart;
+            outcomes << (job.action == Action::Remove ? result.text : job.app.name +
+                (job.action == Action::Update ? " updated." : " installed."));
+        } else if (result.canceled) {
+            ++cancellations;
+            outcomes << job.app.name + " canceled.";
+        } else {
+            ++errors;
+            failures.prepend({job,result.text});
+            while (failures.size() > 50) failures.removeLast();
+            outcomes << job.verb() + " failed. Open Activity for details.";
+        }
+        historySaved &= saved;
+        runNext();
+    });
+}
+
+void Window::activityDialog() {
+    QDialog dialog(this);
+    auto body = dialogBody(dialog,Koi::tr("Activity"));
+    dialog.resize(qMin(700,width()-32),qMin(600,height()-48));
+    auto area = new QScrollArea;
+    area->setWidgetResizable(true);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    Controls::useScrollBar(area);
+    auto content = new QWidget;
+    content->setObjectName("sheet");
+    auto rows = new QVBoxLayout(content);
+    rows->setContentsMargins(4,4,4,4);
+    area->setWidget(content);
+    body->addWidget(area,1);
+    auto done = button(Koi::tr("Done"),"action");
+    connect(done,&QPushButton::clicked,&dialog,&QDialog::accept);
+    body->addWidget(done,0,Qt::AlignRight);
+    std::optional<Store::Job> retry;
+    auto progressText = paragraph({});
+    body->insertWidget(0,progressText);
+    auto version = QString();
+    auto refresh = [&] {
+        progressText->setVisible(queue.current.has_value());
+        progressText->setText(statusMessage + "  " + activity.stage +
+            (activity.percent < 0 ? "" : QString("  %1%").arg(activity.percent)));
+        const auto state = QString("%1/%2/%3/%4").arg(queue.pending.size()).arg(log.records.size())
+            .arg(failures.size()).arg(queue.current ? queue.current->app.key() : QString());
+        if (version == state) return;
+        version = state;
+        while (auto item = rows->takeAt(0)) {
+            if (item->widget()) { item->widget()->hide(); item->widget()->deleteLater(); }
+            delete item;
+        }
+        auto entry = [&](const QString &name,const QString &info) {
+            auto box = panel(rows);
+            auto line = row(box);
+            auto title = label(name,13,QFont::DemiBold);
+            title->setWordWrap(true);
+            line->addWidget(title,1);
+            box->addWidget(paragraph(info));
+            return line;
+        };
+        for (const auto &job : std::as_const(queue.pending)) {
+            auto line = entry(job.app.name,job.verb() + "  ·  Queued  ·  " + job.app.provider());
+            auto cancel = button(Koi::tr("Cancel"),"cancel");
+            line->addWidget(cancel);
+            connect(cancel,&QPushButton::clicked,&dialog,[this,key=job.app.updateId(),cancel] {
+                queue.cancel(key);
+                cancel->setEnabled(false);
+                syncAction();
+            });
+        }
+        for (const auto &[job,error] : std::as_const(failures)) {
+            auto line = entry(job.app.name,job.verb() + " failed  ·  " + error);
+            auto again = button(Koi::tr("Review and Retry"),"secondary");
+            again->setObjectName("retry");
+            line->addWidget(again);
+            connect(again,&QPushButton::clicked,&dialog,[&,job] { retry = job; dialog.accept(); });
+        }
+        rows->addWidget(label(Koi::tr("History"),15,QFont::DemiBold));
+        if (log.records.isEmpty()) rows->addWidget(paragraph(Koi::tr("Completed operations will appear here.")));
+        for (auto record : std::as_const(log.records)) {
+            auto o = record.toObject();
+            QStringList fields;
+            fields << QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime().toString("MMM d, yyyy h:mm AP");
+            for (auto key : {"source","scope","origin","arch","branch","version"})
+                if (!o[key].toString().isEmpty()) fields << o[key].toString();
+            if (o["action"] == "Update") fields << "→ " + o["next"].toString();
+            if (o["restart"].toBool()) fields << "Restart required";
+            entry(o["name"].toString() + "  ·  " + o["action"].toString() +
+                  (o["canceled"].toBool() ? " canceled" : o["success"].toBool() ? " completed" : " failed"),fields.join("  ·  "));
+        }
+        rows->addStretch();
+    };
+    QTimer timer;
+    connect(&timer,&QTimer::timeout,&dialog,refresh);
+    timer.start(300);
+    refresh();
+    dialog.exec();
+    if (!retry) return;
+    if (retry->file.staging) showApp(retry->app,retry->file);
+    else {
+        const int i = catalog.find(retry->app.key());
+        if (i < 0) { notice(Koi::tr("This package is no longer available. Refresh the catalog.")); return; }
+        showApp(catalog.apps.at(i));
+    }
+}

@@ -1,0 +1,648 @@
+#include "store.h"
+#include "activity.h"
+#include "sources.h"
+#include "removal.h"
+#include "ratings.h"
+#include "flathub.h"
+#include <QBuffer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
+#include <iostream>
+#include <stdexcept>
+
+using namespace Store;
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (0)
+
+static void put(const QString &path, const QByteArray &content) {
+    QFile f(path);
+    CHECK(f.open(QIODevice::WriteOnly));
+    CHECK(f.write(content) == content.size());
+}
+
+static void verifyPreviews() {
+    const auto data = controlFields("Package: example\nArchitecture: amd64\nVersion: 3.1\n"
+        "Description-en: A utility\n First line\n continued\n .\n Next paragraph\n"
+        "Installed-Size: 2500\nSize: 1500000\nPre-Depends: main\nDepends: liba,\n libb | libc\n"
+        "Homepage: file:///tmp/unsafe\n\nPackage: wrong\n");
+    const auto p = debianPreview(data);
+    CHECK(data.value("Package") == "example");
+    CHECK(p.about == "First line continued\nNext paragraph");
+    CHECK(p.summary == "A utility" && p.version == "3.1");
+    CHECK(p.installedSize.simplified() == "2.6 MB" && p.downloadSize.simplified() == "1.5 MB");
+    CHECK(p.dependencies == "main, liba, libb | libc" && p.homepage.isEmpty());
+    CHECK(debianPreview({{"Installed-Size","-1"}}).installedSize.isEmpty());
+
+    App app;
+    app.id = data.value("Package");
+    app.arch = data.value("Architecture");
+    app.version = data.value("Version");
+    auto candidate = p;
+    candidate.plan.checked = true;
+    candidate.plan.additional = {"liba"};
+    candidate.plan.downloadTotal = "3.2 MB";
+    const auto apt = candidate.review(app);
+    CHECK(apt.facts.contains({"Version",app.version}) && apt.facts.contains({"Architecture",app.arch}));
+    CHECK(!apt.facts.contains({"Est. download","3.2 MB"}) && apt.facts.contains({"Package size",p.downloadSize}));
+    CHECK(candidate.installation(app).download == "3.2 MB");
+    CHECK(candidate.installation(app).caution.isEmpty() && apt.technical.contains({"Package ID",app.id}));
+    app.source = Source::File;
+    const auto file = candidate.review(app,QString(64,'b'));
+    CHECK(file.facts.contains({"File size",p.downloadSize}) && file.facts.contains({"Version",app.version}));
+    CHECK(!candidate.installation(app).caution.isEmpty() && file.technical.contains({"SHA-256",QString(64,'b')}));
+    CHECK(candidate.canInstall());
+    candidate.plan.blocked = "Unsafe plan";
+    CHECK(!candidate.canInstall());
+    app.source = Source::Apt;
+    app.installed = true;
+    auto installed = p.review(app);
+    CHECK(installed.facts.contains({"Installed",app.version}) && !installed.facts.contains({"Download",p.downloadSize}));
+
+    Preview download;
+    download.downloadSize = "5.5 MB";
+    download.runtime = {"GNOME Platform 51","435.0 MB","1.1 GB"};
+    CHECK(download.estimatedDownload().simplified() == "440.5 MB");
+    App flatpak;
+    flatpak.source = Source::Flatpak;
+    flatpak.id = "org.example.Editor";
+    flatpak.arch = "x86_64";
+    flatpak.scope = "system";
+    flatpak.origin = "flathub";
+    download.summary = "Text editor";
+    download.license = "MIT";
+    const auto page = download.review(flatpak);
+    const auto confirmation = download.installation(flatpak);
+    CHECK(page.summary == download.summary && page.facts.contains({"License","MIT"}));
+    CHECK(!page.source.contains("all users",Qt::CaseInsensitive) && confirmation.scope.contains("all users"));
+    CHECK(page.facts.contains({"App download","5.5 MB"}) && !page.facts.contains({"Est. download",confirmation.download}));
+    CHECK(!confirmation.caution.isEmpty());
+    CHECK(confirmation.download.simplified() == "440.5 MB");
+    CHECK(confirmation.note.contains("GNOME Platform 51") && confirmation.note.contains("435.0 MB"));
+    CHECK(page.facts.contains({"Architecture",flatpak.arch}));
+    download.runtime.downloadSize = "500 kB";
+    CHECK(download.estimatedDownload().simplified() == "6.0 MB");
+    download.downloadSize = "185 bytes";
+    download.runtime.downloadSize = "1 byte";
+    CHECK(download.estimatedDownload().simplified() == "186 bytes");
+    download.runtime.downloadSize = "unknown";
+    CHECK(download.estimatedDownload().isEmpty());
+    download.runtime.installed = true;
+    CHECK(download.estimatedDownload() == download.downloadSize);
+    CHECK(download.installation(flatpak).note.isEmpty());
+    download.runtime.installed = false;
+    download.runtime.downloadSize = "435.0 MB";
+    download.downloadSize.clear();
+    CHECK(download.estimatedDownload().isEmpty());
+
+    Preview project;
+    const auto json = R"({
+        "id":"org.example.App", "summary":"Text utility", "developer_name":"Example",
+        "description":"<p>Write documents.</p>", "project_license":"MIT",
+        "urls":{"homepage":"https://example.org/"},
+        "metadata":{"flathub::verification::verified":true},
+        "content_rating_details":{"en_US":{"minimumAge":3,"contentRatingSystem":"ESRB"}},
+        "screenshots":[{"sizes":[{"width":"624","src":"https://dl.flathub.org/media/app.png"},
+            {"width":"900","src":"https://dl.flathub.org.evil.example/media/app.png"}]}],
+        "releases":[{"version":"3.0","type":"development"},{"version":"2.0","type":"stable",
+                     "timestamp":"1704067200","description":"<p>Faster search.</p>"}]})";
+    CHECK(!applyFlathub(project,"different",json) && project.summary.isEmpty());
+    CHECK(applyFlathub(project,"org.example.App",json));
+    CHECK(project.age == "3+ (ESRB)");
+    CHECK(project.verified && project.about == "Write documents." && project.license == "MIT");
+    CHECK(project.version.isEmpty() && project.release == "2.0" && project.date == "Jan 1, 2024");
+    CHECK(project.notes == "Faster search." && project.images.size() == 1);
+    CHECK(project.images.front().host() == "dl.flathub.org" && project.homepage.host() == "example.org");
+    CHECK(fetchCatalogData(QUrl("file:///tmp/unsafe")).isEmpty());
+    CHECK(fetchCatalogData(QUrl("https://example.org/media/outside.png")).isEmpty());
+    const auto metadata = "[Application]\nname=org.example.App\n[Context]\n"
+        "shared=network;ipc;\nsockets=cups;\nfilesystems=!host;home:ro;xdg-download;xdg-music:ro;\n"
+        "[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n";
+    const auto delta = permissionDiff("org.example.App",metadata,
+        "[Application]\nname=org.example.App\n[Context]\nsockets=pulseaudio;\n");
+    CHECK(delta.contains("Added") && delta.contains("pulseaudio") && delta.contains("Removed"));
+    CHECK(permissionDiff("bad",metadata,metadata).contains("unavailable"));
+    CHECK(permissionDiff("org.example.App",metadata,metadata).startsWith("No changes"));
+    readPermissions(project,"different",metadata);
+    CHECK(project.permissions.isEmpty());
+    readPermissions(project,"org.example.App",metadata);
+    CHECK(project.access.contains("Network") && project.access.contains("Printing"));
+    CHECK(project.files.contains("Read your home folder") && !project.files.contains("Read and change host files"));
+    CHECK(project.files.contains("Music folder (read only)"));
+    CHECK(project.systemAccess.contains("Run commands outside the sandbox"));
+    CHECK(!project.installation(flatpak).caution.isEmpty());
+    Preview player;
+    readPermissions(player,"org.example.App","[Application]\nname=org.example.App\n[Context]\nsockets=pulseaudio;\n");
+    CHECK(player.installation(flatpak).caution.isEmpty() && player.access.contains("Audio and microphone"));
+}
+
+static void verifyFlathub(const QString &cache) {
+    const auto remotes = flathubRemotes("flathub\thttps://example.org/repo/\n"
+        "alias\thttps://dl.flathub.org/repo/\nlegacy\thttps://flathub.org/repo\n"
+        "other\thttps://dl.flathub.org.example.com/repo/\nbeta\thttps://flathub.org/beta-repo/");
+    CHECK(remotes.size() == 2 && remotes.contains("alias") && remotes.contains("legacy"));
+    const auto dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/flathub";
+    CHECK(dir.startsWith(cache + "/") && QDir().mkpath(dir));
+    const QString id = "org.example.Editor";
+    const auto path = dir + "/" + id + ".json";
+    CHECK(loadFlathubListing(id,true).icon.isNull());
+    QBuffer buffer;
+    QImage icon(64,64,QImage::Format_ARGB32);
+    icon.fill(Qt::blue);
+    CHECK(buffer.open(QIODevice::WriteOnly) && icon.save(&buffer,"PNG"));
+    QJsonObject record{{"id","wrong"},{"summary","Edit  documents"},{"png",QString::fromLatin1(buffer.data().toBase64())}};
+    put(path,QJsonDocument(record).toJson());
+    CHECK(loadFlathubListing(id,true).summary.isEmpty());
+    record["id"] = id;
+    put(path,QJsonDocument(record).toJson());
+    const auto cached = loadFlathubListing(id,true);
+    CHECK(cached.summary == "Edit documents" && cached.icon.size() == QSize(64,64));
+    CHECK(cached.icon.pixelColor(0,0) == Qt::blue);
+    record["png"] = "not a PNG";
+    put(path,QJsonDocument(record).toJson());
+    CHECK(loadFlathubListing(id,true).icon.isNull());
+    CHECK(loadFlathubListing("../unsafe",true).summary.isEmpty());
+}
+
+static void verifyRatings(const QString &cache) {
+    const auto json = R"({
+        "org.example.Editor":{"star1":0,"star2":0,"star3":1,"star4":0,"star5":9,"total":10},
+        "org.example.Editor.desktop":{"star1":0,"star2":0,"star3":0,"star4":0,"star5":80,"total":80},
+        "invalid":{"star1":-1,"star2":0,"star3":0,"star4":0,"star5":11,"total":10},
+        "inconsistent":{"star1":0,"star2":0,"star3":0,"star4":0,"star5":10,"total":15}
+    })";
+    CHECK(parseRatings("bad json").isEmpty());
+    auto ratings = parseRatings(json);
+    CHECK(ratings.size() == 2);
+    CHECK(ratings.value("org.example.Editor").distribution[4] == 9);
+    const auto comments = reviewText(R"([{"app_id":"app","version":"1.2","description":"Helpful","rating":80},
+        {"app_id":"other","description":"Unrelated","rating":100},{"rating":0,"description":"Invalid"}])","app");
+    CHECK(comments.contains("1.2") && comments.contains("Helpful") && comments.contains("4.0"));
+    CHECK(!comments.contains("Unrelated") && !comments.contains("Invalid"));
+    CHECK(reviewText("bad data","app").contains("unavailable"));
+    CHECK(fetchCatalogData(QUrl("https://odrs.gnome.org/1.0/reviews/api/ratings?app=example")).isEmpty());
+    const auto dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    CHECK(dir.startsWith(cache + "/") && QDir().mkpath(dir));
+    CHECK(loadRatings(false,true).isEmpty());
+    put(dir + "/ratings.json",json);
+    CHECK(loadRatings(false,true).size() == 2);
+
+    Catalog catalog;
+    auto add = [&](const QString &id) -> App & {
+        App app;
+        app.id = app.name = id;
+        app.graphical = true;
+        app.source = Source::Flatpak;
+        app.ref = id + "/x86_64/stable";
+        app.toolkit = Toolkit::Qt6;
+        catalog.apps.append(app);
+        return catalog.apps.last();
+    };
+    add("org.example.Editor").scope = "user";
+    add("org.example.Editor").scope = "system";
+    auto &deb = add("editor");
+    deb.source = Source::Apt;
+    deb.listing = std::make_shared<Listing>();
+    deb.listing->component = "org.example.Editor.desktop";
+    auto &other = add("viewer");
+    other.source = Source::Apt;
+    other.listing = std::make_shared<Listing>();
+    other.listing->component = "org.example.Viewer";
+    ratings.insert("org.example.Viewer.desktop",{4.8,50});
+    auto &launcher = add("toolkit");
+    launcher.source = Source::Apt;
+    launcher.desktop = "/usr/share/applications/org.example.Low.desktop";
+    launcher.installed = true;
+    ratings.insert("org.example.Low",{4.5,300});
+    add("New"); ratings.insert("New",{5,9});
+    add("Gtk").toolkit = Toolkit::Gtk4;
+    add("Tool").graphical = false;
+    add("Beta").ref = "Beta/x86_64/beta";
+    add("Unrated");
+    for (auto id : {"Gtk","Tool","Beta"}) ratings.insert(id,{5,100});
+    sortCatalog(catalog);
+    const QDate day(2026,12,31);
+    const auto empty = discoverQt6(catalog,{},day);
+    CHECK(empty.top.isEmpty() && empty.daily.isEmpty());
+    const auto picks = discoverQt6(catalog,ratings,day);
+    CHECK(picks.top.size() == 1 && catalog.apps.at(picks.top[0].index).id == "toolkit");
+    CHECK(picks.daily.size() == 2 && catalog.apps.at(picks.daily[0].index).id == "viewer");
+    CHECK(catalog.apps.at(picks.daily[1].index).id == "org.example.Editor");
+    CHECK(picks.daily[1].rating.count == 10 && picks.daily[1].rating.average == 4.8);
+
+    add("Below"); ratings.insert("Below",{3.99,500});
+    for (int i = 0; i < 9; ++i) {
+        auto id = QString::number(i);
+        add(id);
+        ratings.insert(id,{4.0,i < 4 ? 100 : 99});
+    }
+    sortCatalog(catalog);
+    const auto today = discoverQt6(catalog,ratings,day);
+    const auto again = discoverQt6(catalog,ratings,day);
+    const auto tomorrow = discoverQt6(catalog,ratings,day.addDays(1));
+    auto indices = [](const QList<RatedApp> &entries) {
+        QList<int> result;
+        for (const auto &entry : entries) result.append(entry.index);
+        return result;
+    };
+    CHECK(today.top.size() == 4 && today.daily.size() == 4 && tomorrow.daily.size() == 4);
+    CHECK(indices(today.top) == indices(tomorrow.top));
+    CHECK(indices(today.daily) == indices(again.daily));
+    QSet<int> unique;
+    for (const auto &app : today.top) {
+        CHECK(app.rating.count >= 100 && app.rating.average >= 4.0);
+        unique.insert(app.index);
+    }
+    for (const auto &app : today.daily + tomorrow.daily) {
+        CHECK(app.rating.count >= 10 && app.rating.average >= 4.0);
+        unique.insert(app.index);
+    }
+    CHECK(unique.size() == 12);
+}
+
+static void verifySources() {
+    CHECK(appstreamId("appstream://org.example.App.desktop") == "org.example.App");
+    CHECK(appstreamId("appstream:org.example.App") == "org.example.App");
+    CHECK(appstreamId("appstream://--remove").isEmpty());
+    CHECK(appstreamId("appstream://evil/../../x").isEmpty());
+    Remote repo{"user","sample","https://example.org/apps.flatpakrepo"};
+    CHECK(sourceArgs(repo,RemoteAction::Add).contains("--from"));
+    CHECK(!sourceArgs(repo,RemoteAction::Remove).contains("--force"));
+    CHECK(sourceArgs(repo,RemoteAction::Disable).contains("--user"));
+    repo.name = "--unsafe";
+    CHECK(sourceArgs(repo,RemoteAction::Remove).isEmpty());
+    CHECK(!httpsSource("https://secret:password@example.org/repo"));
+    QTemporaryDir config;
+    put(config.filePath("sources.list"),"deb [signed-by=/etc/key] https://reader:secret@example.org/debian stable main\n");
+    const auto ref = config.filePath("sample.flatpakref");
+    put(ref,"[Flatpak Ref]\nName=org.example.Editor\nBranch=beta\nUrl=https://example.org/repo\n");
+    auto selected = inspectFlatpak(ref);
+    CHECK(selected.error.isEmpty() && selected.ref.endsWith("/beta") && selected.path != ref);
+    CHECK(flatpakFileArgs(selected,"user").contains("--from"));
+    CHECK(flatpakFileArgs(selected,"wrong").isEmpty());
+    put(ref,"[Flatpak Ref]\nName=org.example.Editor\nUrl=file:///outside\n");
+    CHECK(!inspectFlatpak(ref).error.isEmpty());
+    const auto file = config.filePath("sample.flatpakrepo");
+    put(file,"[Flatpak Repo]\nUrl=https://example.org/repo\nGPGKey=sample\n");
+    auto source = inspectFlatpak(file);
+    CHECK(source.error.isEmpty() && flatpakFileArgs(source,"system").first() == "remote-add");
+    auto urls = aptSources(config.path());
+    CHECK(urls.size() == 1 && urls.first().contains("stable") && !urls.first().contains("secret"));
+    App deb;
+    deb.id = "editor";
+    deb.graphical = true;
+    deb.name = "Editor";
+    deb.listing = std::make_shared<Listing>();
+    deb.listing->component = "org.example.Editor.desktop";
+    App user;
+    user.source = Source::Flatpak;
+    user.scope = "user";
+    user.id = "org.example.Editor";
+    user.graphical = true;
+    user.origin = "public";
+    user.arch = "aarch64";
+    user.ref = user.id + "/aarch64/stable";
+    App system = user, beta = user, unrelated = deb;
+    system.scope = "system";
+    beta.origin = "beta";
+    beta.ref = user.id + "/aarch64/beta";
+    unrelated.desktop = "/usr/share/applications/other.desktop";
+    Catalog c;
+    c.apps = {deb,user,system,beta,unrelated};
+    CHECK(c.search(Filter::AllApps, {}) == QList<int>({1,4}));
+    CHECK(c.search(Filter::Flatpak, {}).size() == 3);
+    CHECK(c.alternatives(deb) == QList<int>({0,1,2,3}));
+    c.preferredChannel = "apt";
+    CHECK(c.preferred(1) == 0);
+    c.apps[2].installed = true;
+    CHECK(c.search(Filter::Discover, "org.example.Editor") == QList<int>({2}));
+    QTemporaryDir fixture;
+    const auto xml = fixture.filePath("catalog.xml");
+    put(xml,R"xml(<components version="1.0" origin="public">
+      <component type="desktop-application">
+        <id>org.example.Editor</id><name>Editor</name><summary>Draw</summary>
+        <bundle type="flatpak">app/org.example.Editor/aarch64/stable</bundle>
+        <categories><category>Graphics</category></categories>
+        <keywords><keyword>painting</keyword></keywords>
+        <releases><release version="2" date="2026-10-10"/><release version="1" date="2026-02-02"/></releases>
+      </component>
+      <component type="addon"><id>org.example.Editor.Paint</id>
+        <name>Paint tools</name><summary>Extra brushes</summary><extends>org.example.Editor</extends>
+        <bundle type="flatpak">runtime/org.example.Editor.Paint/aarch64/stable</bundle>
+      </component>
+    </components>)xml");
+    readFlatpakMetadata(c,xml,"system","public");
+    CHECK(c.warnings.isEmpty() && c.apps[2].listing && !c.apps[1].listing);
+    auto plugins = c.addons(system);
+    CHECK(plugins.size() == 1 && c.addons(user).isEmpty() && c.addons(beta).isEmpty());
+    auto plugin = c.apps.at(plugins.first());
+    CHECK(plugin.isRuntime && plugin.origin == "public" && plugin.scope == "system");
+    CHECK(flatpakArgs(plugin,Action::Install).last() == "runtime/org.example.Editor.Paint/aarch64/stable");
+    const QDate date(2026,11,1);
+    CHECK(browse(c,{},"Graphics & Photography","painting",date) == QList<int>({2}));
+    CHECK(browse(c,{},"Development","",date).isEmpty());
+    CHECK(browse(c,{},"Recently Updated","",date) == QList<int>({2}));
+    CHECK(browse(c,{},"New Releases","",date) == QList<int>({2}));
+    CHECK(browse(c,{},"New Releases","",date.addYears(1)).isEmpty());
+    CHECK(browse(c,{{user.id,{4,60}}},"Popular Apps","",date) == QList<int>({2}));
+    CHECK(c.find(beta.key()) == 3 && c.find(user.key()) == 1);
+    CHECK(flatpakArgs(c.apps.at(3),Action::Install).last() == "app/" + beta.ref);
+}
+
+static void verifyUpdates() {
+    App runtime;
+    runtime.source = Source::Flatpak;
+    runtime.id = "org.example.Platform";
+    runtime.arch = "x86_64";
+    runtime.scope = "user";
+    runtime.origin = "public";
+    runtime.ref = runtime.id + "/x86_64/1";
+    runtime.installed = runtime.isRuntime = true;
+    runtime.next = "2";
+    runtime.updateBytes = 1200;
+    CHECK(flatpakArgs(runtime,Action::Update).last() == "runtime/" + runtime.ref);
+    CHECK(flatpakArgs(runtime,Action::Remove).isEmpty());
+    App app = runtime;
+    app.isRuntime = false;
+    CHECK(runtime.key() != app.key());
+    CHECK(!automaticCandidate(app));
+    auto trusted = app;
+    trusted.flathub = true;
+    trusted.ref = trusted.id + "/x86_64/stable";
+    CHECK(automaticCandidate(trusted));
+    trusted.revision = QString(64,'a');
+    CHECK(flatpakArgs(trusted,Action::Update).contains("--commit=" + trusted.revision));
+    trusted.revision = "--override";
+    CHECK(flatpakArgs(trusted,Action::Update).isEmpty());
+    trusted.scope = "system";
+    CHECK(!automaticCandidate(trusted));
+    const auto now = QDateTime::currentDateTime();
+    CHECK(checkDue({},now) && !checkDue(now.addSecs(-3600),now) && checkDue(now.addSecs(-21600),now));
+    CHECK(canCheckAlongsideDesktop("idle") && !canCheckAlongsideDesktop("installing"));
+    JobQueue queue;
+    CHECK(queue.enqueue({app,Action::Update}));
+    CHECK(!queue.enqueue({app,Action::Update}));
+    CHECK(queue.enqueue({runtime,Action::Update}));
+    CHECK(queue.startNext() && !queue.startNext());
+    CHECK(!queue.cancel(app.updateId()) && queue.cancel(runtime.updateId()));
+    ActivityLog log;
+    QTemporaryDir isolated;
+    CHECK(isolated.isValid());
+    const auto path = isolated.filePath("log.json");
+    for (int i = 0; i < 110; ++i) log.append(*queue.current,{false,"private text"});
+    CHECK(log.save(path));
+    auto loaded = ActivityLog::load(path);
+    CHECK(loaded.records.size() == 100);
+    CHECK(!QJsonDocument(loaded.records).toJson().contains("private text"));
+    CHECK(loaded.records.first().toObject()["scope"].toString() == app.scope);
+    App launcher;
+    launcher.id = "sample";
+    launcher.installed = true;
+    launcher.next = "3";
+    App second = launcher;
+    second.desktop = "app.desktop";
+    Catalog previous;
+    previous.apps = {runtime,app,launcher,second};
+    CHECK(previous.pendingUpdates().size() == 3);
+    CHECK(updateSize(previous.pendingUpdates()).contains("1 unknown"));
+    Catalog fresh = previous;
+    fresh.apps[0].next.clear();
+    fresh.apps[1].next.clear();
+    fresh.retainUpdates(previous,false,{},{app.updateId()});
+    CHECK(fresh.apps[0].next == "2" && fresh.apps[1].next.isEmpty());
+    fresh.apps[0].next.clear();
+    fresh.retainUpdates(previous,true,Source::Flatpak,{});
+    CHECK(fresh.apps[0].next.isEmpty());
+    fresh.apps[0].origin = "other";
+    fresh.retainUpdates(previous,false,{},{});
+    CHECK(fresh.apps[0].next.isEmpty());
+}
+
+static void verify() {
+    verifyUpdates();
+    verifySources();
+    verifyPreviews();
+    CHECK(dependencyToolkit("libqt6core6t64") == Toolkit::Qt6);
+    CHECK(dependencyToolkit("libqt5gui5") == Toolkit::Qt5);
+    CHECK(dependencyToolkit("libgtk-4-1") == Toolkit::Gtk4);
+    CHECK(dependencyToolkit("libgtk-3-0t64") == Toolkit::Gtk3);
+    CHECK(runtimeToolkit("org.kde.Platform/x86_64/5.15-24.08") == Toolkit::Qt5);
+    CHECK(runtimeToolkit("org.kde.Platform/x86_64/6.10") == Toolkit::Qt6);
+    CHECK(runtimeToolkit("org.gnome.Platform/x86_64/48") == Toolkit::Gtk4);
+    CHECK(runtimeToolkit("") == Toolkit::Other);
+    CHECK(!validId("../escape") && !validId("--system") && !validId("oops;whoami"));
+    Catalog ranked;
+    for (const auto toolkit : {Toolkit::Gtk3,Toolkit::Other,Toolkit::Qt5,Toolkit::Gtk4,Toolkit::Qt6}) {
+        App sample;
+        sample.name = sample.id = QString::number(int(toolkit)) + "-sample";
+        sample.graphical = true;
+        sample.toolkit = toolkit;
+        ranked.apps.append(sample);
+    }
+    sortCatalog(ranked);
+    for (int i = 0; i < 5; ++i) CHECK(int(ranked.apps[i].toolkit) == i);
+    CHECK(ranked.search(Filter::AllApps,"SAMPLE").size() == 5);
+    CHECK(ranked.search(Filter::Installed,{}).isEmpty());
+    App a;
+    a.source = Source::Flatpak;
+    a.id = "org.example.App";
+    a.arch = "x86_64";
+    a.scope = "user";
+    a.ref = a.id + "/x86_64/beta";
+    a.origin = "testing";
+    a.installed = true;
+    QList<Progress> events;
+    const auto line = flatpakProgress(a,[&](const Progress &event) { events << event; });
+    line("1.\t   \torg.gnome.Platform\t51\ti\tfixture\t< 435 MB");
+    line("2.\t   \torg.example.App\tbeta\ti\tfixture\t< 5 MB");
+    line("Unrelated output 99%");
+    line("Installing 3/2… 50%");
+    CHECK(events.isEmpty());
+    line("Installing 1/2… ████████████▌   63%  4.2\u00a0MB/s  00:12");
+    CHECK(events.last().stage == "GNOME Platform 51 (1 of 2)" && events.last().percent == 63 &&
+          events.last().rate == "4.2 MB/s");
+    line("Installing 2/2…");
+    CHECK(events.last().stage == "Application (2 of 2)" && events.last().percent == -1 && events.last().rate.isEmpty());
+    line("Installing 2/2… 0%  0 bytes/s");
+    CHECK(events.last().percent == 0 && events.last().rate.isEmpty());
+    line("Updating…   101%");
+    CHECK(events.last().percent == -1);
+    line("Updating…   100%");
+    CHECK(events.last().percent == 100);
+    CHECK(flatpakArgs(a, Action::Install).endsWith("app/" + a.ref));
+    CHECK(flatpakArgs(a, Action::Install).contains("testing"));
+    CHECK(flatpakArgs(a, Action::Remove).contains("--user"));
+    CHECK(!flatpakArgs(a, Action::Remove).contains("--delete-data"));
+    CHECK(flatpakArgs(a, Action::Remove).contains("--no-related"));
+    for (auto source : {Source::Apt,Source::File,Source::Brew,Source::Desktop}) {
+        auto unmanaged = a;
+        unmanaged.source = source;
+        const auto review = reviewRemoval(unmanaged);
+        CHECK(!review.available() && review.folder.isEmpty() && review.fingerprint.isEmpty());
+        CHECK((review.scope == RemovalReview::Scope::PackageOnly) == (source == Source::Apt || source == Source::Brew));
+        if (source == Source::Apt) CHECK(review.reason.contains("APT"));
+        if (source == Source::Brew) CHECK(review.reason.contains("Homebrew"));
+        CHECK(!removeApp(unmanaged,{},RemovalReview{"/tmp",{},"fake"}).ok);
+    }
+    auto other = a;
+    other.scope = "system";
+    CHECK(a.key() != other.key());
+    other.ref = "org.example.App/x86_64/../test";
+    CHECK(flatpakArgs(other, Action::Update).isEmpty());
+    other.source = Source::Desktop;
+    CHECK(!transact(other, Action::Remove, {}).ok);
+    other.source = Source::Apt;
+    other.protectedPackage = true;
+    CHECK(!changeDebian(other, Action::Remove, true).ok);
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    auto home = temp.path();
+    qputenv("HOME", home.toUtf8());
+    qputenv("XDG_CACHE_HOME", (home + "/.cache").toUtf8());
+    verifyRatings(home + "/.cache");
+    verifyFlathub(home + "/.cache");
+    auto base = home + "/.var/app/" + a.id;
+    CHECK(QDir().mkpath(base + "/cache/nested"));
+    CHECK(QDir().mkpath(base + "/tmp"));
+    CHECK(QDir().mkpath(base + "/data"));
+    put(base + "/data/save", "keep");
+    put(base + "/cache/nested/blob", "discard");
+    put(base + "/tmp/.hidden", "discard");
+    QStringList approved{base + "/cache", base + "/tmp"};
+    CHECK(!clearCache(a, {base + "/data"}).ok);
+    CHECK(clearCache(a, approved).ok);
+    CHECK(QFile::exists(base + "/data/save"));
+    CHECK(!QFile::exists(base + "/cache/nested"));
+    CHECK(!QFile::exists(base + "/tmp/.hidden"));
+    CHECK(QFile::link(base + "/data", base + "/cache/link"));
+    CHECK(!clearCache(a, approved).ok);
+    CHECK(QFile::exists(base + "/data/save"));
+    CHECK(QFile::rename(base + "/cache", base + "/old"));
+    CHECK(QFile::link(base + "/data", base + "/cache"));
+    clearCache(a, approved);
+    CHECK(QFile::exists(base + "/data/save"));
+    a.id = "..";
+    CHECK(!clearCache(a, approved).ok);
+    put(home + "/invalid.deb", "not a package");
+    CHECK(!inspectDeb(home + "/invalid.deb").error.isEmpty());
+    CHECK(!inspectDeb(home + "/missing.deb").error.isEmpty());
+    CHECK(QDir().mkpath(home + "/sample/DEBIAN"));
+    put(home + "/sample/DEBIAN/control", "Package: store-test\nVersion: 1.0\nArchitecture: all\n"
+        "Maintainer: Store Test <test@example.org>\nInstalled-Size: 100\nDepends: example-data\nDescription: Test file\n More information.\n");
+    auto path = home + "/sample file.deb";
+    CHECK(run("dpkg-deb", {"--build", home + "/sample", path}).ok);
+    auto deb = inspectDeb(path);
+    CHECK(deb.error.isEmpty() && deb.app.id == "store-test" && deb.app.arch == "all");
+    CHECK(deb.digest.size() == 64);
+    CHECK(deb.preview.about == "More information." && deb.preview.dependencies == "example-data");
+    CHECK(!deb.preview.downloadSize.isEmpty() && !deb.preview.installedSize.isEmpty());
+    CHECK(QFile::remove(path) && QFile::exists(deb.app.ref));
+    const auto fake = home + "/.linuxbrew/bin/brew";
+    CHECK(QDir().mkpath(QFileInfo(fake).absolutePath()));
+    put(fake, "#!/bin/sh\ncase \"$1\" in\nlist) echo 'fish 1.0';;\nformulae) printf 'fish\\nnew-tool\\n';;\n"
+              R"brew(desc) printf 'new-tool: Searchable sample\nunknown: Unlisted\n';;
+--cellar) echo "/example/Cellar/$2";;
+--prefix) echo /example;;
+install) test "$2 $3" = '--formula new-tool' || exit 1
+printf '==> Fetching downloads for: new-tool\n==> Installing new-tool dependency: libb (1.0)\n'
+printf '==> Pouring libb--1.0.x86_64_linux.bottle.tar.gz\n==> Installing new-tool dependency: <invalid>\n'
+printf '==> Installing new-tool\nOther output';;
+deps) test "$2 $3 $4" = '--formula --missing new-tool' || exit 1
+printf 'libb\nlibc\n';;
+info) test "$2 $3" = '--json=v2 --formula' || exit 1
+case "$4" in
+new-tool) echo '{"formulae":[{"name":"new-tool","desc":"Sample","tap":"homebrew/core","revision":1,"versions":{"stable":"2.0"},"license":"MIT","dependencies":["liba","libb"],"build_dependencies":["make"],"keg_only":true,"caveats":"Look in $HOMEBREW_PREFIX/bin","bottle":{"stable":{"files":{"x86_64_linux":{"cellar":":any"},"arm64_linux":{"cellar":":any"}}}}}]}';;
+fish) echo '{"formulae":[{"name":"fish","versions":{"stable":"1.2"},"desc":"Shell","deprecated":true}]}';;
+blocked) echo '{"formulae":[{"name":"blocked","disabled":true,"disable_replacement_formula":"new-tool"}]}';;
+mismatch) echo '{"formulae":[{"name":"wrong","desc":"Wrong package"}]}';;
+partial) echo '{"formulae":[{"name":"partial","dependencies":["one"]}]}';;
+*) echo '{"formulae":[]}';;
+esac;;)brew"
+              "\nuninstall) test \"$2 $3 $HOMEBREW_NO_AUTOREMOVE $HOMEBREW_NO_INSTALL_CLEANUP\" = '--formula fish 1 1';;"
+              "\noutdated) echo '{\"formulae\":[{\"name\":\"fish\",\"current_version\":\"1.2\"}]}';;\nupgrade) test \"$2 $3\" = '--formula fish';;\nupdate) :;;\n*) exit 1;;\nesac\n");
+    CHECK(QFile::setPermissions(fake, QFile::ReadOwner | QFile::ExeOwner));
+    Catalog catalog;
+    addBrew(catalog, true, fake);
+    CHECK(catalog.brew == fake);
+    CHECK(catalog.apps.size() == 2 && catalog.search(Filter::Updates, {}).size() == 1);
+    const auto tool = catalog.apps.at(catalog.search(Filter::Brew,"new-tool").first());
+    const auto formula = preview(tool,fake);
+    CHECK(catalog.search(Filter::Brew,"searchable").size() == 1 && tool.summary == "Searchable sample");
+    CHECK(formula.summary == "Sample" && formula.version == "2.0_1" && formula.license == "MIT");
+    CHECK(formula.section == "homebrew/core" && formula.brew.cellar == "/example/Cellar/new-tool");
+    CHECK(formula.brew.kegOnly && formula.about == "Look in /example/bin");
+    CHECK(formula.plan.checked && formula.plan.additional == QStringList({"libb","libc"}));
+    CHECK(formula.brew.buildDependencies == "make");
+    if (formula.brew.architecture == "x86_64" || formula.brew.architecture == "arm64")
+        CHECK(formula.brew.bottle == "Prebuilt package available");
+    auto sample = tool;
+    sample.id = "blocked";
+    auto blocked = preview(sample,fake);
+    CHECK(blocked.brew.disabled && blocked.warning.contains("new-tool"));
+    sample.id = "mismatch";
+    CHECK(!preview(sample,fake).warning.isEmpty() && preview(sample,fake).summary != "Wrong package");
+    sample.id = "empty";
+    CHECK(!preview(sample,fake).warning.isEmpty());
+    sample.id = "partial";
+    auto partial = preview(sample,fake);
+    CHECK(!partial.plan.checked && partial.dependencies == "one");
+    CHECK(formula.dependencies == "liba, libb");
+    QStringList stages;
+    const auto result = transact(tool,Action::Install,fake,[&](const Progress &event) { CHECK(event.percent == -1); stages << event.stage; });
+    CHECK(result.ok && result.text.startsWith("==> Fetching") && result.text.endsWith("Other output"));
+    CHECK(stages == QStringList({"Downloading packages…","Setting up libb…",
+                                 "Unpacking libb…","Installing formula…"}));
+    auto fish = catalog.apps.at(catalog.search(Filter::Updates, {}).first());
+    const auto installedInfo = preview(fish,fake);
+    CHECK(installedInfo.version == "1.2" && installedInfo.warning.contains("deprecated"));
+    CHECK(fish.version == "1.0" && transact(fish, Action::Update, fake).ok);
+    CHECK(removeApp(fish,fake,std::nullopt).ok);
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication application(argc, argv);
+    if (argc == 3 && QByteArray(argv[1]) == "--simulate") {
+        const auto deb = inspectDeb(QString::fromLocal8Bit(argv[2]));
+        if (!deb.error.isEmpty()) { qWarning() << deb.error; return 1; }
+        const auto local = changeDebian(deb.app, Action::Install, true);
+        qInfo() << "Local simulation" << local.ok << local.text;
+        const auto catalog = load();
+        bool remote = false;
+        for (const App &app : catalog.apps) {
+            if (app.source == Source::Apt && !app.installed && app.id == "ninja-build") {
+                auto result = changeDebian(app, Action::Install, true);
+                qInfo() << "APT simulation" << result.ok << result.text;
+                remote = result.ok;
+            }
+        }
+        return !(local.ok && remote);
+    }
+    if (argc > 1 && QByteArray(argv[1]) == "--inventory") {
+        QElapsedTimer timer;
+        timer.start();
+        const Catalog c = load();
+        qInfo() << "Catalog" << c.apps.size() << "in" << timer.elapsed() << "ms" << c.warnings;
+        qInfo() << "Installed" << c.search(Filter::Installed, {}).size() << "Flatpaks" << c.flatpaks
+                << "System" << c.search(Filter::System, {}).size() << "All packages" << c.search(Filter::Packages, {}).size();
+        for (const auto &a : c.apps) {
+            if ((a.installed && a.graphical) || (a.source == Source::Flatpak && QStringList{"org.kde.kate",
+                "org.kde.okular", "org.kde.elisa", "org.kde.kdenlive", "org.kde.kasts", "org.kde.filelight"}.contains(a.id)))
+                qInfo() << a.provider() << a.id << a.name << a.technology() << a.icon << a.version;
+        }
+        timer.restart();
+        for (int i = 0; i < 50; ++i) c.search(Filter::Discover, "kate");
+        qInfo() << "50 catalog searches in" << timer.elapsed() << "ms";
+        return c.apps.isEmpty();
+    }
+    try {
+        verify();
+        std::cout << "All engine checks passed.\n";
+    } catch (const std::exception &e) {
+        std::cerr << "Failed - " << e.what() << "\n";
+        return 1;
+    }
+}

@@ -1,0 +1,380 @@
+#include "store.h"
+#include <QLocale>
+#include <QRegularExpression>
+#include <limits>
+#include <flatpak.h>
+#include <packagekit-glib2/packagekit.h>
+
+namespace Store {
+namespace {
+Result status(PkResults *results, GError *error) {
+    if (error) return {false, QString::fromUtf8(error->message)};
+    if (!results) return {false, "PackageKit did not return a result."};
+    g_autoptr(PkError) failure = pk_results_get_error_code(results);
+    if (failure) return {false, QString::fromUtf8(pk_error_get_details(failure))};
+    auto exit = pk_results_get_exit_code(results);
+    if (exit != PK_EXIT_ENUM_SUCCESS) return {false, QString::fromUtf8(pk_exit_enum_to_string(exit))};
+    return {true, {}};
+}
+
+Result resolve(PkClient *client, const App &app, Action action) {
+    const bool removing = action == Action::Remove;
+    PkBitfield filters = pk_bitfield_value(removing ? PK_FILTER_ENUM_INSTALLED : PK_FILTER_ENUM_NOT_INSTALLED);
+    if (!removing) pk_bitfield_add(filters, PK_FILTER_ENUM_NEWEST);
+    QByteArray name = app.id.toUtf8();
+    char *names[] = {name.data(), nullptr};
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(PkResults) results = pk_client_resolve(client, filters, names, nullptr, nullptr, nullptr, &error);
+    auto outcome = status(results, error);
+    if (!outcome.ok) return outcome;
+    g_autoptr(GPtrArray) list = pk_results_get_package_array(results);
+    for (uint i = 0; i < list->len; ++i) {
+        auto package = PK_PACKAGE(g_ptr_array_index(list, i));
+        const auto expected = action == Action::Update ? app.next : app.version;
+        const auto arch = QString::fromUtf8(pk_package_get_arch(package));
+        if (app.id == pk_package_get_name(package) && (app.arch == arch || app.arch == "all" || arch == "all")
+            && expected == pk_package_get_version(package))
+            return {true, QString::fromUtf8(pk_package_get_id(package))};
+    }
+    return {false, "The reviewed version is no longer available. Refresh the catalog and try again."};
+}
+}
+
+Result refreshApt() {
+    g_autoptr(PkClient) client = pk_client_new();
+    pk_client_set_interactive(client, true);
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(PkResults) results = pk_client_refresh_cache(client, true, nullptr, nullptr, nullptr, &error);
+    return status(results, error);
+}
+
+namespace {
+// The local archive is already on disk. Only count downloads for exact PackageKit IDs.
+QString downloadTotal(QSet<QString> pending) {
+    if (pending.isEmpty() || pending.size() > 512) return {};
+    // Query the local APT index once. A partial or ambiguous result is not a total.
+    const auto result = run("apt-cache",QStringList{"show"} + pending.values(),6000);
+    if (!result.ok) return {};
+    qint64 bytes = 0;
+    for (const auto &record : result.text.split("\n\n",Qt::SkipEmptyParts)) {
+        const auto fields = controlFields(record);
+        const auto key = fields.value("Package") + ":" + fields.value("Architecture") + "=" + fields.value("Version");
+        if (!pending.remove(key)) return {};
+        const auto size = fields.value("Size").toLongLong();
+        if (size <= 0 || size > std::numeric_limits<qint64>::max()-bytes) return {};
+        bytes += size;
+    }
+    if (!pending.isEmpty()) return {};
+    return QLocale(QLocale::English,QLocale::UnitedStates).formattedDataSize(bytes,1,QLocale::DataSizeSIFormat);
+}
+
+void packageProgress(PkProgress *state, PkProgressType change, gpointer data) {
+    if (change != PK_PROGRESS_TYPE_STATUS && change != PK_PROGRESS_TYPE_PERCENTAGE &&
+        change != PK_PROGRESS_TYPE_SPEED && change != PK_PROGRESS_TYPE_ALLOW_CANCEL) return;
+    const auto status = pk_progress_get_status(state);
+    QString stage;
+    switch (status) {
+    case PK_STATUS_ENUM_WAITING_FOR_AUTH: stage = "Waiting for authorization…"; break;
+    case PK_STATUS_ENUM_WAITING_FOR_LOCK: stage = "Waiting for the package manager…"; break;
+    case PK_STATUS_ENUM_DOWNLOAD: stage = "Downloading packages…"; break;
+    case PK_STATUS_ENUM_DEP_RESOLVE: stage = "Checking dependencies…"; break;
+    case PK_STATUS_ENUM_SIG_CHECK: stage = "Verifying signatures…"; break;
+    case PK_STATUS_ENUM_INSTALL: stage = "Installing packages…"; break;
+    case PK_STATUS_ENUM_UPDATE: stage = "Updating packages…"; break;
+    case PK_STATUS_ENUM_COPY_FILES: stage = "Copying files…"; break;
+    case PK_STATUS_ENUM_COMMIT: stage = "Applying changes…"; break;
+    case PK_STATUS_ENUM_CLEANUP:
+    case PK_STATUS_ENUM_FINISHED: stage = "Finishing up…"; break;
+    default: stage = "Processing packages…"; break;
+    }
+    const int percent = pk_progress_get_percentage(state);
+    Progress event{stage,percent >= 0 && percent <= 100 ? percent : -1};
+    event.cancellable = pk_progress_get_allow_cancel(state);
+    const auto speed = pk_progress_get_speed(state);
+    if (status == PK_STATUS_ENUM_DOWNLOAD && speed > 0)
+        event.rate = QLocale(QLocale::English,QLocale::UnitedStates).formattedDataSize(speed,1,QLocale::DataSizeSIFormat) + "/s";
+    (*static_cast<ProgressCallback *>(data))(event);
+}
+
+Result debianTransaction(const App &app, Action action, bool simulateOnly, InstallPlan *review,
+                         ProgressCallback progress = {}, std::stop_token stop = {}) {
+    g_autoptr(GCancellable) cancel = g_cancellable_new();
+    std::stop_callback callbackOnStop(stop,[cancel] { g_cancellable_cancel(cancel); });
+    if (review && !simulateOnly) return {false,"An installation preview must be simulated."};
+    if (!validId(app.id) || (app.source != Source::Apt && app.source != Source::File) ||
+        (app.source == Source::File && action != Action::Install) ||
+        (action == Action::Remove && app.protectedPackage))
+        return {false, "This package cannot be changed here."};
+    g_autoptr(PkClient) client = pk_client_new();
+    pk_client_set_interactive(client, !simulateOnly);
+    if (progress) progress({"Checking dependencies…"});
+    const bool local = app.source == Source::File;
+    auto target = local ? Result{true, app.ref} : resolve(client, app, action);
+    if (!target.ok) return target;
+    auto utf8 = target.text.toUtf8();
+    char *items[] = {utf8.data(), nullptr};
+    auto execute = [&](bool preview) -> Result {
+        PkBitfield flags = local ? 0 : pk_bitfield_value(PK_TRANSACTION_FLAG_ENUM_ONLY_TRUSTED);
+        if (preview) pk_bitfield_add(flags, PK_TRANSACTION_FLAG_ENUM_SIMULATE);
+        g_autoptr(GError) error = nullptr;
+        g_autoptr(PkResults) result = nullptr;
+        // Simulation can reach 100% before the real operation even starts.
+        const auto callback = !preview && progress ? packageProgress : nullptr;
+        if (local)
+            result = pk_client_install_files(client, flags, items, cancel, callback, &progress, &error);
+        else if (action == Action::Remove)
+            result = pk_client_remove_packages(client, flags, items, false, false, nullptr, nullptr, nullptr, &error);
+        else if (action == Action::Update)
+            result = pk_client_update_packages(client, flags, items, cancel, callback, &progress, &error);
+        else
+            result = pk_client_install_packages(client, flags, items, cancel, callback, &progress, &error);
+        auto outcome = status(result, error);
+        if (!outcome.ok && stop.stop_requested() && ((error && g_error_matches(error,G_IO_ERROR,G_IO_ERROR_CANCELLED)) ||
+            (result && pk_results_get_exit_code(result) == PK_EXIT_ENUM_CANCELLED)))
+            return {false,"Canceled.",false,true};
+        if (outcome.ok && !preview) {
+            const auto restart = pk_results_get_require_restart_worst(result);
+            outcome.restart = restart == PK_RESTART_ENUM_SYSTEM || restart == PK_RESTART_ENUM_SECURITY_SYSTEM;
+        }
+        if (!outcome.ok || !preview) return outcome;
+        g_autoptr(GPtrArray) plan = pk_results_get_package_array(result);
+        bool removesTarget = false;
+        bool foundTarget = false;
+        QSet<QString> downloads;
+        for (uint i = 0; i < plan->len; ++i) {
+            auto p = PK_PACKAGE(g_ptr_array_index(plan, i));
+            const auto info = pk_package_get_info(p);
+            const bool remove = info == PK_INFO_ENUM_REMOVING || info == PK_INFO_ENUM_REMOVE;
+            if (remove && action == Action::Remove &&
+                target.text.section(';',0,2) == QString::fromUtf8(pk_package_get_id(p)).section(';',0,2)) {
+                removesTarget = true;
+                continue;
+            }
+            if (remove ||
+                info == PK_INFO_ENUM_DOWNGRADE || info == PK_INFO_ENUM_DOWNGRADING ||
+                info == PK_INFO_ENUM_OBSOLETE || info == PK_INFO_ENUM_OBSOLETING) {
+                const QString warning = "APT would remove or downgrade a package. Review the dependencies in APT.";
+                if (review) review->blocked = warning;
+                return {false,warning};
+            }
+            if (!review) continue;
+            if (info != PK_INFO_ENUM_INSTALL && info != PK_INFO_ENUM_INSTALLING &&
+                info != PK_INFO_ENUM_UPDATING && info != PK_INFO_ENUM_REINSTALLING)
+                return {false,"The package manager returned an incomplete installation plan."};
+            const auto name = QString::fromUtf8(pk_package_get_name(p));
+            const auto arch = QString::fromUtf8(pk_package_get_arch(p));
+            const auto version = QString::fromUtf8(pk_package_get_version(p));
+            if (!validId(name) || !validId(arch) || version.isEmpty()) return {false,"Invalid package details."};
+            const auto key = name + ":" + arch + "=" + version;
+            if (name == app.id && app.version == version &&
+                (arch == app.arch || app.arch == "all" || arch == "all")) {
+                foundTarget = true;
+                if (!local) downloads.insert(key);
+            } else {
+                downloads.insert(key);
+                auto &changes = info == PK_INFO_ENUM_UPDATING ? review->upgrades : review->additional;
+                const auto id = name + (arch.isEmpty() || arch == "all" || arch == app.arch ? "" : ":" + arch);
+                if (!changes.contains(id)) changes << id;
+            }
+        }
+        if (review && foundTarget) {
+            review->checked = true;
+            if (!review->additional.isEmpty() || !review->upgrades.isEmpty())
+                review->downloadTotal = downloadTotal(downloads);
+        }
+        if (action == Action::Remove && !removesTarget)
+            return {false,"APT could not verify the exact package to remove."};
+        return outcome;
+    };
+    auto preview = execute(true);
+    if (simulateOnly || !preview.ok) return preview;
+    return execute(false);
+}
+}
+
+Result changeDebian(const App &app, Action action, bool simulateOnly) {
+    return debianTransaction(app,action,simulateOnly,nullptr);
+}
+
+InstallPlan debianPlan(const App &app) {
+    InstallPlan plan;
+    if (app.installed || !validId(app.id) || !validId(app.arch)) return plan;
+    if (app.source == Source::File) {
+        const auto id = app.arch == "all" ? app.id : app.id + ":" + app.arch;
+        const auto installed = run("dpkg-query",{"-W","-f=${db:Status-Status}\t${Version}",id},3000);
+        if (installed.ok && installed.text.startsWith("installed\t"))
+            plan.currentVersion = installed.text.section('\t',1,1).trimmed();
+    }
+    const auto result = debianTransaction(app,Action::Install,true,&plan);
+    if (result.ok && !plan.checked && !app.version.isEmpty() && app.version == plan.currentVersion)
+        plan.blocked = "This version is already installed. APT reported no changes.";
+    return plan;
+}
+
+QStringList flatpakArgs(const App &app, Action action) {
+    if (app.source != Source::Flatpak || !validId(app.id) || !validId(app.arch) ||
+        (app.scope != "user" && app.scope != "system") ||
+        app.ref.count('/') != 2 || app.ref.section('/', 0, 1) != app.id + "/" + app.arch ||
+        !validId(app.ref.section('/', 2))) return {};
+    if (app.isRuntime && app.extends.isEmpty() && action != Action::Update) return {};
+    QStringList args{action == Action::Install ? "install" : action == Action::Update ? "update" : "uninstall",
+                     "--" + app.scope, "--noninteractive", "--assumeyes", app.isRuntime ? "--runtime" : "--app"};
+    if (action == Action::Update && !app.revision.isEmpty()) {
+        static const QRegularExpression commit(R"(\A[0-9a-f]{64}\z)");
+        if (!commit.match(app.revision).hasMatch()) return {};
+        args << "--commit=" + app.revision;
+    }
+    if (action == Action::Install) {
+        if (!validId(app.origin)) return {};
+        args << app.origin;
+    }
+    if (action == Action::Remove) args << "--no-related";
+    return args << app.flatpakRef();
+}
+
+TextCallback flatpakProgress(const App &app, ProgressCallback report) {
+    // Flatpak numbers the plan rows and reports a separate percentage for each row.
+    return [id=app.id,report=std::move(report),names=QHash<int,QString>{}](const QString &line) mutable {
+        if (line.startsWith("Looking for matches")) {
+            report({"Checking dependencies…"});
+            return;
+        }
+        if (line.contains('\t')) {
+            const auto fields = line.split('\t');
+            const int index = fields.first().chopped(1).toInt();
+            const auto component = fields.value(2).trimmed();
+            const auto branch = fields.value(3).trimmed();
+            if (index > 0 && fields.first().endsWith('.') && validId(component) && validId(branch))
+                names.insert(index,component == id ? "Application" : runtimeName(component,branch));
+            return;
+        }
+        static const QRegularExpression step(
+            R"(^(?:Installing|Updating)(?: ([0-9]+)/([0-9]+))?(?:…|\.\.\.)(.*)$)");
+        const auto match = step.match(line);
+        if (!match.hasMatch()) return;
+        const int index = match.captured(1).toInt();
+        const int count = match.captured(2).toInt();
+        if (!match.captured(1).isEmpty() && (index < 1 || count < index)) return;
+        Progress event{names.value(index ? index : 1, "Package")};
+        if (count > 1) event.stage += QString(" (%1 of %2)").arg(index).arg(count);
+        static const QRegularExpression value(
+            R"((?:^|\s)([0-9]{1,3})%(?=\s|$)(?:\s+(([0-9]+(?:\.[0-9]+)?)\s*(?:[kKMGT]?B|bytes?)/s)(?=\s|$))?)");
+        // GLib separates the speed and its unit with a nonbreaking space.
+        const auto amount = value.match(match.captured(3).simplified());
+        if (amount.hasMatch() && amount.captured(1).toInt() <= 100) {
+            event.percent = amount.captured(1).toInt();
+            if (amount.captured(3).toDouble() > 0) event.rate = amount.captured(2);
+        }
+        report(event);
+    };
+}
+
+namespace {
+void reportFlatpak(FlatpakTransactionProgress *state, gpointer data) {
+    const auto &report = *static_cast<const ProgressCallback *>(data);
+    if (!report) return;
+    g_autofree auto status = flatpak_transaction_progress_get_status(state);
+    Progress event{QString::fromUtf8(status)};
+    event.cancellable = true;
+    if (!flatpak_transaction_progress_get_is_estimating(state))
+        event.percent = flatpak_transaction_progress_get_progress(state);
+    const auto bytes = flatpak_transaction_progress_get_bytes_transferred(state);
+    const auto elapsed = g_get_monotonic_time() - flatpak_transaction_progress_get_start_time(state);
+    if (bytes && elapsed > 250000)
+        event.rate = QLocale().formattedDataSize(qRound64(bytes * 1000000.0/elapsed),1,QLocale::DataSizeSIFormat) + "/s";
+    report(event);
+}
+
+void flatpakOperation(FlatpakTransaction *,FlatpakTransactionOperation *,
+                      FlatpakTransactionProgress *progress, gpointer data) {
+    g_signal_connect(progress,"changed",G_CALLBACK(reportFlatpak),data);
+    reportFlatpak(progress,data);
+}
+
+Result managedFlatpak(const App &app, Action action, ProgressCallback progress, std::stop_token stop) {
+    g_autoptr(GCancellable) cancel = g_cancellable_new();
+    std::stop_callback callback(stop,[cancel] { g_cancellable_cancel(cancel); });
+    // Keep GLib callbacks on this job's worker, including progress delivery.
+    g_autoptr(GMainContext) context = g_main_context_new();
+    g_autoptr(GMainContextPusher) pushed = g_main_context_pusher_new(context);
+    g_autoptr(GError) error = nullptr;
+    auto failure = [&]() {
+        const bool stopped = stop.stop_requested() && error && g_error_matches(error,G_IO_ERROR,G_IO_ERROR_CANCELLED);
+        return Result{false,stopped ? "Canceled." : error ? QString::fromUtf8(error->message)
+                                                         : "Flatpak did not finish the operation.",false,stopped};
+    };
+    if (progress) progress({"Checking dependencies…",-1,{},true});
+    g_autoptr(FlatpakInstallation) installation = app.scope == "user" ?
+        flatpak_installation_new_user(cancel,&error) : flatpak_installation_new_system(cancel,&error);
+    if (!installation) return failure();
+    g_autoptr(FlatpakTransaction) transaction = flatpak_transaction_new_for_installation(installation,cancel,&error);
+    if (!transaction) return failure();
+    flatpak_transaction_set_no_interaction(transaction,true);
+    g_signal_connect(transaction,"new-operation",G_CALLBACK(flatpakOperation),&progress);
+    const auto ref = app.flatpakRef().toUtf8();
+    const auto revision = app.revision.toLatin1();
+    if (action == Action::Install) {
+        if (!flatpak_transaction_add_install(transaction,app.origin.toUtf8(),ref,nullptr,&error)) return failure();
+    } else if (action == Action::Update) {
+        if (!flatpak_transaction_add_update(transaction,ref,nullptr,revision.isEmpty() ? nullptr : revision.constData(),&error))
+            return failure();
+    } else return {false,"Unsupported change."};
+    if (!flatpak_transaction_run(transaction,cancel,&error)) return failure();
+    return {true,{}};
+}
+}
+
+Result transact(const App &app, Action action, const QString &brew, const ProgressCallback &progress, std::stop_token stop) {
+    if (stop.stop_requested()) return {false,"Canceled.",false,true};
+    if (!validId(app.id) || (action == Action::Install) == app.installed ||
+        (action == Action::Update && app.next.isEmpty()))
+        return {false, "The selection is no longer valid."};
+    switch (app.source) {
+    case Source::Flatpak: {
+        auto args = flatpakArgs(app, action);
+        if (args.isEmpty()) break;
+        if (action != Action::Install) {
+            const auto origin = run("flatpak",{"info","--"+app.scope,"--show-origin",app.flatpakRef()});
+            if (!origin.ok || app.origin.isEmpty() || origin.text.trimmed() != app.origin)
+                return {false,"The selected Flatpak installation changed. Refresh the catalog."};
+        }
+        if (stop.stop_possible() && action != Action::Remove)
+            return managedFlatpak(app,action,progress,stop);
+        if (progress && action != Action::Remove) {
+            // Keep --assumeyes and closed stdin. --noninteractive hides progress.
+            args.removeAll("--noninteractive");
+            return run("flatpak",args,-1,flatpakProgress(app,progress));
+        }
+        return run("flatpak", args, -1);
+    }
+    case Source::Apt:
+    case Source::File: return debianTransaction(app,action,false,nullptr,progress,stop);
+    case Source::Brew: {
+        TextCallback onLine;
+        if (progress && action != Action::Remove) {
+            // Only translate recognized headings. Logs and commands stay out of the status bar.
+            onLine = [&](const QString &line) {
+                if (line.startsWith("==> Fetching downloads for:"))
+                    progress({"Downloading packages…"});
+                else if (line.startsWith("==> Installing dependencies for "))
+                    progress({"Installing dependencies…"});
+                else if (line.startsWith("==> Installing " + app.id + " dependency: ") ||
+                         line.startsWith("==> Upgrading " + app.id + " dependency: ")) {
+                    const auto name = line.section(" dependency: ",1).section(' ',0,0);
+                    if (validId(name)) progress({"Setting up " + name + "…"});
+                } else if (line == "==> Installing " + app.id)
+                    progress({"Installing formula…"});
+                else if (line.startsWith("==> Pouring ")) {
+                    const auto name = line.mid(12).section("--",0,0);
+                    if (validId(name)) progress({"Unpacking " + name + "…"});
+                }
+            };
+        }
+        return run(brew, {action == Action::Install ? "install" : action == Action::Update ? "upgrade" : "uninstall",
+                          "--formula", app.id}, -1,onLine);
+    }
+    case Source::Desktop: break;
+    }
+    return {false, "This application has no supported package manager."};
+}
+}

@@ -1,0 +1,428 @@
+#include "store.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <algorithm>
+
+namespace Store {
+QString App::key() const {
+    return QString::number(int(source)) + "|" + scope + "|" + origin + (isRuntime ? "|runtime/" : "|") + ref + "|" + id + "|" + arch + "|" + desktop;
+}
+
+// A component is a presentation identity only. Never infer it from a display
+// name or substitute it for the full package key during a transaction.
+QString App::componentId() const {
+    if (!graphical) return {};
+    QString component;
+    if (source == Source::Flatpak) component = id;
+    else if (source == Source::Apt) {
+        if (!desktop.isEmpty()) component = desktop.section('/',-1);
+        else if (listing) component = listing->component;
+    }
+    if (component.endsWith(".desktop")) component.chop(8);
+    return component;
+}
+
+QString App::channel() const {
+    if (source == Source::Flatpak) return scope + "/" + origin;
+    return source == Source::Apt ? "apt" : QString();
+}
+
+QList<int> Catalog::alternatives(const App &app) const {
+    const QString id = app.componentId();
+    QList<int> result;
+    if (id.isEmpty()) return result;
+    for (int i = 0; i < apps.size(); ++i)
+        if (apps[i].graphical && apps[i].componentId() == id) result << i;
+    return result;
+}
+
+QList<int> Catalog::addons(const App &parent) const {
+    QList<int> items;
+    const auto component = parent.componentId();
+    if (component.isEmpty()) return items;
+    for (int i = 0; i < apps.size(); ++i) {
+        const auto &addon = apps.at(i);
+        if (addon.source != parent.source || addon.extends.isEmpty() || addon.id == parent.id ||
+            (!addon.extends.contains(component) && !addon.extends.contains(component + ".desktop"))) continue;
+        if (addon.source == Source::Flatpak && (addon.scope != parent.scope || addon.origin != parent.origin ||
+            addon.arch != parent.arch || addon.ref.section('/',2) != parent.ref.section('/',2))) continue;
+        items << i;
+    }
+    return items;
+}
+
+int Catalog::rank(const App &app) const {
+    return (app.installed ? 16 : 0)
+        + (app.source != Source::Flatpak || app.ref.endsWith("/stable") ? 8 : 0)
+        + (!preferredChannel.isEmpty() && preferredChannel == app.channel() ? 4 : 0)
+        + (app.source == Source::Flatpak ? 2 : 0) + (app.scope == "user" ? 1 : 0);
+}
+
+int Catalog::preferred(int index) const {
+    for (int other : alternatives(apps.at(index)))
+        if (rank(apps.at(other)) > rank(apps.at(index))) index = other;
+    return index;
+}
+
+QString App::provider() const {
+    switch (source) {
+    case Source::Flatpak:
+        if (!extends.isEmpty()) return "Flatpak Add-on";
+        return isRuntime ? "Flatpak Runtime" : "Flatpak";
+    case Source::Apt: return "Debian / APT";
+    case Source::Brew: return "Homebrew";
+    case Source::File: return "Local Debian package";
+    case Source::Desktop: return system ? "System" : "Local launcher";
+    }
+    return {};
+}
+
+QString App::technology() const {
+    switch (toolkit) {
+    case Toolkit::Qt6: return "Qt 6";
+    case Toolkit::Qt5: return "Qt 5";
+    case Toolkit::Gtk4: return "GTK 4";
+    case Toolkit::Gtk3: return "GTK 3";
+    default: return {};
+    }
+}
+
+bool validId(const QString &id) {
+    static const QRegularExpression re(R"(\A[A-Za-z0-9][A-Za-z0-9_.+@-]{0,254}\z)");
+    return re.match(id).hasMatch();
+}
+
+Toolkit runtimeToolkit(const QString &runtime) {
+    const QString branch = runtime.section('/', -1);
+    if (runtime.startsWith("org.kde.Platform/")) {
+        if (branch.startsWith("6.")) return Toolkit::Qt6;
+        if (branch.startsWith("5.")) return Toolkit::Qt5;
+    }
+    if (runtime.startsWith("org.gnome.Platform/")) {
+        if (branch.startsWith("3.")) return Toolkit::Gtk3;
+        if (branch.toInt() >= 40) return Toolkit::Gtk4;
+    }
+    return Toolkit::Other;
+}
+
+Toolkit dependencyToolkit(const QString &s) {
+    if (s.startsWith("libqt6") || s == "qt6-base") return Toolkit::Qt6;
+    if (s.startsWith("libqt5") || s == "qt5-base") return Toolkit::Qt5;
+    if (s.startsWith("libgtk-4-") || s.startsWith("libadwaita-1-")) return Toolkit::Gtk4;
+    if (s.startsWith("libgtk-3-")) return Toolkit::Gtk3;
+    return Toolkit::Other;
+}
+
+QList<int> Catalog::search(Filter filter, QString query) const {
+    query = query.simplified();
+    const auto words = query.toLower().split(' ', Qt::SkipEmptyParts);
+    QList<int> exact, matches;
+    QSet<QString> seenUpdates;
+    for (int i = 0; i < apps.size(); ++i) {
+        const auto &a = apps[i];
+        if (a.isRuntime && filter != Filter::Updates && filter != Filter::Packages) continue;
+        if (filter == Filter::Updates && !a.next.isEmpty()) {
+            if (seenUpdates.contains(a.updateId())) continue;
+            seenUpdates.insert(a.updateId());
+        }
+        switch (filter) {
+        case Filter::Discover: if (!a.graphical && query.isEmpty()) continue; break;
+        case Filter::AllApps: if (!a.graphical) continue; break;
+        case Filter::Installed: if (!a.installed || !a.graphical) continue; break;
+        case Filter::Updates: if (!a.installed || a.next.isEmpty()) continue; break;
+        case Filter::Flatpak: if (a.source != Source::Flatpak) continue; break;
+        case Filter::Debian: if (a.source != Source::Apt) continue; break;
+        case Filter::Brew: if (a.source != Source::Brew) continue; break;
+        case Filter::System: if (!a.installed || !a.system) continue; break;
+        case Filter::Packages: if (!a.installed) continue; break;
+        }
+        if (!std::all_of(words.begin(), words.end(), [&](const QString &w) {
+            // Debian package names are lowercase ASCII. Most catalog entries
+            // need only this check and have no desktop metadata.
+            if (!a.graphical && a.source == Source::Apt) return a.id.contains(w);
+            return a.id.contains(w, Qt::CaseInsensitive) || (a.id != a.name && a.name.contains(w, Qt::CaseInsensitive))
+                || a.summary.contains(w, Qt::CaseInsensitive)
+                || (a.graphical && a.listing && (a.listing->keywords.contains(w,Qt::CaseInsensitive)
+                    || a.componentId().contains(w,Qt::CaseInsensitive)));
+        })) continue;
+        if (!query.isEmpty() && (a.name.compare(query, Qt::CaseInsensitive) == 0 ||
+                                 (a.id != a.name && a.id.compare(query, Qt::CaseInsensitive) == 0)))
+            exact << i;
+        else matches << i;
+    }
+    exact.append(matches);
+    if (filter != Filter::Discover && filter != Filter::AllApps) return exact;
+
+    // A query matching only one package should still offer all variants on
+    // the detail page. Compute the default once per component in a single pass.
+    QHash<QString,int> positions;
+    QList<int> grouped;
+    for (int index : std::as_const(exact)) {
+        const auto id = apps[index].componentId();
+        if (!id.isEmpty()) {
+            if (positions.contains(id)) continue;
+            positions.insert(id,grouped.size());
+        }
+        grouped << index;
+    }
+    for (int i = 0; i < apps.size(); ++i) {
+        if (!apps[i].graphical) continue;
+        auto pos = positions.constFind(apps[i].componentId());
+        if (pos != positions.cend() && rank(apps[i]) > rank(apps[grouped[*pos]])) grouped[*pos] = i;
+    }
+    return grouped;
+}
+
+int Catalog::find(const QString &key) const {
+    for (int i = 0; i < apps.size(); ++i)
+        if (apps[i].key() == key) return i;
+    return -1;
+}
+
+Result run(const QString &program, const QStringList &args, int timeoutMs, const TextCallback &onLine) {
+    if (program.isEmpty()) return {false, "This provider is unavailable."};
+    QProcess process;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("LC_ALL", "C.UTF-8");
+    env.insert("LANGUAGE", "en_US");
+    env.insert("HOMEBREW_NO_AUTO_UPDATE", "1");
+    if (args.value(0) == "uninstall" && args.value(1) == "--formula") {
+        env.insert("HOMEBREW_NO_AUTOREMOVE", "1");
+        env.insert("HOMEBREW_NO_INSTALL_CLEANUP", "1");
+    }
+    env.insert("HOMEBREW_NO_ANALYTICS", "1");
+    env.insert("HOMEBREW_NO_ENV_HINTS", "1");
+    process.setProcessEnvironment(env);
+    process.setStandardInputFile(QProcess::nullDevice());
+    QByteArray outputBytes;
+    if (onLine) {
+        QObject::connect(&process,&QProcess::readyReadStandardOutput,&process,[&] {
+            while (process.canReadLine()) {
+                const auto line = process.readLine();
+                outputBytes += line;
+                onLine(QString::fromUtf8(line).trimmed());
+            }
+        });
+    }
+    process.start(program, args, QIODevice::ReadOnly);
+    if (!process.waitForStarted()) return {false, program + " — " + process.errorString()};
+    if (!process.waitForFinished(timeoutMs)) {
+        process.kill();
+        process.waitForFinished();
+        return {false, program + " timed out."};
+    }
+    outputBytes += process.readAllStandardOutput();
+    const auto output = QString::fromUtf8(outputBytes);
+    if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0)
+        return {true, output};
+    if (program == "dpkg-query" && args.value(0) == "-S" && !output.isEmpty()) return {true, output};
+    QString error = QString::fromUtf8(process.readAllStandardError()).trimmed();
+    if (error.isEmpty()) error = output.trimmed();
+    return {false, error.isEmpty() ? program + " failed." : error.right(1600)};
+}
+
+QSet<QString> flathubRemotes(const QString &output) {
+    QSet<QString> names;
+    for (const auto &line : output.split('\n', Qt::SkipEmptyParts)) {
+        const auto url = QUrl(line.section('\t',1,1)).adjusted(QUrl::StripTrailingSlash);
+        if (url == QUrl("https://dl.flathub.org/repo") || url == QUrl("https://flathub.org/repo"))
+            names.insert(line.section('\t',0,0));
+    }
+    return names;
+}
+
+static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QString &scope,
+                         const QString &output, bool installed, const QSet<QString> &flathub, bool runtime = false) {
+    for (const auto &line : output.split('\n', Qt::SkipEmptyParts)) {
+        const auto f = line.split('\t');
+        if (f.size() < 6) continue;
+        App app;
+        app.source = Source::Flatpak;
+        app.scope = scope;
+        app.isRuntime = runtime;
+        app.protectedPackage = runtime;
+        const QString prefix = runtime ? "runtime/" : "app/";
+        app.ref = f[0].startsWith(prefix) ? f[0].mid(prefix.size()) : f[0];
+        app.id = app.ref.section('/', 0, 0);
+        app.arch = app.ref.section('/', 1, 1);
+        if (app.ref.count('/') != 2 || !validId(app.id) || !validId(app.arch) ||
+            !validId(app.ref.section('/', 2))) continue;
+        app.name = f[1].isEmpty() ? app.id.section('.', -1) : f[1];
+        if (app.name.isEmpty()) app.name = app.id;
+        app.name[0] = app.name[0].toUpper();
+        app.summary = f[2];
+        app.version = f[3];
+        app.runtime = f[4];
+        app.origin = f[5];
+        app.flathub = !runtime && flathub.contains(app.origin) && app.ref.endsWith("/stable");
+        app.toolkit = runtimeToolkit(app.runtime);
+        app.icon = app.id;
+        app.graphical = !runtime;
+        app.installed = installed;
+        if (refs.contains(app.key())) continue;
+        if (!installed) {
+            app.listing = std::make_shared<Listing>();
+            app.listing->installedSize = f.value(6).simplified();
+            app.listing->downloadSize = f.value(7).simplified();
+        }
+        refs.insert(app.key(), catalog.apps.size());
+        catalog.apps.append(app);
+        if (!runtime) ++catalog.flatpaks;
+    }
+}
+
+void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStringList &scopes) {
+    QHash<QString, int> refs;
+    const QString columns = "--columns=ref,name,description,version,runtime,origin";
+    for (const QString &scope : scopes) {
+        const QString flag = "--" + scope;
+        auto local = run("flatpak", {"list", flag, "--app", columns});
+        if (!local.ok) {
+            catalog.warnings << "Flatpak (" + scope + ") — " + local.text;
+            continue;
+        }
+        const auto remotes = run("flatpak", {"remotes", flag, "--columns=name,url"}, 2000);
+        const auto flathub = flathubRemotes(remotes.ok ? remotes.text : QString());
+        mergeFlatpak(catalog, refs, scope, local.text, true, flathub);
+        const auto platforms = run("flatpak", {"list",flag,"--runtime","--all",columns});
+        if (platforms.ok) mergeFlatpak(catalog,refs,scope,platforms.text,true,flathub,true);
+        else catalog.warnings << "Flatpak runtimes — " + platforms.text;
+        QStringList args{"remote-ls", flag, "--app", columns + ",installed-size,download-size"};
+        if (!refresh) args << "--cached";
+        auto remote = run("flatpak", args, 45000);
+        if (!remote.ok) {
+            if (refresh) {
+                catalog.warnings << "Flatpak catalog — " + remote.text;
+                remote = run("flatpak", args << "--cached");
+            } else catalog.warnings << "Flatpak cache — " + remote.text;
+        }
+        if (!refresh && remote.ok && remote.text.isEmpty()) {
+            if (remotes.ok && !remotes.text.trimmed().isEmpty())
+                catalog.warnings << "Flatpak has no cached catalog for " + scope + ". Refresh to load it.";
+        }
+        if (remote.ok) mergeFlatpak(catalog, refs, scope, remote.text, false, flathub);
+        const auto base = scope == "user" ? qEnvironmentVariable("FLATPAK_USER_DIR",
+            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/flatpak")
+            : qEnvironmentVariable("FLATPAK_SYSTEM_DIR","/var/lib/flatpak");
+        QSet<QString> catalogs;
+        for (const auto &app : std::as_const(catalog.apps))
+            if (app.scope == scope && validId(app.origin) && validId(app.arch))
+                catalogs.insert(app.origin + "/" + app.arch);
+        if (refresh && !catalogs.isEmpty()) {
+            const auto result = run("flatpak",{"update",flag,"--appstream","--noninteractive"},60000);
+            if (!result.ok) catalog.warnings << "AppStream — " + result.text;
+        }
+        for (const auto &key : catalogs)
+            readFlatpakMetadata(catalog,base + "/appstream/" + key + "/active/appstream.xml.gz",scope,key.section('/',0,0));
+        if (!checkUpdates) continue;
+        auto updates = run("flatpak", {"remote-ls", flag, "--updates","--all",
+                                      "--columns=ref,origin,version,download-size,commit"}, 60000);
+        if (!updates.ok) catalog.warnings << "Flatpak updates — " + updates.text;
+        else for (const auto &line : updates.text.split('\n', Qt::SkipEmptyParts)) {
+            auto f = line.split('\t');
+            if (f.size() < 2) continue;
+            for (auto &app : catalog.apps) {
+                if (!app.installed || app.scope != scope || app.origin != f[1] || app.flatpakRef() != f[0]) continue;
+                app.next = f.value(2);
+                if (app.next.isEmpty() || app.next == app.version)
+                    app.next = ("Revision " + f.value(4)).trimmed();
+                app.updateBytes = downloadBytes(f.value(3));
+            }
+        }
+    }
+}
+
+QString brewPath() {
+    auto path = QStandardPaths::findExecutable("brew", {"/home/linuxbrew/.linuxbrew/bin",
+        QDir::homePath() + "/.linuxbrew/bin", "/usr/local/bin"});
+    return path.isEmpty() ? QStandardPaths::findExecutable("brew") : path;
+}
+
+void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
+    catalog.brew = executable;
+    if (catalog.brew.isEmpty()) return;
+    if (checkUpdates) {
+        auto refreshed = run(catalog.brew, {"update"}, 120000);
+        if (!refreshed.ok) catalog.warnings << "Homebrew update — " + refreshed.text;
+    }
+    auto installed = run(catalog.brew, {"list", "--formula", "--versions"});
+    auto available = run(catalog.brew, {"formulae"}, 60000);
+    QHash<QString, QString> versions, descriptions;
+    QSet<QString> ids; QHash<QString,QString> outdated;
+    if (installed.ok) {
+        for (auto line : installed.text.split('\n', Qt::SkipEmptyParts)) {
+            const auto id = line.section(' ', 0, 0);
+            ids << id;
+            versions[id] = line.section(' ', 1);
+        }
+    } else catalog.warnings << "Homebrew — " + installed.text;
+    if (available.ok) {
+        for (const auto &id : available.text.split('\n', Qt::SkipEmptyParts)) ids << id.trimmed();
+    } else catalog.warnings << "Homebrew — " + available.text;
+    if (checkUpdates) {
+        auto updates = run(catalog.brew, {"outdated", "--formula", "--json=v2"}, 60000);
+        if (!updates.ok) catalog.warnings << "Homebrew — " + updates.text;
+        else {
+            auto entries = QJsonDocument::fromJson(updates.text.toUtf8()).object().value("formulae");
+            if (!entries.isArray()) catalog.warnings << "Homebrew returned an invalid update list.";
+            for (auto entry : entries.toArray()) {
+                auto item = entry.toObject();
+                outdated.insert(item["name"].toString(),item["current_version"].toString("New version"));
+            }
+        }
+    }
+    // One bulk lookup for search and list rows. Only the inventory above
+    // decides which names can become transaction targets.
+    if (!ids.isEmpty()) {
+        const auto result = run(catalog.brew,{"desc","--formula","--name","/.*/"},8000);
+        if (result.ok) for (const auto &line : result.text.split('\n',Qt::SkipEmptyParts)) {
+            const auto separator = line.indexOf(": ");
+            if (separator < 1) continue;
+            const auto name = line.left(separator);
+            const auto summary = line.mid(separator+2).simplified();
+            if (ids.contains(name) && !summary.isEmpty()) descriptions.insert(name,summary);
+        }
+    }
+    for (const auto &id : ids) {
+        if (!validId(id)) continue;
+        App a;
+        a.source = Source::Brew;
+        a.id = a.name = id;
+        a.installed = versions.contains(id);
+        a.version = versions.value(id);
+        a.next = outdated.value(id);
+        a.summary = descriptions.value(id,"Linux formula");
+        catalog.apps << a;
+    }
+}
+
+Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background) {
+    Catalog catalog;
+    const auto includes = [&](Source source) { return !only || source == *only; };
+    if (!background && checkUpdates && includes(Source::Apt)) {
+        auto result = refreshApt();
+        if (!result.ok) catalog.warnings << "APT refresh — " + result.text;
+    }
+    addFlatpaks(catalog, refresh && includes(Source::Flatpak), checkUpdates && includes(Source::Flatpak));
+    addDebian(catalog);
+    addBrew(catalog, checkUpdates && includes(Source::Brew), brewPath());
+    sortCatalog(catalog);
+    return catalog;
+}
+
+void sortCatalog(Catalog &catalog) {
+    std::sort(catalog.apps.begin(), catalog.apps.end(), [](const App &a, const App &b) {
+        if (a.graphical != b.graphical) return a.graphical;
+        if (a.toolkit != b.toolkit) return a.toolkit < b.toolkit;
+        if (a.source != b.source) return a.source < b.source;
+        int cmp = a.name.compare(b.name, Qt::CaseInsensitive);
+        return cmp ? cmp < 0 : a.key() < b.key();
+    });
+}
+}

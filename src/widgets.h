@@ -1,0 +1,26 @@
+#pragma once
+
+#include <QDialog>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+namespace Store { struct App; struct Preview; struct PackageReview; struct RemovalReview; }
+
+namespace Widgets {
+enum class RemovalChoice { Cancel, Remove, RemoveAndTrash };
+RemovalChoice removalDialog(QWidget *parent, const Store::App &app, const Store::RemovalReview &review);
+bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &folders);
+void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Preview &preview,
+                    const Store::PackageReview &review);
+QWidget *technicalDetails(const Store::PackageReview &review, const Store::Preview &preview);
+bool installDialog(QWidget *parent, const Store::App &app, const Store::Preview &preview);
+QVBoxLayout *dialogBody(QDialog &dialog, const QString &title);
+bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action = {});
+QLabel *label(const QString &text, int pixels, int weight = QFont::Normal, bool muted = false);
+QPushButton *button(const QString &text, const QString &kind = {});
+QFrame *rule();
+QHBoxLayout *row(QVBoxLayout *layout, int gap = 10);
+QVBoxLayout *panel(QVBoxLayout *body);
+QLabel *paragraph(const QString &text, bool muted = true);
+}
