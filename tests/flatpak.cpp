@@ -38,7 +38,8 @@ App fixture(bool installed, bool updates = false) {
     }
     throw std::runtime_error("Missing fixture in the isolated catalog");
 }
-void change(const App &app, Action action) {
+void change(App app, Action action) {
+    if (action == Action::Install) app.revision = app.reviewedCommit();
     require(app.scope == "user" && app.origin == "fixture" && app.id == "org.example.StoreFixture",
             "Refusing to act on anything outside the fixture");
     bool sawProgress = false;
@@ -228,6 +229,12 @@ int main(int argc, char **argv) {
         require(!applyFlatpakFile(selected,"user").ok,"Changed package was accepted");
         auto item = fixture(false);
         const auto info = preview(item,{});
+        item.revision = info.revision;
+        require(item.revision.size() == 64,"Missing install commit");
+        auto stale = item;
+        stale.revision = QString(64,'0');
+        require(!transact(stale,Action::Install,{}).ok,"Unexpected revision accepted");
+        fixture(false);
         require(!info.downloadSize.isEmpty() && !info.installedSize.isEmpty(),"Missing package sizes");
         require(info.access.contains("Network"),"Missing Flatpak permission");
         require(!info.runtime.installed && info.runtime.name == "org.example.Platform 1",
@@ -259,9 +266,10 @@ int main(int argc, char **argv) {
         Catalog platforms;
         addFlatpaks(platforms,true,true,{"user"});
         bool foundPlatform = false;
-        for (const auto &update : platforms.pendingUpdates()) {
+        for (auto update : platforms.pendingUpdates()) {
             if (update.isRuntime && update.ref == platform && update.scope == "user" && update.origin == "fixture") {
                 foundPlatform = true;
+                reviewFlatpakAccess(update);
                 auto outcome = transact(update,Action::Update,{});
                 require(outcome.ok,outcome.text);
             }
@@ -290,6 +298,8 @@ int main(int argc, char **argv) {
                 "The automatic update did not keep the reviewed revision");
         auto manual = fixture(true,true);
         require(!manual.next.isEmpty(),"The revision with new access needs manual review");
+        reviewFlatpakAccess(manual);
+        require(manual.accessChanges.contains("home"),"Missing manual access change");
         change(manual,Action::Update);
         auto updated = fixture(true,true);
         require(updated.next.isEmpty(),"The update is still pending");

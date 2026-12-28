@@ -341,6 +341,20 @@ void flatpakOperation(FlatpakTransaction *,FlatpakTransactionOperation *,
     reportFlatpak(progress,data);
 }
 
+struct FlatpakTarget {
+    const App &app;
+    bool changed = false;
+};
+
+gboolean verifyTarget(FlatpakTransaction *transaction, gpointer data) {
+    auto &target = *static_cast<FlatpakTarget *>(data);
+    const auto &app = target.app;
+    g_autoptr(FlatpakTransactionOperation) op = flatpak_transaction_get_operation_for_ref(
+        transaction,app.origin.toUtf8(),app.flatpakRef().toUtf8(),nullptr);
+    target.changed = !op || app.revision != flatpak_transaction_operation_get_commit(op);
+    return !target.changed;
+}
+
 Result managedFlatpak(const App &app, Action action, ProgressCallback progress, std::stop_token stop) {
     g_autoptr(GCancellable) cancel = g_cancellable_new();
     std::stop_callback callback(stop,[cancel] { g_cancellable_cancel(cancel); });
@@ -359,6 +373,8 @@ Result managedFlatpak(const App &app, Action action, ProgressCallback progress, 
     if (!installation) return failure();
     g_autoptr(FlatpakTransaction) transaction = flatpak_transaction_new_for_installation(installation,cancel,&error);
     if (!transaction) return failure();
+    FlatpakTarget target{app};
+    g_signal_connect(transaction,"ready",G_CALLBACK(verifyTarget),&target);
     flatpak_transaction_set_no_interaction(transaction,true);
     g_signal_connect(transaction,"new-operation",G_CALLBACK(flatpakOperation),&progress);
     const auto ref = app.flatpakRef().toUtf8();
@@ -369,7 +385,10 @@ Result managedFlatpak(const App &app, Action action, ProgressCallback progress, 
         if (!flatpak_transaction_add_update(transaction,ref,nullptr,revision.isEmpty() ? nullptr : revision.constData(),&error))
             return failure();
     } else return {false,"Unsupported change."};
-    if (!flatpak_transaction_run(transaction,cancel,&error)) return failure();
+    if (!flatpak_transaction_run(transaction,cancel,&error)) {
+        if (target.changed) return {false,"The reviewed Flatpak changed. Refresh and review it again."};
+        return failure();
+    }
     return {true,{}};
 }
 }
@@ -388,12 +407,9 @@ Result transact(const App &app, Action action, const QString &brew, const Progre
             if (!origin.ok || app.origin.isEmpty() || origin.text.trimmed() != app.origin)
                 return {false,"The selected Flatpak installation changed. Refresh the catalog."};
         }
-        if (stop.stop_possible() && action != Action::Remove)
+        if (action != Action::Remove) {
+            if (app.revision.size() != 64) return {false,"Review the Flatpak revision first."};
             return managedFlatpak(app,action,progress,stop);
-        if (progress && action != Action::Remove) {
-            // Keep --assumeyes and closed stdin. --noninteractive hides progress.
-            args.removeAll("--noninteractive");
-            return run("flatpak",args,-1,flatpakProgress(app,progress));
         }
         return run("flatpak", args, -1);
     }

@@ -45,10 +45,20 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         choice->setAccessibleName(app.name);
         choice->setAccessibleDescription(Koi::tr("%1. Installed %2. Available %3. Download %4.")
                                          .arg(identity,installed,app.next,size));
+        if (!app.accessChanges.isEmpty()) {
+            choice->setAccessibleDescription(choice->accessibleDescription() + " " + app.accessChanges);
+            auto changes = paragraph(app.accessChanges,false);
+            changes->setObjectName("accessChanges");
+            rows->addWidget(changes);
+        }
         choice->setToolTip(app.name);
         choice->setMinimumWidth(0);
         choice->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-        choice->setChecked(true);
+        if (app.source == Store::Source::Flatpak && app.revision.isEmpty()) {
+            choice->setEnabled(false);
+            rows->addWidget(paragraph(Koi::tr("Revision unavailable. Refresh this source.")));
+        }
+        choice->setChecked(choice->isEnabled());
         choices.append(choice);
         line->addWidget(choice,1);
         line->addWidget(label(size,12,QFont::Medium));
@@ -71,13 +81,14 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     apply->setAutoDefault(false);
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     connect(apply,&QPushButton::clicked,&dialog,&QDialog::accept);
+    const auto eligible = std::count_if(choices.begin(),choices.end(),[](auto b) { return b->isEnabled(); });
     QList<App> selection;
     auto recalculate = [&] {
         selection.clear();
         for (int i = 0; i < updates.size(); ++i)
             if (choices.at(i)->isChecked()) selection.append(updates.at(i));
         summary->setText(QString("%1 selected  ·  %2").arg(selection.size()).arg(Store::updateSize(selection)));
-        const bool all = selection.size() == updates.size();
+        const bool all = selection.size() == eligible;
         toggle->setText(all ? Koi::tr("Deselect All") : Koi::tr("Select All"));
         apply->setText(all ? Koi::tr("Update All") : Koi::tr("Update Selected"));
         apply->setEnabled(!selection.isEmpty());
@@ -85,10 +96,10 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     for (auto choice : choices)
         connect(choice,&QCheckBox::toggled,&dialog,recalculate);
     connect(toggle,&QPushButton::clicked,&dialog,[&] {
-        const bool all = selection.size() != updates.size();
+        const bool all = selection.size() != eligible;
         for (auto choice : choices) {
             QSignalBlocker block(choice);
-            choice->setChecked(all);
+            choice->setChecked(choice->isEnabled() && all);
         }
         recalculate();
     });

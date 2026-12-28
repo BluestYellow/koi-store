@@ -483,9 +483,17 @@ void Window::render() {
             review->setAccessibleName(Koi::tr("Review and select updates"));
             connect(review,&QPushButton::clicked,this,[this,pending] {
                 if (loading || smoke) return;
-                QList<Job> jobs;
-                for (const auto &app : reviewUpdates(pending)) jobs.emplaceBack(app,Action::Update);
-                enqueue(jobs);
+                busy(Koi::tr("Comparing update permissions…"));
+                async([pending] {
+                    auto items = pending;
+                    for (auto &item : items) reviewFlatpakAccess(item);
+                    return items;
+                },[this](QList<App> items) {
+                    busy({});
+                    QList<Job> jobs;
+                    for (const auto &app : reviewUpdates(items)) jobs.emplaceBack(app,Action::Update);
+                    if (!jobs.isEmpty()) enqueue(jobs);
+                });
             });
             bar->addWidget(review);
         }
@@ -987,7 +995,7 @@ void Window::syncAction() {
     const bool scheduled = queue.contains(*selected) || completedUpdates.contains(selected->updateId());
     if (scheduled && !current) changeButton->setText(queue.contains(*selected) ? Koi::tr("Queued") : Koi::tr("Done"));
     changeButton->setEnabled((!loading || queue.current.has_value()) && !scheduled &&
-                             (!inspecting && (selected->installed || details.canInstall())));
+                             (!inspecting && (selected->installed ? details.plan.blocked.isEmpty() : details.canInstall())));
 }
 
 void Window::notice(const QString &message, const QString &details) {
@@ -1073,6 +1081,10 @@ void Window::change(App app, Action action, Store::Deb deb) {
             enqueue({Job{app,Action::Remove,{},cleanup}});
         });
         return;
+    }
+    if (app.source == Source::Flatpak) {
+        if (details.revision.isEmpty()) return;
+        app.revision = details.revision;
     }
     const QString verb = action == Action::Install ? "Install" : "Update";
     if (action == Action::Install) {
@@ -1720,6 +1732,8 @@ void Window::verifyUi() {
         two.scope = "user";
         two.arch = "x86_64";
         two.ref = two.id + "/x86_64/stable";
+        two.revision = QString(64,'a');
+        two.accessChanges = "Added access to your home folder.";
         QTimer::singleShot(80,this,[&] {
             auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!modal) { ok = false; return; }
@@ -1727,6 +1741,8 @@ void Window::verifyUi() {
             auto toggle = modal->findChild<QPushButton *>("toggleSelection");
             auto apply = modal->findChild<QPushButton *>("action");
             if (choices.size() != 2 || !toggle || !apply) { ok = false; modal->reject(); return; }
+            auto warning = modal->findChild<QLabel *>("accessChanges");
+            ok &= warning && warning->isVisible() && warning->text() == two.accessChanges;
             ok &= apply->text() == "Update All" && choices.last()->accessibleDescription().contains("flathub");
             toggle->click();
             ok &= !apply->isEnabled() && !choices.first()->isChecked() && !choices.last()->isChecked();

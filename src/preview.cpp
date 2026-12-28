@@ -499,6 +499,7 @@ PackageReview Preview::review(const App &app, const QString &digest) const {
     detail("Likely toolkit",app.technology());
     if (flatpak) {
         detail("Remote",app.origin);
+        detail("Reviewed commit",revision);
         detail("Branch",app.ref.section('/',2));
         detail("Runtime",app.runtime);
         detail("Runtime on disk",runtime.installedSize);
@@ -549,6 +550,11 @@ Preview preview(const App &app, const QString &brew, bool offline) {
     Preview p;
     if (!validId(app.id)) return p;
     if (app.source == Source::Brew) return brewPreview(app,brew);
+    if (app.source == Source::Flatpak && (!app.installed || !app.next.isEmpty())) {
+        p.revision = app.reviewedCommit(offline);
+        if (p.revision.isEmpty())
+            p.plan.blocked = "The Flatpak revision could not be confirmed. Refresh this source before continuing.";
+    }
     if (app.isRuntime || app.source == Source::Desktop) return p;
     p.version = app.version;
     if (app.source == Source::Apt) {
@@ -571,6 +577,7 @@ Preview preview(const App &app, const QString &brew, bool offline) {
             p.warning = "Flathub details are unavailable. Showing the local listing.";
         const auto scope = "--" + app.scope;
         QStringList remote{"remote-info", scope, "--show-metadata", app.origin, app.flatpakRef()};
+        if (!p.revision.isEmpty()) remote.insert(2,"--commit="+p.revision);
         if (offline) remote.insert(2,"--cached");
         if (app.installed) {
             auto local = run("flatpak",{"info",scope,"--show-metadata",app.flatpakRef()},6000);

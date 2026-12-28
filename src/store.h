@@ -28,7 +28,8 @@ struct App {
     QStringList extends;
     qint64 updateBytes = -1;
     bool unchangedAccess = false;
-    QString revision;
+    QString revision, accessChanges, catalogCommit;
+    QString reviewedCommit(bool offline = false) const;
     QString updateId() const;
     QString flatpakRef() const;
     bool installed = false, system = false, protectedPackage = false, graphical = false;

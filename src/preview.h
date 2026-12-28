@@ -45,6 +45,7 @@ struct Preview {
     QString summary, about, developer, license, section, maintainer;
     QString version, downloadSize, installedSize, dependencies;
     QString release, date, notes, permissions, warning;
+    QString revision;
     QString age, permissionChanges, effectiveAccess;
     QString accessLevel() const;
     RuntimeInfo runtime;

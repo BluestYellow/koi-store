@@ -272,6 +272,7 @@ static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QStr
             app.listing = std::make_shared<Listing>();
             app.listing->installedSize = f.value(6).simplified();
             app.listing->downloadSize = f.value(7).simplified();
+            app.catalogCommit = f.value(8).trimmed();
         }
         refs.insert(app.key(), catalog.apps.size());
         catalog.apps.append(app);
@@ -311,7 +312,7 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         const auto platforms = run("flatpak", {"list",flag,"--runtime","--all",columns});
         if (platforms.ok) mergeFlatpak(catalog,refs,scope,platforms.text,true,flathub,true);
         else catalog.warnings << "Flatpak runtimes — " + platforms.text;
-        QStringList args{"remote-ls", flag, "--app", columns + ",installed-size,download-size"};
+        QStringList args{"remote-ls", flag, "--app", columns + ",installed-size,download-size,commit"};
         if (!refresh) args << "--cached";
         auto remote = run("flatpak", args, 45000);
         if (!remote.ok) {
@@ -348,6 +349,7 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
             for (auto &app : catalog.apps) {
                 if (!app.installed || app.scope != scope || app.origin != f[1] || app.flatpakRef() != f[0]) continue;
                 app.next = f.value(2);
+                app.catalogCommit = f.value(4).trimmed();
                 if (app.next.isEmpty() || app.next == app.version)
                     app.next = ("Revision " + f.value(4)).trimmed();
                 app.updateBytes = downloadBytes(f.value(3));

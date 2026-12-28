@@ -8,6 +8,7 @@ namespace Store {
 bool automaticCandidate(const App &app);
 bool checkDue(QDateTime last,QDateTime now);
 bool canCheckAlongsideDesktop(const QString &state);
+void reviewFlatpakAccess(App &app);
 void checkAutomaticAccess(Catalog &catalog);
 struct Job {
     App app;

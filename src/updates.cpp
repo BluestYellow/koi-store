@@ -18,22 +18,46 @@ bool automaticCandidate(const App &app) {
         !flatpakArgs(app,Action::Update).isEmpty();
 }
 
-void checkAutomaticAccess(Catalog &catalog) {
+QString App::reviewedCommit(bool offline) const {
+    if (source != Source::Flatpak || !validId(origin) ||
+        flatpakArgs(*this,installed ? Action::Update : Action::Install).isEmpty()) return {};
+    QStringList args{"remote-info","--"+scope,"--show-commit",origin,flatpakRef()};
+    if (offline) args.insert(2,"--cached");
+    const auto remote = run("flatpak",args,8000);
     static const QRegularExpression commit(R"(\A[0-9a-f]{64}\z)");
-    for (auto &app : catalog.apps) {
-        app.unchangedAccess = false;
-        app.revision.clear();
-        if (!automaticCandidate(app)) continue;
-        const auto installed = run("flatpak",{"info","--user","--show-metadata",app.flatpakRef()},3000);
-        const auto remote = run("flatpak",{"remote-info","--user","--show-commit",app.origin,app.flatpakRef()},8000);
-        const auto revision = remote.text.trimmed();
-        if (!installed.ok || !remote.ok || !commit.match(revision).hasMatch()) continue;
-        const auto next = run("flatpak",{"remote-info","--user","--commit="+revision,"--show-metadata",
-            app.origin,app.flatpakRef()},8000);
-        if (!next.ok || installed.text.isEmpty() || installed.text != next.text) continue;
-        app.unchangedAccess = true;
-        app.revision = revision;
+    const auto resolved = remote.text.trimmed();
+    if (!remote.ok || !commit.match(resolved).hasMatch() || !resolved.startsWith(catalogCommit)) return {};
+    return resolved;
+}
+
+void reviewFlatpakAccess(App &app) {
+    if (app.source != Source::Flatpak) return;
+    if (app.isRuntime) {
+        app.revision = app.reviewedCommit();
+        return;
     }
+    app.unchangedAccess = false;
+    app.revision.clear();
+    app.accessChanges = "Permission comparison unavailable.";
+    if (!validId(app.origin) || flatpakArgs(app,Action::Update).isEmpty()) return;
+    const auto scope = "--" + app.scope;
+    const auto installed = run("flatpak",{"info",scope,"--show-metadata",app.flatpakRef()},3000);
+    const auto revision = app.reviewedCommit();
+    if (revision.isEmpty()) return;
+    app.revision = revision;
+    const auto next = run("flatpak",{"remote-info",scope,"--commit="+revision,"--show-metadata",
+        app.origin,app.flatpakRef()},8000);
+    if (!installed.ok || !next.ok || installed.text.isEmpty()) return;
+    app.accessChanges = permissionDiff(app.id,installed.text,next.text);
+    app.unchangedAccess = installed.text == next.text;
+}
+
+void checkAutomaticAccess(Catalog &catalog) {
+    for (auto &app : catalog.apps)
+        if (automaticCandidate(app)) {
+            reviewFlatpakAccess(app);
+            if (!app.unchangedAccess) app.revision.clear();
+        }
 }
 
 QString App::flatpakRef() const {
@@ -67,6 +91,7 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
         auto old = pending.constFind(app.updateId());
         if (old != pending.cend() && app.version == old->version) {
             app.next = old->next;
+            app.catalogCommit = old->catalogCommit;
             app.updateBytes = old->updateBytes;
         }
     }
