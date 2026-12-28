@@ -1,4 +1,5 @@
 #include "store.h"
+#include "i18n.h"
 #include "brewsetup.h"
 #include <QLocale>
 #include <QRegularExpression>
@@ -433,6 +434,11 @@ Result transact(const App &app, Action action, const QString &brew, const Progre
     case Source::Apt:
     case Source::File: return debianTransaction(app,action,false,nullptr,progress,stop);
     case Source::Brew: {
+        if (action == Action::Update) {
+            const auto current = preview(app,brew);
+            if (!current.canInstall() || !app.approvedPlan.matches(current.plan.operations))
+                return {false,Koi::tr("Homebrew requirements changed or could not be verified. Review the update again.")};
+        }
         TextCallback onLine;
         if (progress && action != Action::Remove) {
             // Only translate recognized headings. Logs and commands stay out of the status bar.

@@ -122,22 +122,23 @@ QList<App> Catalog::pendingUpdates() const {
 
 void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<Source> only,
                             const QSet<QString> &completed) {
-    // Preserve pending revisions only for installations that have not
-    // changed and whose provider was not checked by this refresh.
+    // Only a complete check may clear a pending revision on an unchanged installation.
     QHash<QString,App> pending;
     for (const auto &app : before.apps) {
-        if (!app.installed || app.next.isEmpty() || app.source == Source::Apt ||
-            (checking && (!only || app.source == *only)) || completed.contains(app.updateId())) continue;
+        if (!app.installed || app.next.isEmpty() || completed.contains(app.updateId())) continue;
+        const bool queried = app.source == Source::Apt || (checking && (!only || app.source == *only));
+        if (queried && checkedSource(app.source)) continue;
         pending.insert(app.updateId(),app);
     }
     if (pending.isEmpty()) return;
     for (auto &app : apps) {
-        if (!app.installed || app.source == Source::Apt || !app.next.isEmpty()) continue;
+        if (!app.installed || !app.next.isEmpty()) continue;
         auto old = pending.constFind(app.updateId());
         if (old != pending.cend() && app.version == old->version) {
             app.next = old->next;
             app.catalogCommit = old->catalogCommit;
             app.updateBytes = old->updateBytes;
+            app.securityArchive = old->securityArchive;
         }
     }
 }

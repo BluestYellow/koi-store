@@ -411,12 +411,15 @@ Preview brewPreview(const App &app, const QString &brew) {
     } else if (!files.isEmpty() || formula["versions"].toObject()["bottle"].isBool()) {
         data.bottle = Koi::tr("No prebuilt package listed for this system");
     }
-    if (!app.installed && !data.disabled) {
+    if ((!app.installed || !app.next.isEmpty()) && !data.disabled) {
         const auto missing = run(brew,{"deps","--formula","--missing",app.id},8000);
         p.plan.checked = missing.ok;
         if (missing.ok) {
             p.plan.additional = missing.text.trimmed().split('\n',Qt::SkipEmptyParts);
             p.plan.additional.removeDuplicates();
+            p.plan.operations = p.plan.additional;
+            p.plan.operations << app.id + "@" + p.version;
+            p.plan.operations.sort();
         }
     }
     return p;
@@ -568,7 +571,8 @@ Preview preview(const App &app, const QString &brew, bool offline) {
     if (!validId(app.id)) return p;
     if (app.source == Source::Brew) {
         p = brewPreview(app,brew);
-        if (!app.installed && (p.version.isEmpty() || !p.plan.checked))
+        if ((!app.installed || !app.next.isEmpty()) &&
+            (p.version.isEmpty() || !p.plan.checked || (app.installed && p.version != app.next)))
             p.plan.blocked = Koi::tr("Homebrew could not confirm the version and dependencies. Update Homebrew and try again.");
         return p;
     }

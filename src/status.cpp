@@ -118,7 +118,9 @@ void Window::syncAction() {
         changeButton->setText(current ? Koi::tr("Installing…") : Koi::tr("Install"));
     const bool scheduled = queue.contains(*selected) || completedUpdates.contains(selected->updateId());
     if (scheduled && !current) changeButton->setText(queue.contains(*selected) ? Koi::tr("Queued") : Koi::tr("Done"));
-    changeButton->setEnabled((!loading || queue.current.has_value()) && !scheduled &&
+    const bool uncertain = selected->installed && !selected->next.isEmpty() && !catalog.checkedSource(selected->source);
+    if (uncertain && !scheduled) changeButton->setText(Koi::tr("Check source first"));
+    changeButton->setEnabled(!uncertain && (!loading || queue.current.has_value()) && !scheduled &&
                              (!inspecting && (selected->installed ? details.plan.blocked.isEmpty() : details.canInstall())));
 }
 

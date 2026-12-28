@@ -102,7 +102,7 @@ void Window::change(App app, Action action, Store::Deb deb) {
         if (details.revision.isEmpty()) return;
         app.revision = details.revision;
     }
-    if (app.source == Source::File || app.source == Source::Apt) app.approvedPlan = details.plan;
+    if (app.source != Source::Flatpak) app.approvedPlan = details.plan;
     const QString verb = action == Action::Install ? Koi::tr("Install") : Koi::tr("Update");
     if (action == Action::Install) {
         if (!selected || selected->key() != app.key() || inspecting) return;

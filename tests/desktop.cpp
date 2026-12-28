@@ -371,6 +371,8 @@ void Window::verifySetup(const QString &suffix) {
 }
 
 void Window::verifyBatch(const QString &name) {
+    const auto incomplete = catalog.incomplete;
+    catalog.incomplete.clear();
     App one, two;
     one.id = one.name = "Editor";
     one.installed = true;
@@ -423,6 +425,16 @@ void Window::verifyBatch(const QString &name) {
     });
     const auto chosen = reviewUpdates({one,two});
     UI_CHECK(chosen.size() == 1 && chosen.first().id == two.id);
+    catalog.incomplete.insert(Source::Apt);
+    QTimer::singleShot(0,this,[&] {
+        auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!modal) { UI_CHECK(false); return; }
+        auto choice = modal->findChild<QCheckBox *>("updateChoice");
+        UI_CHECK(choice && !choice->isEnabled() && !choice->isChecked());
+        modal->reject();
+    });
+    UI_CHECK(reviewUpdates({one}).isEmpty());
+    catalog.incomplete = incomplete;
 }
 
 void Window::verifyUi() {

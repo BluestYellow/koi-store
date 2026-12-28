@@ -134,10 +134,11 @@ void Window::render(std::optional<QList<int>> matches) {
             connect(review,&QPushButton::clicked,this,[this,pending] {
                 if (loading || smoke) return;
                 busy(Koi::tr("Comparing update permissions…"));
-                async([pending] {
+                async([pending,brew=catalog.brew] {
                     auto items = pending;
                     for (auto &item : items) {
                         if (item.source == Source::Apt) item.approvedPlan = debianPlan(item);
+                        else if (item.source == Source::Brew) item.approvedPlan = preview(item,brew).plan;
                         else reviewFlatpakAccess(item);
                     }
                     return items;

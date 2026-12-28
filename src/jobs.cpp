@@ -38,7 +38,14 @@ QString Job::installedVersion(const QString &brew) const {
 }
 
 bool JobQueue::contains(const App &app) const {
-    auto matches = [&](const Job &job) { return job.app.updateId() == app.updateId(); };
+    auto debian = [](Source source) { return source == Source::File || source == Source::Apt; };
+    auto matches = [&](const Job &job) {
+        const auto &other = job.app;
+        if (!debian(app.source) || !debian(other.source)) return other.updateId() == app.updateId();
+        // Keep cancellation keys distinct, but serialize competing package targets.
+        return app.id == other.id && (app.arch == other.arch || app.arch == "all" || other.arch == "all" ||
+                                      app.arch.isEmpty() || other.arch.isEmpty());
+    };
     return (current && matches(*current)) || std::any_of(pending.begin(),pending.end(),matches);
 }
 

@@ -55,11 +55,11 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         choice->setToolTip(app.name);
         choice->setMinimumWidth(0);
         choice->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-        if (app.source == Store::Source::Apt) {
+        if (app.source == Store::Source::Apt || app.source == Store::Source::Brew) {
             const auto &plan = app.approvedPlan;
             if (!plan.checked || !plan.blocked.isEmpty()) {
                 choice->setEnabled(false);
-                rows->addWidget(paragraph(Koi::tr("Could not confirm Debian changes. Refresh and try again.")));
+                rows->addWidget(paragraph(Koi::tr("Could not confirm %1 changes. Refresh and try again.").arg(app.provider())));
             }
             if (!plan.additional.isEmpty()) rows->addWidget(paragraph(Koi::tr("Also installs %1").arg(plan.additional.join(", "))));
             if (!plan.upgrades.isEmpty()) rows->addWidget(paragraph(Koi::tr("Also updates %1").arg(plan.upgrades.join(", "))));
@@ -72,6 +72,10 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
             choice->setEnabled(false);
             if (app.accessChanges.text.isEmpty())
                 rows->addWidget(paragraph(Koi::tr("Could not verify permissions. Refresh this source.")));
+        }
+        if (!catalog.checkedSource(app.source)) {
+            choice->setEnabled(false);
+            rows->addWidget(paragraph(Koi::tr("Last known update. Check this source again before installing.")));
         }
         if (choice->isEnabled() && app.accessChanges.changed) {
             auto hint = Koi::tr("Review these changes and select this app individually.");

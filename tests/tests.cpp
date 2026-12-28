@@ -560,6 +560,24 @@ static void verifyUpdates() {
     launcher.id = "sample";
     launcher.installed = true;
     launcher.next = "3";
+    launcher.arch = "amd64";
+    App archive = launcher;
+    archive.source = Source::File;
+    archive.installed = false;
+    archive.ref = "/test/editor.deb";
+    JobQueue files;
+    CHECK(files.enqueue({archive,Action::Install}));
+    CHECK(!files.enqueue({launcher,Action::Update}));
+    CHECK(files.startNext() && files.contains(launcher));
+    archive.ref = "/test/other.deb";
+    CHECK(files.contains(archive));
+    launcher.arch = "arm64";
+    CHECK(!files.contains(launcher));
+    launcher.arch = "all";
+    CHECK(files.contains(launcher));
+    JobQueue packages;
+    CHECK(packages.enqueue({launcher,Action::Remove}) && packages.contains(archive));
+
     App second = launcher;
     second.desktop = "app.desktop";
     Catalog previous;
@@ -574,6 +592,16 @@ static void verifyUpdates() {
     fresh.apps[0].next.clear();
     fresh.retainUpdates(previous,true,Source::Flatpak,{});
     CHECK(fresh.apps[0].next.isEmpty());
+    Catalog partial = previous;
+    partial.incomplete = {Source::Flatpak,Source::Apt};
+    for (auto &item : partial.apps) item.next.clear();
+    partial.apps[1].version = "updated";
+    partial.retainUpdates(previous,true,{},{});
+    CHECK(partial.apps[0].next == "2" && partial.apps[1].next.isEmpty());
+    CHECK(partial.apps[2].next == "3" && partial.pendingUpdates().size() == 2);
+    for (auto &item : partial.apps) item.next.clear();
+    partial.retainUpdates(previous,true,{},{launcher.updateId()});
+    CHECK(partial.apps[2].next.isEmpty() && partial.apps[3].next.isEmpty());
     fresh.apps[0].origin = "other";
     fresh.retainUpdates(previous,false,{},{});
     CHECK(fresh.apps[0].next.isEmpty());
@@ -800,7 +828,11 @@ install) test "$2 $3" = '--formula new-tool' || exit 1
 printf '==> Fetching downloads for: new-tool\n==> Installing new-tool dependency: libb (1.0)\n'
 printf '==> Pouring libb--1.0.x86_64_linux.bottle.tar.gz\n==> Installing new-tool dependency: <invalid>\n'
 printf '==> Installing new-tool\nOther output';;
-deps) test "$2 $3 $4" = '--formula --missing new-tool' || exit 1
+deps) if test "$2 $3 $4" = '--formula --missing fish'; then
+  test -n "$KOI_TEST_DEPS" || exit 1
+  echo "$KOI_TEST_DEPS"; exit 0
+fi
+test "$2 $3 $4" = '--formula --missing new-tool' || exit 1
 printf 'libb\nlibc\n';;
 info) test "$2 $3" = '--json=v2 --formula' || exit 1
 case "$4" in
@@ -892,9 +924,21 @@ esac
     CHECK(Job(tool,Action::Install).installedVersion(fake).isEmpty());
     CHECK(Job(fish,Action::Remove).installedVersion(fake).isEmpty());
     const auto installedInfo = preview(fish,fake);
+    CHECK(!installedInfo.canInstall() && !installedInfo.plan.checked);
+    CHECK(!transact(fish,Action::Update,fake).ok);
+    qputenv("KOI_TEST_DEPS","libsound");
+    fish.approvedPlan = preview(fish,fake).plan;
+    CHECK(fish.approvedPlan.checked && fish.approvedPlan.additional == QStringList{"libsound"});
+    qputenv("KOI_TEST_DEPS","libchanged");
+    CHECK(!transact(fish,Action::Update,fake).ok);
+    qputenv("KOI_TEST_DEPS","libsound");
+    auto stale = fish;
+    stale.next = "1.1";
+    CHECK(!preview(stale,fake).canInstall() && !transact(stale,Action::Update,fake).ok);
     CHECK(installedInfo.version == "1.2" && installedInfo.warning.contains("deprecated"));
     CHECK(fish.icon == "utilities-terminal" && fish.next == "1.2" && !tool.installed);
     CHECK(fish.version == "1.0" && transact(fish, Action::Update, fake).ok);
+    qunsetenv("KOI_TEST_DEPS");
     CHECK(removeApp(fish,fake,std::nullopt).ok);
 }
 
