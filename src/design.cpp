@@ -179,7 +179,7 @@ static QImage readDesktopIcon(const QString &path, int pixels) {
     static auto plugin = qobject_cast<QImageIOPlugin *>(loader.instance());
     QFile source(path);
     const QSize size(pixels,pixels);
-    if (plugin && source.open(QIODevice::ReadOnly)) {
+    if (plugin && path.endsWith(".svg",Qt::CaseInsensitive) && source.open(QIODevice::ReadOnly)) {
         std::unique_ptr<QImageIOHandler> reader(plugin->create(&source,"svg"));
         if (reader) {
             QImage image;
@@ -205,8 +205,10 @@ void Listings::requestIcon(const QString &name, const QString &key, bool cutefis
         QString path;
         if (name.startsWith('/')) path = name;
         else if (Store::validId(name)) {
-            QStringList patterns{"icons/hicolor/scalable/apps/%1.svg","icons/hicolor/128x128/apps/%1.png",
-                                 "icons/hicolor/64x64/apps/%1.png","icons/hicolor/48x48/apps/%1.png","pixmaps/%1.png"};
+            QStringList patterns{"icons/hicolor/scalable/apps/%1.svg"};
+            for (int size : {192,256,512,1024,128,96,64,48,32,24,16})
+                patterns << QString("icons/hicolor/%1x%1/apps/%2.png").arg(size);
+            patterns << "pixmaps/%1.png" << "pixmaps/%1.svg" << "pixmaps/%1.xpm";
             if (cutefish) patterns.prepend("icons/Cutefish/apps/scalable/%1.svg");
             for (const auto &pattern : patterns) {
                 path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,pattern.arg(name));
@@ -240,7 +242,7 @@ QPixmap artwork(const Store::App &app, int size, qreal dpr) {
         return icon;
     }
     const auto suffix = "|" + QString::number(size) + "/" + QString::number(dpr);
-    const auto cacheKey = "icon:" + QString::number(int(app.source)) + "|" + app.icon + suffix;
+    const auto cacheKey = "icon:" + QIcon::themeName() + "|" + QString::number(int(app.source)) + "|" + app.icon + suffix;
     QPixmap image;
     if (QPixmapCache::find(cacheKey, &image)) return image;
     bool waiting = false;

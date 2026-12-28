@@ -149,13 +149,15 @@ DiscoverPicks discoverApps(const Catalog &catalog, const Ratings &ratings, QDate
         std::stable_sort(out.begin(),out.end(),[](const RatedApp &a,const RatedApp &b) {
             return a.rating.count > b.rating.count;
         });
+        int used = 0;
         out.removeIf([&](const RatedApp &choice) {
+            if (used == DiscoverPicks::perList) return true;
             const auto id = catalog.apps.at(choice.index).componentId();
             if (seen.contains(id)) return true;
             seen.insert(id);
+            ++used;
             return false;
         });
-        if (out.size() > DiscoverPicks::perList) out.resize(DiscoverPicks::perList);
     };
     select(picks.creative,{"Graphics","Photography","Audio","Video","AudioVideoEditing"});
     select(picks.work,{"Office","Productivity","Development","Education"});

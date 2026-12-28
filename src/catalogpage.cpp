@@ -324,12 +324,31 @@ void Window::showResults(QList<int> indices) {
         if (!catalogLoaded) {
             heading = query.trimmed().isEmpty() ? Koi::tr("Finding apps…") : Koi::tr("Searching…");
             info.clear();
+        } else if (query.trimmed().isEmpty() && section == Filter::AllApps) {
+            if (collection == "Popular Apps") {
+                heading = Koi::tr("No ratings available");
+                info = Koi::tr("Browse All Apps or check online content settings in Software Sources.");
+            } else if (collection == "New Releases" || collection == "Recently Updated") {
+                heading = Koi::tr("No recent releases");
+                info = Koi::tr("No matching release dates are available. Choose another collection or All Apps.");
+            } else {
+                heading = Koi::tr("No apps available");
+                info = Koi::tr("Try another collection or check Software Sources.");
+            }
+        } else if (query.trimmed().isEmpty() && installedSection(section)) {
+            heading = Koi::tr("No installed items in this view");
+            info = Koi::tr("Choose another installed category or browse Discover.");
+        } else if (section == Filter::Updates && !catalog.incomplete.isEmpty()) {
+            heading = Koi::tr("Update check incomplete");
+            info = Koi::tr("Check the unavailable sources again to confirm pending updates.");
         } else if (section == Filter::Updates) {
             heading = checked ? Koi::tr("No updates available") : Koi::tr("Check for updates");
             info = checked ? Koi::tr("Your package managers reported no available updates.") :
                              Koi::tr("Refresh Flatpak, APT, and available Homebrew sources to check installed software.");
         }
-        center->addWidget(label(heading,17,QFont::DemiBold),0,Qt::AlignCenter);
+        auto title = label(heading,17,QFont::DemiBold);
+        title->setObjectName("emptyTitle");
+        center->addWidget(title,0,Qt::AlignCenter);
         auto msg = paragraph(info);
         msg->setAlignment(Qt::AlignCenter);
         center->addWidget(msg);
@@ -402,7 +421,6 @@ void Window::discover(QVBoxLayout *body) {
     if (!ratings) requestRatings(false);
     static const Ratings empty;
     picks = Store::discoverApps(catalog,ratings ? *ratings : empty,now.date());
-    sourceSuggestions(body);
     auto browseRow = row(body,8);
     auto categories = Controls::picker();
     categories->setObjectName("categories");
@@ -465,4 +483,5 @@ void Window::discover(QVBoxLayout *body) {
     all->setObjectName("showAllApps");
     connect(all,&QPushButton::clicked,this,[this] { navigate(Filter::AllApps); });
     browseRow->addWidget(all);
+    sourceSuggestions(body);
 }

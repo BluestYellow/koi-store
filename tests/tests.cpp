@@ -376,6 +376,21 @@ static void verifyRatings(const QString &cache) {
     const auto offlinePicks = discoverApps(catalog,{},day);
     CHECK(offlinePicks.local.size() == 4 && !offlinePicks.local.first().rating.count);
     CHECK(discoverApps(Catalog{},{},day).local.isEmpty());
+    Catalog overlap;
+    Ratings votes;
+    for (int i = 0; i < 5; ++i) {
+        App candidate;
+        candidate.graphical = true;
+        candidate.source = Source::Flatpak;
+        candidate.id = "org.example.Test" + QString::number(i);
+        candidate.ref = candidate.id + "/x86_64/stable";
+        candidate.listing = std::make_shared<Listing>();
+        candidate.listing->categories = {"Graphics","Education"};
+        overlap.apps << candidate;
+        votes.insert(candidate.id,{4.8,100-i});
+    }
+    const auto sections = discoverApps(overlap,votes,day);
+    CHECK(sections.creative.size() == 4 && sections.work.size() == 1 && sections.work.first().index == 4);
     const auto mixed = discoverApps(catalog,ratings,day);
     CHECK(mixed.creative.size() == 1 && catalog.apps.at(mixed.creative.first().index).id == "Gtk");
     const auto empty = discoverQt6(catalog,{},day);

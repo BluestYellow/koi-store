@@ -26,6 +26,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QUrl>
 
 using namespace Widgets;
@@ -300,6 +301,15 @@ void Window::verifySetup(const QString &suffix) {
     const auto saved = catalog;
     catalog = {};
     catalog.flatpakState = FlatpakState::NoSources;
+    navigate(Filter::AllApps,"Popular Apps");
+    render(QList<int>{});
+    auto empty = container->findChild<QLabel *>("emptyTitle");
+    UI_CHECK(empty && empty->text() == "No ratings available");
+    navigate(Filter::AllApps,"New Releases");
+    render(QList<int>{});
+    auto releases = container->findChildren<QLabel *>("emptyTitle");
+    UI_CHECK(!releases.isEmpty() && releases.last()->text() == "No recent releases");
+
     auto findAction = [&](const QString &text) -> QPushButton * {
         if (scrollArea) for (auto b : scrollArea->findChildren<QPushButton *>())
             if (b->text() == text) return b;
@@ -311,6 +321,9 @@ void Window::verifySetup(const QString &suffix) {
     };
     navigate(Filter::Discover);
     UI_CHECK(capture("setup" + suffix));
+    auto suggestion = findAction("Set Up Flatpak");
+    auto browse = findAction("Show All Apps");
+    UI_CHECK(suggestion && browse && suggestion->mapTo(this,QPoint()).y() > browse->mapTo(this,QPoint()).y());
     click("Set Up Flatpak");
     UI_CHECK(section == Filter::Flatpak && capture("setup-flatpak" + suffix));
     auto cancelReview = [&](const QString &action, const QString &file) {
@@ -462,6 +475,25 @@ void Window::verifyUi() {
     const auto precise = Controls::scrollEvent(touch);
     UI_CHECK(precise.precise && precise.stop && precise.deltaY == -8);
 #endif
+    {
+        QTemporaryDir data;
+        const auto previous = qgetenv("XDG_DATA_HOME");
+        UI_CHECK(data.isValid());
+        const auto icons = data.filePath("icons/hicolor/512x512/apps");
+        UI_CHECK(QDir().mkpath(icons));
+        QImage fixture(512,512,QImage::Format_ARGB32);
+        fixture.fill(Qt::green);
+        UI_CHECK(fixture.save(icons + "/koi-test-large.png"));
+        qputenv("XDG_DATA_HOME",data.path().toUtf8());
+        App large;
+        large.icon = "koi-test-large";
+        Design::artwork(large,36);
+        UI_CHECK(Design::listings().iconWorkers.waitForDone(5000));
+        QApplication::processEvents();
+        UI_CHECK(Design::artwork(large,36).toImage().pixelColor(18,18) == Qt::green);
+        if (previous.isNull()) qunsetenv("XDG_DATA_HOME");
+        else qputenv("XDG_DATA_HOME",previous);
+    }
     const auto unavailable = catalog.incomplete;
     catalog.incomplete = {Source::Apt,Source::Brew};
     catalogWarning({},true);
