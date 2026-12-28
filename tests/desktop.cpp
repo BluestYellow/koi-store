@@ -304,14 +304,17 @@ void Window::verifySetup(const QString &suffix) {
     const auto saved = catalog;
     catalog = {};
     catalog.flatpakState = FlatpakState::NoSources;
-    navigate(Filter::AllApps,"Popular Apps");
-    render(QList<int>{});
-    auto empty = container->findChild<QLabel *>("emptyTitle");
-    UI_CHECK(empty && empty->text() == "No ratings available");
-    navigate(Filter::AllApps,"New Releases");
-    render(QList<int>{});
-    auto releases = container->findChildren<QLabel *>("emptyTitle");
-    UI_CHECK(!releases.isEmpty() && releases.last()->text() == "No recent releases");
+    auto emptyHeading = [&](const QString &topic) {
+        navigate(Filter::AllApps,topic);
+        render(QList<int>{});
+        QApplication::processEvents();
+        // Previous pages can still have hidden labels awaiting deferred deletion.
+        for (auto title : container->findChildren<QLabel *>("emptyTitle"))
+            if (title->isVisible()) return title->text();
+        return QString{};
+    };
+    UI_CHECK(emptyHeading("Popular Apps") == "No ratings available");
+    UI_CHECK(emptyHeading("New Releases") == "No recent releases");
 
     auto findAction = [&](const QString &text) -> QPushButton * {
         if (scrollArea) for (auto b : scrollArea->findChildren<QPushButton *>())
@@ -1021,14 +1024,22 @@ bool Window::verifyStartup() {
 }
 
 bool Window::verifyBrowsing() {
-    discoverCache = Store::DiscoverCache::capture(catalog,picks,QDate::currentDate());
+    // The build host may have no graphical packages in its catalog.
+    Catalog previous;
+    App editor;
+    editor.graphical = true;
+    editor.id = "example-editor";
+    editor.name = "Example Editor";
+    previous.apps.append(editor);
+    const auto today = QDate::currentDate();
+    discoverCache = DiscoverCache::capture(previous,discoverApps(previous,{},today),today);
     catalogLoaded = false;
     render();
     auto warm = scrollArea->findChildren<QPushButton *>("appRow");
-    UI_CHECK(!warm.isEmpty() && !scrollArea->findChild<QWidget *>("discoverLoading"));
+    UI_CHECK(warm.size() == 1 && !scrollArea->findChild<QWidget *>("discoverLoading"));
     if (!warm.isEmpty()) {
         warm.first()->click();
-        UI_CHECK(!selected && pendingDiscoverKey == discoverCache.keys.first());
+        UI_CHECK(!selected && pendingDiscoverKey == editor.key());
         pendingDiscoverKey.clear();
     }
     discoverCache = {};
