@@ -47,7 +47,7 @@ gzip -cd usr/share/doc/koi-store/changelog.Debian.gz | grep -Fq "koi-store (0.25
     echo "Missing previous Debian package entry" >&2
     exit 1
 }
-gzip -cd usr/share/doc/koi-store/changelog.gz | grep -Fq "## [$version]"
+gzip -cd usr/share/doc/koi-store/changelog.gz | grep -Fxq "### $version"
 if grep -aEq 'Launch fixture|smoke-test|org.example.EditorFixture' usr/bin/koi-store; then
     echo "Test-only strings in the packaged program" >&2
     exit 1

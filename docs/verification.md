@@ -56,7 +56,7 @@ KOI_BREW_REPOSITORY="$HOME/.linuxbrew/Homebrew" sh tests/cutefish.sh build/nativ
 
 Verify screen reader behavior, document portals, interactive Polkit approval and cancellation, and remote package sources in a full disposable desktop session. Run the hosted workflows and review their results. The headless session has no FUSE device or desktop portal.
 
-## Individual changes
+## Regression cases
 
 | Change | Verification |
 | --- | --- |
@@ -84,7 +84,7 @@ Verify screen reader behavior, document portals, interactive Polkit approval and
 | move ranking thresholds to accessible section descriptions | Verify the title and tooltip separately for rendered collections. |
 | show a daily local selection when ratings are unavailable | Check empty and populated offline catalogs without fabricating ratings. |
 | present featured collections as native navigation rows | Verify all four rows expose a distinct title and description in both builds. |
-| offer name rating count and release sorting in All Apps | Check count and date ordering and preserve the selection through navigation. |
+| Sort All Apps by name, number of ratings, or release date. | Check count and date ordering and preserve the selection through navigation. |
 | sort installed applications and packages by natural name | Order editor 2 before Editor 10 regardless of case or toolkit. |
 | identify inferred toolkits as estimates in list rows | Check both unknown and inferred toolkit labels. |
 | separate applications from tools while keeping exact package matches first | Run a mixed query with an exact command and verify both groups. |
@@ -112,7 +112,7 @@ Verify screen reader behavior, document portals, interactive Polkit approval and
 | separate read-only storage hints from removal protection rules | Test package flags, explicit system protections and known and unknown profile mappings. |
 | separate translated prompts from package and action identifiers | Use a test translator for removal and architecture, then verify package identity and the persisted action. |
 | validate Debian metadata and enable monitor startup per account | Check AppStream and desktop files, manual and enabled startup, migration, custom overrides and symbolic links. Force a page refresh during a ratings capture. |
-| map the original import and verify each stabilization commit | Check the parent, version, changelog and regression note of every commit from the published baseline. |
+| Review [branch history](history.md#review-a-branch). | Check non-merge commit titles and whitespace. Verify that only release preparation commits change the project version. |
 | exercise packaged binaries scaled desktops and activation during a theme change | Run native and fallback release suites, inspect extracted binaries and check queue state after a sidebar rebuild and verify the native Cancel target before first paint. |
 | Open Discover immediately and move source management out of the catalog sidebar. | Check the first frame, cumulative provider results, sidebar entries and setup access through Software Sources. |
 | Start searching from the first printable key in Discover without a click or Enter. | Type from the page, supersede a pending search, clear it and restore the query from history. |
