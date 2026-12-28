@@ -423,7 +423,10 @@ void Window::loadVisibleListings() {
         for (int i = offset / Design::rowHeight(); i <= last && i < model->rowCount(); ++i)
             request(model->app(i));
     } else if (section == Filter::Discover && query.trimmed().isEmpty() && ratings) {
+        for (const auto &pick : std::as_const(picks.local)) request(catalog.apps.at(pick.index));
         for (const auto &pick : std::as_const(picks.top)) request(catalog.apps.at(pick.index));
+        for (const auto &pick : std::as_const(picks.creative)) request(catalog.apps.at(pick.index));
+        for (const auto &pick : std::as_const(picks.work)) request(catalog.apps.at(pick.index));
         for (const auto &pick : std::as_const(picks.daily)) request(catalog.apps.at(pick.index));
     }
 }
@@ -676,7 +679,8 @@ void Window::discover(QVBoxLayout *body) {
     const auto now = QDateTime::currentDateTime();
     dailyRotation.start(now.msecsTo(now.date().addDays(1).startOfDay()));
     if (!ratings) requestRatings(false);
-    else picks = Store::discoverQt6(catalog,*ratings,now.date());
+    static const Ratings empty;
+    picks = Store::discoverApps(catalog,ratings ? *ratings : empty,now.date());
     sourceSuggestions(body);
     auto browseRow = row(body,8);
     auto categories = Controls::picker();
@@ -692,34 +696,36 @@ void Window::discover(QVBoxLayout *body) {
     browseRow->addStretch();
     auto featured = new QGridLayout;
     featured->setSpacing(8);
-    body->addLayout(featured);
+    panel(body)->addLayout(featured);
+    const QStringList captions{Koi::tr("Apps for this desktop"),Koi::tr("Most community ratings"),
+                               Koi::tr("Latest known updates"),Koi::tr("Releases in the last 90 days")};
     const auto names = Store::collections();
     for (int i = 0; i < 4; ++i) {
         const auto title = names.at(i);
-        auto choice = button(Koi::tr(title.toUtf8().constData()),"secondary");
+        auto choice = Controls::collectionRow(Koi::tr(title.toUtf8().constData()),captions.at(i),i);
         connect(choice,&QPushButton::clicked,this,[this,title] { navigate(Filter::AllApps,title); });
         featured->addWidget(choice,i/2,i%2);
     }
-    if (picks.top.isEmpty() && picks.daily.isEmpty()) {
-        body->addWidget(label(Koi::tr("Qt 6 Apps"),14,QFont::DemiBold));
-        body->addWidget(paragraph(loadingRatings ? Koi::tr("Loading ratings…") :
-            (!ratings || ratings->isEmpty()) ? "Ratings are unavailable. Refresh to try again." :
-                                 "No Qt 6 apps meet the rating criteria yet.",true));
-    }
+    if (picks.local.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty() &&
+        picks.creative.isEmpty() && picks.work.isEmpty())
+        body->addWidget(paragraph(Koi::tr("No apps to display yet. Check Software Sources or refresh the catalog.")));
     auto collection = [&](const QString &title, int votesNeeded, const QList<Store::RatedApp> &apps) {
         if (apps.isEmpty()) return;
         auto heading = row(body);
-        heading->addWidget(label(title,14,QFont::DemiBold));
+        auto sectionTitle = label(title,14,QFont::DemiBold);
+        sectionTitle->setObjectName("collectionTitle");
+        heading->addWidget(sectionTitle);
         heading->addStretch();
-        const auto criteria = QString("%1+ ratings  ·  %2+ stars").arg(votesNeeded).arg(DiscoverPicks::minStars,0,'f',1);
-        heading->addWidget(label(criteria,12,QFont::Normal,true));
+        const auto criteria = !votesNeeded ? Koi::tr("A daily selection from available categories") : QString("%1+ ratings  ·  %2+ stars").arg(votesNeeded).arg(DiscoverPicks::minStars,0,'f',1);
+        sectionTitle->setToolTip(criteria);
+        sectionTitle->setAccessibleDescription(criteria);
         auto group = panel(body);
         group->setSpacing(0);
         group->setContentsMargins(0,0,0,0);
         for (const auto &[index,rating] : apps) {
             const auto &app = catalog.apps.at(index);
-            const auto score = QString("★ %1").arg(rating.average,0,'f',2);
-            const auto votes = QLocale().toString(rating.count) + " ratings";
+            const auto score = !votesNeeded ? app.provider() : QString("★ %1").arg(rating.average,0,'f',2);
+            const auto votes = !votesNeeded ? app.version : QLocale().toString(rating.count) + " ratings";
             if (group->count()) group->addWidget(rule());
             auto entry = Controls::ratedAppRow(app,score,votes,devicePixelRatioF());
             connect(entry,&QPushButton::clicked,this,[this,app] {
@@ -729,7 +735,10 @@ void Window::discover(QVBoxLayout *body) {
             group->addWidget(entry);
         }
     };
+    collection(Koi::tr("Explore the Catalog"),0,picks.local);
     collection(Koi::tr("Top-Rated Qt 6 Apps"),DiscoverPicks::topVotes,picks.top);
+    collection(Koi::tr("Create and Edit"),DiscoverPicks::dailyVotes,picks.creative);
+    collection(Koi::tr("Work and Learn"),DiscoverPicks::dailyVotes,picks.work);
     collection(Koi::tr("Today’s Qt 6 Picks"),DiscoverPicks::dailyVotes,picks.daily);
     auto all = button(Koi::tr("Show All Apps"));
     all->setObjectName("showAllApps");
@@ -1442,6 +1451,12 @@ void Window::verifyUi() {
         }
     };
 #endif
+    for (auto title : scrollArea->findChildren<QLabel *>("collectionTitle"))
+        ok &= !title->toolTip().isEmpty() && title->accessibleDescription() == title->toolTip() &&
+              !title->text().contains("+ ratings");
+    const auto rows = scrollArea->findChildren<QPushButton *>("collectionRow");
+    ok &= rows.size() == 4;
+    for (auto choice : rows) ok &= !choice->accessibleName().isEmpty() && !choice->accessibleDescription().isEmpty();
     auto topics = scrollArea ? scrollArea->findChild<QComboBox *>("categories") : nullptr;
     if (!topics || topics->count() != 11) { QCoreApplication::exit(1); return; }
 #ifdef STORE_CUTEFISH_CONTROLS

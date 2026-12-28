@@ -114,6 +114,54 @@ Ratings loadRatings(bool refresh, bool offline) {
     return ratings;
 }
 
+DiscoverPicks discoverApps(const Catalog &catalog, const Ratings &ratings, QDate day) {
+    auto picks = discoverQt6(catalog,ratings,day);
+    QSet<QString> seen;
+    for (const auto &pick : picks.top + picks.daily) seen.insert(catalog.apps.at(pick.index).componentId());
+    auto select = [&](QList<RatedApp> &out, const QStringList &tags) {
+        for (int i = 0; i < catalog.apps.size(); ++i) {
+            const auto &app = catalog.apps.at(i);
+            if (!app.graphical || !app.listing || app.componentId().isEmpty() ||
+                (app.source == Source::Flatpak && !app.ref.endsWith("/stable")) ||
+                seen.contains(app.componentId())) continue;
+            if (std::none_of(tags.begin(),tags.end(),[&](auto &tag) { return app.listing->categories.contains(tag); })) continue;
+            auto rating = ratingFor(app,ratings);
+            if (rating.count >= DiscoverPicks::dailyVotes && rating.average >= DiscoverPicks::minStars)
+                out.append({i,rating});
+        }
+        std::stable_sort(out.begin(),out.end(),[](const RatedApp &a,const RatedApp &b) {
+            return a.rating.count > b.rating.count;
+        });
+        out.removeIf([&](const RatedApp &choice) {
+            const auto id = catalog.apps.at(choice.index).componentId();
+            if (seen.contains(id)) return true;
+            seen.insert(id);
+            return false;
+        });
+        if (out.size() > DiscoverPicks::perList) out.resize(DiscoverPicks::perList);
+    };
+    select(picks.creative,{"Graphics","Photography","Audio","Video","AudioVideoEditing"});
+    select(picks.work,{"Office","Productivity","Development","Education"});
+    if (picks.creative.isEmpty() && picks.work.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty()) {
+        const auto apps = catalog.search(Filter::AllApps,{});
+        QSet<QString> categories;
+        for (int pass = 0; pass < 2 && !apps.isEmpty(); ++pass) {
+            for (int n = 0; n < apps.size() && picks.local.size() < DiscoverPicks::perList; ++n) {
+                const int i = apps.at((day.toJulianDay() + n) % apps.size());
+                const auto &app = catalog.apps.at(i);
+                const auto category = app.listing ? app.listing->categories.value(0) : QString();
+                if ((!pass && (category.isEmpty() || categories.contains(category))) ||
+                    !app.managed() || seen.contains(app.key()) ||
+                    (app.source == Source::Flatpak && !app.ref.endsWith("/stable"))) continue;
+                picks.local.append(RatedApp{i,{}});
+                categories.insert(category);
+                seen.insert(app.key());
+            }
+        }
+    }
+    return picks;
+}
+
 DiscoverPicks discoverQt6(const Catalog &catalog, const Ratings &ratings, QDate day) {
     QList<RatedApp> ranked;
     QSet<QString> seen;

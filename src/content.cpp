@@ -421,6 +421,41 @@ QPushButton *sidebar(const QString &title, const QString &icon) {
     return b;
 }
 
+QPushButton *collectionRow(const QString &title, const QString &caption, int index) {
+    auto host = new QPushButton;
+    host->setObjectName("collectionRow");
+    host->setAccessibleName(title);
+    host->setAccessibleDescription(caption);
+    host->setFixedHeight(Design::rowHeight());
+    host->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+#ifdef STORE_CUTEFISH_CONTROLS
+    static const unsigned colors[] = {0x3478d5,0xde7735,0x318763,0x8753c5};
+    static const char *icons[] = {"grid","emblem-favorite","refresh","folder"};
+    auto entry = std::make_unique<Entry>();
+    const auto inset = ui::Theme::current().mediumSpacing;
+    entry->setMargins({inset,0,inset,0});
+    entry->addChild<SidebarIcon>(ui::Color::rgb(colors[index]),QString(),icons[index]);
+    auto lines = entry->addChild<ui::Column>();
+    lines->setLayoutHints({.fillWidth=true,.margins={}});
+    lines->setSpacing(2);
+    auto name = lines->addChild<ui::Label>(title.toStdString());
+    name->setWeight(500);
+    auto detail = lines->addChild<ui::Label>(caption.toStdString());
+    detail->setColor(Id::DisabledText);
+    for (auto line : {name,detail}) {
+        line->setLayoutHints({.fillWidth=true,.margins={}});
+        line->setSubpixelAntialiasing(false);
+    }
+    entry->addChild<ui::Icon>("chevron-right",16)->setColor(Id::DisabledText);
+    attachEntry(host,std::move(entry));
+#else
+    Q_UNUSED(index);
+    host->setText(title + "\n" + caption);
+    host->setIcon(host->style()->standardIcon(QStyle::SP_ArrowRight));
+#endif
+    return host;
+}
+
 QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QString &votes, qreal scale) {
     auto b = new QPushButton;
     b->setObjectName("appRow");
