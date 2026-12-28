@@ -95,6 +95,9 @@ void Window::detail(QVBoxLayout *body, const App &app) {
     const int size = app.installed ? 68 : 84;
     logo->setFixedSize(size,size);
     Controls::setPicture(logo,Design::artwork(app,size,devicePixelRatioF()));
+    connect(&Design::listings(),&Design::Listings::iconReady,logo,[this,logo,app,size](const QString &name) {
+        if (app.icon == name) Controls::setPicture(logo,Design::artwork(app,size,devicePixelRatioF()));
+    });
     heading->addWidget(logo);
     auto text = new QVBoxLayout;
     auto name = label(app.name,21,QFont::DemiBold);

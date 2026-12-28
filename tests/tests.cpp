@@ -406,6 +406,9 @@ static void verifySources() {
     c.apps = {deb,user,system,beta,unrelated};
     CHECK(c.search(Filter::AllApps, {}) == QList<int>({1,4}));
     CHECK(c.search(Filter::Flatpak, {}).size() == 3);
+    const auto baseline = c.search(Filter::Debian,{});
+    c.prepareIndex();
+    CHECK(c.search(Filter::Debian,{}) == baseline && c.find(user.key()) == 1);
     CHECK(c.alternatives(deb) == QList<int>({0,1,2,3}));
     c.preferredChannel = "apt";
     CHECK(c.preferred(1) == 0);

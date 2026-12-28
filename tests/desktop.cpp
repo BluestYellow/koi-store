@@ -40,6 +40,8 @@ using namespace Store;
 
 bool Window::capture(const QString &name) {
     QApplication::processEvents();
+    UI_CHECK(Design::listings().iconWorkers.waitForDone(5000));
+    QApplication::processEvents();
     auto image = grab();
     const auto dir = qEnvironmentVariable("STORE_TEST_OUTPUT");
     if (!dir.isEmpty() && !image.save(dir + "/" + name + ".png")) return false;
@@ -578,6 +580,8 @@ void Window::verifyUi() {
         UI_CHECK(list->visualRect(index).height() == Design::rowHeight());
         UI_CHECK(index.row() == (position + point.y())/Design::rowHeight());
         const auto app = model->app(index.row());
+        const QPointer<QListView> originalList = list;
+        const QPointer<Design::Model> originalModel = model;
         auto viewport = list->viewport();
         for (auto type : {QEvent::MouseButtonPress,QEvent::MouseButtonRelease}) {
             QMouseEvent click(type,point,viewport->mapToGlobal(point),Qt::LeftButton,
@@ -587,6 +591,7 @@ void Window::verifyUi() {
         UI_CHECK(selected && selected->key() == app.key());
         historyButton("previous",true,true);
         UI_CHECK(capture(name));
+        UI_CHECK(originalList && originalList == list && originalModel && originalModel == model);
         if (!list || selected || !list->hasFocus()) {
             qWarning() << "List focus after navigation" << name << focusWidget() << isActiveWindow();
             UI_CHECK(false);
@@ -685,10 +690,17 @@ void Window::verifyUi() {
     navigate(Filter::Flatpak);
     UI_CHECK(capture("flatpak"));
     navigate(Filter::Discover);
+    search->setText("stale-query");
+    debounce.stop();
+    render();
+    const auto firstSearch = searchSerial;
     search->setText("kate");
     debounce.stop();
     render();
     search->setFocus();
+    UI_CHECK(searchSerial > firstSearch && searches.waitForDone(8000));
+    QApplication::processEvents();
+    UI_CHECK(query == "kate" && !container->findChildren<QLabel *>().isEmpty());
     UI_CHECK(capture("search"));
     navigate(Filter::Brew);
     back();

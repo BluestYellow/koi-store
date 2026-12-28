@@ -39,7 +39,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
     },[this,updates,completion,checking,scope,automatic](Store::Catalog data) {
         busy({});
         if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
-        if (model) model->reset(nullptr,{});
+        if (resultView) static_cast<Design::Model *>(resultView->model())->reset(nullptr,{});
         const bool recheckBrew = catalogLoaded && section == Filter::Brew && catalog.brew.isEmpty();
         catalogLoaded = true;
         data.retainUpdates(catalog,updates,scope,completedUpdates);

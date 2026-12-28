@@ -62,11 +62,18 @@ static void clearPageLayout(QLayout *layout) {
 }
 
 void Window::render() {
+    ++searchSerial;
+    searches.clear();
     changeButton = nullptr;
     dailyRotation.stop();
     picks = {};
     listingDelay.start();
     scrollArea = nullptr;
+    restoreListFocus = list && list->hasFocus();
+    if (list) {
+        layout->removeWidget(list);
+        list->hide();
+    }
     const bool showTabs = !selected && installedSection(section) && !catalog.apps.isEmpty();
     if (installedTabs) {
         layout->removeWidget(installedTabs);
@@ -240,11 +247,28 @@ void Window::render() {
         });
         filters->addWidget(sort);
     }
-    const static Ratings emptyRatings;
-    auto indices = section == Filter::AllApps
-        ? Store::browse(catalog,ratings ? *ratings : emptyRatings,collection,query,QDate::currentDate())
-        : catalog.search(section,query);
-    if (section == Filter::AllApps) orderApps(indices,catalog,ratings ? *ratings : emptyRatings,order);
+    auto filter = [data=catalog,section=section,ratings=ratings,collection=collection,query=query,order=order] {
+        const static Ratings empty;
+        if (section != Filter::AllApps) return data.search(section,query);
+        auto indices = browse(data,ratings ? *ratings : empty,collection,query,QDate::currentDate());
+        orderApps(indices,data,ratings ? *ratings : empty,order);
+        return indices;
+    };
+    if (!query.trimmed().isEmpty() || (section == Filter::AllApps && (order != Order::Default || !collection.isEmpty()))) {
+        auto pending = paragraph(Koi::tr("Searching…"));
+        layout->addWidget(pending);
+        async(filter,[this,serial=searchSerial,pending](QList<int> indices) {
+            if (serial != searchSerial) return;
+            layout->removeWidget(pending);
+            pending->hide();
+            pending->deleteLater();
+            showResults(std::move(indices));
+        },&searches);
+    } else showResults(filter());
+}
+
+void Window::showResults(QList<int> indices) {
+    const bool activate = std::exchange(focusResults,false);
     if (!query.trimmed().isEmpty() && (section == Filter::Discover || section == Filter::Debian)) {
         auto [apps,tools] = catalog.groupResults(indices);
         if (!apps.isEmpty() && !tools.isEmpty()) {
@@ -286,24 +310,34 @@ void Window::render() {
     const auto count = QLocale().toString(indices.size());
     const auto sortHint = installedSection(section) ? Koi::tr("  ·  Name A–Z") : QString();
     layout->addWidget(label(count + (indices.size()==1 ? " result" : " results") + sortHint,12,QFont::Normal,true));
-    list = new QListView;
+    if (!resultView) {
+        resultView = new QListView(container);
+        resultView->setModel(new Design::Model(resultView));
+        Controls::useList(resultView);
+        Controls::useScrollBar(resultView);
+        resultView->setUniformItemSizes(true);
+        resultView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        resultView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        resultView->setMouseTracking(true);
+        connect(resultView,&QListView::clicked,this,[this](QModelIndex i) {
+            if (model && i.isValid() && i.model() == model) showApp(model->app(i.row()));
+        });
+        new QShortcut(QKeySequence(Qt::Key_Return),resultView,[this] {
+            if (list && list->currentIndex().isValid()) showApp(model->app(list->currentIndex().row()));
+        },Qt::WidgetShortcut);
+        auto scroll = resultView->verticalScrollBar();
+        connect(scroll,&QScrollBar::valueChanged,&listingDelay,qOverload<>(&QTimer::start));
+        connect(scroll,&QScrollBar::rangeChanged,&listingDelay,qOverload<>(&QTimer::start));
+    }
+    list = resultView;
+    model = static_cast<Design::Model *>(list->model());
     list->setAccessibleName(titleFor(section));
-    model = new Design::Model(list);
     model->reset(&catalog,std::move(indices));
-    list->setModel(model);
-    Controls::useList(list);
-    list->setUniformItemSizes(true);
-    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    list->setMouseTracking(true);
     layout->addWidget(list,1);
-    connect(list,&QListView::clicked,this,[this](QModelIndex i) { if (model) showApp(model->app(i.row())); });
-    new QShortcut(QKeySequence(Qt::Key_Return), list, [this] {
-        if (list && list->currentIndex().isValid()) showApp(model->app(list->currentIndex().row()));
-    },Qt::WidgetShortcut);
-    auto scroll = list->verticalScrollBar();
-    connect(scroll,&QScrollBar::valueChanged,&listingDelay,qOverload<>(&QTimer::start));
-    connect(scroll,&QScrollBar::rangeChanged,&listingDelay,qOverload<>(&QTimer::start));
+    list->show();
+    if (restoreListFocus || activate) list->setFocus();
+    if (activate) list->setCurrentIndex(model->index(0));
+    listingDelay.start();
     restoreScroll(list);
 }
 

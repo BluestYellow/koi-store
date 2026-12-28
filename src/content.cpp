@@ -481,6 +481,9 @@ QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QStr
     };
 #endif
     update();
+    QObject::connect(&Design::listings(),&Design::Listings::iconReady,b,[=](const QString &icon) {
+        if (app.icon == icon) { update(); b->update(); }
+    });
     if (app.flathub) QObject::connect(&Design::listings(),&Design::Listings::changed,b,[=](const QString &id) {
         if (app.id == id) { update(); b->update(); }
     });
@@ -507,7 +510,15 @@ void useList(QListView *list) {
         rows->reload();
         viewport->update();
     });
-    QObject::connect(model,&QAbstractItemModel::modelReset,surface,[rows,model] { rows->setRowCount(model->rowCount()); });
+    QObject::connect(&Design::listings(),&Design::Listings::iconReady,surface,[rows,viewport] {
+        rows->reload();
+        viewport->update();
+    });
+    QObject::connect(model,&QAbstractItemModel::modelReset,surface,[rows,model,viewport] {
+        rows->setRowCount(model->rowCount());
+        rows->reload();
+        viewport->update();
+    });
     // Keep Qt's accessible item model and keyboard selection. The toolkit
     // retains just the visible rows and follows the same pixel scroll offset.
     surface->prepare = [list,viewport,rows] {
@@ -522,6 +533,7 @@ void useList(QListView *list) {
     };
 #else
     list->setIconSize({36,36});
+    QObject::connect(&Design::listings(),&Design::Listings::iconReady,list->viewport(),qOverload<>(&QWidget::update));
     QObject::connect(&Design::listings(),&Design::Listings::changed,list->viewport(),qOverload<>(&QWidget::update));
 #endif
 }

@@ -6,6 +6,9 @@
 #include "chrome.h"
 #include <QCloseEvent>
 #include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDragEnterEvent>
 #include <QMimeData>
 #include <QFileInfo>
@@ -22,6 +25,7 @@ Window::Window(bool test, const QString &deb, const QString &appId)
     : smoke(test), integrated(Chrome::supported(test)) {
     if (!deb.isEmpty() || !appId.isEmpty()) requests.append({deb,appId});
     if (integrated) setWindowFlag(Qt::FramelessWindowHint);
+    searches.setMaxThreadCount(1);
     pool.setMaxThreadCount(2);
     previews.setMaxThreadCount(2);
     listingWorkers.setMaxThreadCount(4);
@@ -71,9 +75,23 @@ Window::Window(bool test, const QString &deb, const QString &appId)
 }
 
 void Window::updateTheme() {
+    if (!centralWidget() || smoke) applyTheme({});
+    if (smoke) return;
+    auto request = QDBusMessage::createMethodCall("org.cutefish.Services","/org/cutefish/Services/Appearance",
+        "org.freedesktop.DBus.Properties","GetAll");
+    request << QString("org.cutefish.Services.Appearance");
+    auto call = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request,1200),this);
+    connect(call,&QDBusPendingCallWatcher::finished,this,[this,call,serial=++themeSerial] {
+        QDBusPendingReply<QVariantMap> reply = *call;
+        call->deleteLater();
+        if (serial == themeSerial && !reply.isError()) applyTheme(reply.value());
+    });
+}
+
+void Window::applyTheme(const QVariantMap &properties) {
     const bool searching = search && search->hasFocus();
     if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
-    theme = Design::appearance(darkPreview,smoke);
+    theme = Design::appearance(darkPreview,smoke,properties);
     QPixmapCache::clear();
     build();
     render();

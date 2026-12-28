@@ -24,7 +24,7 @@ class Window final : public QMainWindow {
     Q_OBJECT
 public:
     Window(bool smoke, const QString &localDeb, const QString &appId);
-    ~Window() override { listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
+    ~Window() override { Design::listings().iconWorkers.waitForDone(); searches.clear(); searches.waitForDone(); listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
     void activateStore(const QString &file,const QString &component);
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -72,6 +72,11 @@ private:
     int searchGroup = -1;
     QPointer<QAbstractScrollArea> scrollArea;
     void render();
+    void showResults(QList<int> indices);
+    int searchSerial = 0, themeSerial = 0;
+    bool focusResults = false;
+    QThreadPool searches;
+    void applyTheme(const QVariantMap &properties);
     void discover(QVBoxLayout *body);
     void requestRatings(bool refresh);
     void loadVisibleListings();
@@ -184,7 +189,8 @@ private:
     QLabel *status = nullptr, *activityIcon = nullptr, *stage = nullptr, *percent = nullptr, *rate = nullptr;
     QProgressBar *progress = nullptr;
     QPushButton *retryCatalog = nullptr, *showDetails = nullptr, *dismiss = nullptr, *stopButton = nullptr;
-    QListView *list = nullptr;
+    QListView *list = nullptr, *resultView = nullptr;
+    bool restoreListFocus = false;
     Design::Model *model = nullptr;
     QList<QPair<Filter,QPushButton *>> navigation;
 };

@@ -38,10 +38,35 @@ QString App::channel() const {
     return source == Source::Apt ? "apt" : QString();
 }
 
+// Build read-only lookup tables before a catalog snapshot crosses to the UI.
+void Catalog::prepareIndex() {
+    indexedSize = -1;
+    byKey.clear();
+    components.clear();
+    extensions.clear();
+    inventories.clear();
+    byKey.reserve(apps.size());
+    for (int i = 0; i < apps.size(); ++i) {
+        const auto &app = apps.at(i);
+        byKey.insert(app.key(),i);
+        const auto id = app.componentId();
+        if (!id.isEmpty()) components[id].append(i);
+        for (QString parent : app.extends) {
+            if (parent.endsWith(".desktop")) parent.chop(8);
+            auto &items = extensions[parent];
+            if (items.isEmpty() || items.last() != i) items.append(i);
+        }
+    }
+    for (auto filter : {Filter::Installed,Filter::System,Filter::Packages,Filter::Debian,Filter::Brew,Filter::Flatpak})
+        inventories.insert(filter,search(filter,{}));
+    indexedSize = apps.size();
+}
+
 QList<int> Catalog::alternatives(const App &app) const {
     const QString id = app.componentId();
     QList<int> result;
     if (id.isEmpty()) return result;
+    if (indexedSize == apps.size()) return components.value(id);
     for (int i = 0; i < apps.size(); ++i)
         if (apps[i].graphical && apps[i].componentId() == id) result << i;
     return result;
@@ -51,7 +76,10 @@ QList<int> Catalog::addons(const App &parent) const {
     QList<int> items;
     const auto component = parent.componentId();
     if (component.isEmpty()) return items;
-    for (int i = 0; i < apps.size(); ++i) {
+    const bool indexed = indexedSize == apps.size();
+    const auto candidates = extensions.value(component);
+    for (int n = 0; n < (indexed ? candidates.size() : apps.size()); ++n) {
+        const int i = indexed ? candidates.at(n) : n;
         const auto &addon = apps.at(i);
         if (addon.source != parent.source || addon.extends.isEmpty() || addon.id == parent.id ||
             (!addon.extends.contains(component) && !addon.extends.contains(component + ".desktop"))) continue;
@@ -137,6 +165,8 @@ QPair<QList<int>,QList<int>> Catalog::groupResults(const QList<int> &results) co
 
 QList<int> Catalog::search(Filter filter, QString query) const {
     query = query.simplified();
+    if (query.isEmpty() && indexedSize == apps.size() && inventories.contains(filter))
+        return inventories.value(filter);
     const auto words = query.toLower().split(' ', Qt::SkipEmptyParts);
     QList<int> exact, matches;
     QSet<QString> seenUpdates;
@@ -208,6 +238,7 @@ QList<int> Catalog::search(Filter filter, QString query) const {
 }
 
 int Catalog::find(const QString &key) const {
+    if (indexedSize == apps.size()) return byKey.value(key,-1);
     for (int i = 0; i < apps.size(); ++i)
         if (apps[i].key() == key) return i;
     return -1;
@@ -513,6 +544,7 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
         }
     }
     sortCatalog(catalog);
+    catalog.prepareIndex();
     return catalog;
 }
 

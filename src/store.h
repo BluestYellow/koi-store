@@ -49,6 +49,11 @@ struct App {
 
 struct Catalog {
     QList<App> apps;
+    void prepareIndex();
+    QHash<QString,int> byKey;
+    QHash<QString,QList<int>> components, extensions;
+    QHash<Filter,QList<int>> inventories;
+    qsizetype indexedSize = -1;
     QStringList warnings;
     QSet<Source> incomplete;
     bool checkedSource(Source source) const { return !incomplete.contains(source); }

@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <QApplication>
-#include <QDBusInterface>
 #include <QImageReader>
 #include <QPluginLoader>
 #include <QLibraryInfo>
@@ -35,25 +34,22 @@ static QColor buttonFill(QColor accent) {
     return accent;
 }
 
-Theme appearance(bool forceDark, bool ignoreSession) {
+Theme appearance(bool forceDark, bool ignoreSession, const QVariantMap &properties) {
     bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
     int accent = 0;
     bool colored = true;
     double pointSize = 9;
     if (!ignoreSession) {
-        QDBusInterface service("org.cutefish.Services", "/org/cutefish/Services/Appearance",
-                               "org.cutefish.Services.Appearance");
-        service.setTimeout(1200);
-        if (service.isValid()) {
-            dark = service.property("isDarkMode").toBool();
-            accent = service.property("accentColor").toInt();
-            const auto preference = service.property("coloredWindowControls");
+        if (!properties.isEmpty()) {
+            dark = properties.value("isDarkMode").toBool();
+            accent = properties.value("accentColor").toInt();
+            const auto preference = properties.value("coloredWindowControls");
             if (preference.isValid()) colored = preference.toBool();
-            const auto icons = service.property("iconTheme").toString();
+            const auto icons = properties.value("iconTheme").toString();
             if (!icons.isEmpty()) QIcon::setThemeName(icons);
-            const double points = service.property("systemFontPointSize").toDouble();
+            const double points = properties.value("systemFontPointSize").toDouble();
             if (points > 0) pointSize = points;
-            auto family = service.property("systemFont").toString();
+            auto family = properties.value("systemFont").toString();
             if (!family.isEmpty()) {
                 auto f = qApp->font();
                 f.setFamily(family);
@@ -175,7 +171,7 @@ QString style(const Theme &t) {
 #endif
 }
 
-static QPixmap readDesktopIcon(const QString &path, int pixels) {
+static QImage readDesktopIcon(const QString &path, int pixels) {
     // Cutefish ships an SVG reader backed by librsvg. It supports the masks
     // and shadows used by the desktop theme, including embedded image layers.
     static QPluginLoader loader(QLibraryInfo::path(QLibraryInfo::PluginsPath)
@@ -189,17 +185,41 @@ static QPixmap readDesktopIcon(const QString &path, int pixels) {
             QImage image;
             reader->setOption(QImageIOHandler::ScaledSize,size);
             if (reader->read(&image))
-                return QPixmap::fromImage(image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                return image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         }
     }
     QImageReader reader(path);
     reader.setScaledSize(size);
-    return QPixmap::fromImage(reader.read());
+    return reader.read();
 }
 
 Listings &listings() {
     static Listings cache;
     return cache;
+}
+
+void Listings::requestIcon(const QString &name, const QString &key, bool cutefish) {
+    if (pending.contains(key) || pending.size() >= 48) return;
+    pending.insert(key);
+    iconWorkers.start([this,name,key,cutefish] {
+        QString path;
+        if (name.startsWith('/')) path = name;
+        else if (Store::validId(name)) {
+            QStringList patterns{"icons/hicolor/scalable/apps/%1.svg","icons/hicolor/128x128/apps/%1.png",
+                                 "icons/hicolor/64x64/apps/%1.png","icons/hicolor/48x48/apps/%1.png","pixmaps/%1.png"};
+            if (cutefish) patterns.prepend("icons/Cutefish/apps/scalable/%1.svg");
+            for (const auto &pattern : patterns) {
+                path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,pattern.arg(name));
+                if (!path.isEmpty()) break;
+            }
+        }
+        auto image = path.isEmpty() ? QImage{} : readDesktopIcon(path,192);
+        QMetaObject::invokeMethod(this,[this,key,name,image=std::move(image)] {
+            pending.remove(key);
+            icons.insert(key,new QImage(image));
+            Q_EMIT iconReady(name);
+        },Qt::QueuedConnection);
+    });
 }
 
 void Listings::insert(const QString &id, Store::FlathubListing data) {
@@ -223,30 +243,22 @@ QPixmap artwork(const Store::App &app, int size, qreal dpr) {
     const auto cacheKey = "icon:" + QString::number(int(app.source)) + "|" + app.icon + suffix;
     QPixmap image;
     if (QPixmapCache::find(cacheKey, &image)) return image;
-    // Some Cutefish icon themes have a user overlay without an index.theme.
-    // Resolve the system SVG explicitly when the overlay masks its parent.
-    if (Store::validId(app.icon) && app.installed) {
-        if (QIcon::themeName() == "Cutefish" || QIcon::themeName().isEmpty()) {
-            const auto path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                "icons/Cutefish/apps/scalable/" + app.icon + ".svg");
-            if (!path.isEmpty()) {
-                image = readDesktopIcon(path,qRound(size*dpr));
+    bool waiting = false;
+    if (!app.icon.isEmpty()) {
+        const auto key = QIcon::themeName() + "|" + app.icon;
+        auto &cache = listings();
+        if (auto local = cache.icons.object(key)) {
+            if (!local->isNull()) {
+                const int pixels = qRound(size*dpr);
+                image = QPixmap::fromImage(local->scaled(pixels,pixels,Qt::KeepAspectRatio,Qt::SmoothTransformation));
                 image.setDevicePixelRatio(dpr);
             }
+        } else {
+            waiting = true;
+            cache.requestIcon(app.icon,key,QIcon::themeName() == "Cutefish");
         }
-        const auto pixmap = QStandardPaths::locate(QStandardPaths::GenericDataLocation, "pixmaps/" + app.icon + ".png");
-        if (image.isNull() && !pixmap.isEmpty() && !QIcon::hasThemeIcon(app.icon)) image = QIcon(pixmap).pixmap(QSize(size,size),dpr);
-    }
-    if (image.isNull() && !app.icon.isEmpty()) {
-        auto icon = app.icon.startsWith('/') ? QIcon(app.icon) : QIcon::fromTheme(app.icon);
-        if (!icon.isNull()) image = icon.pixmap(QSize(size,size), dpr);
-    }
-    if (image.isNull() && app.installed && Store::validId(app.icon)) {
-        for (const auto &suffix : {"scalable/apps/%1.svg","128x128/apps/%1.png","64x64/apps/%1.png","48x48/apps/%1.png"}) {
-            const auto path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                "icons/hicolor/" + QString(suffix).arg(app.icon));
-            if (!path.isEmpty()) { image = QIcon(path).pixmap(QSize(size,size), dpr); break; }
-        }
+        if (image.isNull() && !app.icon.startsWith('/'))
+            image = QIcon::fromTheme(app.icon).pixmap(QSize(size,size),dpr);
     }
     if (image.isNull()) {
         using Store::Source;
@@ -255,20 +267,12 @@ QPixmap artwork(const Store::App &app, int size, qreal dpr) {
             app.source == Source::Desktop ? "application-x-executable" : "package-x-generic";
         const auto key = "mime:" + type + suffix;
         if (!QPixmapCache::find(key,&image)) {
-            if (QIcon::themeName() == "Cutefish") {
-                const auto path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                    "icons/Cutefish/mimetypes/scalable/" + type + ".svg");
-                if (!path.isEmpty()) {
-                    image = readDesktopIcon(path,qRound(size*dpr));
-                    image.setDevicePixelRatio(dpr);
-                }
-            }
             if (image.isNull()) image = QIcon::fromTheme(type,qApp->style()->standardIcon(QStyle::SP_FileIcon))
                                              .pixmap(QSize(size,size),dpr);
             QPixmapCache::insert(key,image);
         }
     }
-    QPixmapCache::insert(cacheKey, image);
+    if (!waiting) QPixmapCache::insert(cacheKey,image);
     return image;
 }
 

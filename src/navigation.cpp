@@ -56,6 +56,8 @@ void Window::build() {
         if (selected || query.isEmpty()) rememberPage();
         else future.clear();
         clearSelection();
+        ++searchSerial;
+        focusResults = false;
         query = text;
         searchGroup = -1;
         scrollPosition = 0;
@@ -64,8 +66,8 @@ void Window::build() {
     });
     connect(search,&QLineEdit::returnPressed,this,[this] {
         debounce.stop();
+        focusResults = true;
         render();
-        if (list && model->rowCount()) { list->setFocus(); list->setCurrentIndex(model->index(0)); }
     });
     auto sidebarButton = [&](const QString &title, const QString &icon) {
         auto b = Controls::sidebar(title,icon);
@@ -77,6 +79,9 @@ void Window::build() {
         return b;
     };
     installedTabs = nullptr;
+    resultView = nullptr;
+    list = nullptr;
+    model = nullptr;
     navigation.clear();
     auto nav = [&](Filter filter, const QString &icon) {
         auto b = sidebarButton(titleFor(filter),icon);
@@ -151,6 +156,7 @@ void Window::rememberPage() {
 void Window::navigate(Filter next, const QString &topic) {
     debounce.stop();
     if (selected || next != section || !query.isEmpty() || collection != topic) rememberPage();
+    focusResults = false;
     collection = topic;
     searchGroup = -1;
     order = Store::Order::Default;
@@ -168,6 +174,7 @@ void Window::travel(QList<Page> &from, QList<Page> &to) {
     to.append(currentPage());
     const auto page = from.takeLast();
     section = page.section;
+    focusResults = false;
     collection = page.collection;
     order = page.order;
     searchGroup = page.searchGroup;
@@ -191,7 +198,7 @@ void Window::back() { travel(past,future); }
 void Window::forward() { travel(future,past); }
 
 void Window::restoreScroll(QAbstractScrollArea *area) {
-    Controls::useScrollBar(area);
+    if (area != resultView) Controls::useScrollBar(area);
     scrollArea = area;
     QTimer::singleShot(0,area,[area,value=scrollPosition] {
         area->verticalScrollBar()->setValue(value);
