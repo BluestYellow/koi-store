@@ -646,7 +646,8 @@ void Window::verifyUpdates(int searchTop) {
                            check->mapTo(this,check->rect().center()).y()) <= 1);
         UI_CHECK(search->mapTo(this,QPoint()).y() == searchTop);
     }
-    UI_CHECK(check->mapTo(this,QPoint()).y() >= 10);
+    UI_CHECK(header->height() == 40);
+    UI_CHECK(qAbs(check->geometry().center().y() - header->rect().center().y()) <= 1);
     UI_CHECK(width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18);
     UI_CHECK(qAbs(check->geometry().center().y() - history->geometry().center().y()) <= 1);
 }
@@ -743,6 +744,8 @@ void Window::verifyActions(const QString &name) {
         auto b = qobject_cast<QPushButton *>(actions->itemAt(i)->widget());
         if (!b) { UI_CHECK(false); continue; }
         UI_CHECK(b->isEnabled() && b->text() == labels[i] && b->geometry().left() > right);
+        if (labels[i] == "Clear Cache") UI_CHECK(b->objectName() == "secondary");
+        if (labels[i] == "Remove…") UI_CHECK(b->objectName() == "remove");
         if (i) UI_CHECK(qAbs(center - b->geometry().center().y()) <= 1);
         center = b->geometry().center().y();
         right = b->geometry().right();
@@ -1009,6 +1012,20 @@ bool Window::verifyStartup() {
 }
 
 bool Window::verifyBrowsing() {
+    const auto savedRatings = ratings;
+    for (bool partial : {true,false}) {
+        catalogLoaded = !partial;
+        if (!partial) ratings.reset();
+        loadingRatings = true;
+        render();
+        UI_CHECK(scrollArea->findChild<QWidget *>("discoverLoading"));
+        if (partial) UI_CHECK(capture("discover-loading"));
+        UI_CHECK(scrollArea->findChildren<QLabel *>("collectionTitle").isEmpty());
+    }
+    ratings = savedRatings;
+    loadingRatings = false;
+    render();
+    UI_CHECK(!scrollArea->findChild<QWidget *>("discoverLoading"));
     auto divider = centralWidget()->findChild<QWidget *>("sidebarDivider");
     auto rail = centralWidget()->findChild<QWidget *>("rail");
     if (divider && rail) {

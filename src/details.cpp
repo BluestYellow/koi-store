@@ -177,13 +177,13 @@ void Window::detail(QVBoxLayout *body, const App &app) {
         connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
         actions->addWidget(check);
     }
-    auto clean = button(Koi::tr("Clear Cache"),"text");
+    auto clean = button(Koi::tr("Clear Cache"),"secondary");
     whenIdle(clean,canClean);
     clean->setToolTip(inspecting ? Koi::tr("Checking app folders…") : canClean ? Koi::tr("Clear private cache and temporary files") :
                       Koi::tr("No private cache or temporary folder was found."));
     connect(clean,&QPushButton::clicked,this,[this,app] { cleanup(app); });
     actions->addWidget(clean);
-    auto remove = button(Koi::tr("Remove…"),"text");
+    auto remove = button(Koi::tr("Remove…"),"remove");
     whenIdle(remove,app.managed() && !app.protectedPackage);
     connect(remove,&QPushButton::clicked,this,[this,app] { change(app,Action::Remove); });
     actions->addWidget(remove);

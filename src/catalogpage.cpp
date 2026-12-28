@@ -120,16 +120,7 @@ void Window::render(std::optional<QList<int>> matches) {
     auto bar = new QHBoxLayout(header);
     const bool updates = !selected && section == Filter::Updates;
     bar->setContentsMargins(0,0,updates ? 6 : 0,0);
-    // Keep a 12 px inset above the 32 px action. Center both groups on
-    // the same axis without moving the search field or the sidebar rows.
-    header->setFixedHeight(updates ? 56 : 40);
-    if (integrated) {
-        const int offset = updates ? 8 : 0;
-        auto caption = centralWidget()->findChild<QWidget *>("caption");
-        caption->layout()->setContentsMargins(3,offset,0,0);
-        auto side = centralWidget()->findChild<QVBoxLayout *>("sidebarContent");
-        side->setContentsMargins(9,10-offset,10,12);
-    }
+    header->setFixedHeight(40);
     layout->addWidget(header);
     const bool home = section == Filter::Discover && query.trimmed().isEmpty();
     bar->setSpacing(13);
@@ -421,8 +412,6 @@ void Window::discover(QVBoxLayout *body) {
     const auto now = QDateTime::currentDateTime();
     dailyRotation.start(now.msecsTo(now.date().addDays(1).startOfDay()));
     if (!ratings) requestRatings(false);
-    static const Ratings empty;
-    picks = Store::discoverApps(catalog,ratings ? *ratings : empty,now.date());
     auto browseRow = row(body,8);
     auto categories = Controls::picker();
     categories->setObjectName("categories");
@@ -447,7 +436,21 @@ void Window::discover(QVBoxLayout *body) {
         connect(choice,&QPushButton::clicked,this,[this,title] { navigate(Filter::AllApps,title); });
         featured->addWidget(choice,i/2,i%2);
     }
-    if (catalogLoaded && picks.local.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty() &&
+    auto all = button(Koi::tr("Show All Apps"));
+    all->setObjectName("showAllApps");
+    connect(all,&QPushButton::clicked,this,[this] { navigate(Filter::AllApps); });
+    browseRow->addWidget(all);
+    if (!catalogLoaded || !ratings) {
+        auto indicator = Controls::progress();
+        indicator->setObjectName("discoverLoading");
+        indicator->setRange(0,0);
+        indicator->setAccessibleName(Koi::tr("Loading recommendations…"));
+        body->addWidget(paragraph(indicator->accessibleName()));
+        body->addWidget(indicator);
+        return;
+    }
+    picks = Store::discoverApps(catalog,*ratings,now.date());
+    if (picks.local.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty() &&
         picks.creative.isEmpty() && picks.work.isEmpty())
         body->addWidget(paragraph(Koi::tr("No apps to display yet. Check Software Sources or refresh the catalog.")));
     auto collection = [&](const QString &title, int votesNeeded, const QList<Store::RatedApp> &apps) {
@@ -481,9 +484,5 @@ void Window::discover(QVBoxLayout *body) {
     collection(Koi::tr("Create and Edit"),DiscoverPicks::dailyVotes,picks.creative);
     collection(Koi::tr("Work and Learn"),DiscoverPicks::dailyVotes,picks.work);
     collection(Koi::tr("Today’s Qt 6 Picks"),DiscoverPicks::dailyVotes,picks.daily);
-    auto all = button(Koi::tr("Show All Apps"));
-    all->setObjectName("showAllApps");
-    connect(all,&QPushButton::clicked,this,[this] { navigate(Filter::AllApps); });
-    browseRow->addWidget(all);
     sourceSuggestions(body);
 }
