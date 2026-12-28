@@ -32,6 +32,11 @@ static void verifyPreviews() {
         int firstCount = 0;
         auto all = readSources(read,read,read,[&](Catalog first){ firstCount += first.apps.size(); });
         CHECK(firstCount == 1 && all.apps.size() == 3);
+        auto unavailable = [](Catalog &part) { part.warnings << "Offline"; };
+        auto mixed = readSources(read,read,unavailable);
+        CHECK(mixed.checkedSource(Source::Flatpak) && mixed.checkedSource(Source::Apt));
+        CHECK(!mixed.checkedSource(Source::Brew) && !mixed.warnings.isEmpty());
+        CHECK(!readSources(unavailable,read,read).checkedSource(Source::Flatpak));
     }
     CHECK(run("/usr/bin/sleep",{"2"},20).text.contains("timed out"));
     CHECK(run("/usr/bin/true",{},-1).ok);

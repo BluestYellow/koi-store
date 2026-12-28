@@ -78,14 +78,15 @@ void Window::setupHomebrew() {
         }
         if (!messageDialog(this,Koi::tr("Install Homebrew?"),details,Koi::tr("Install")) ||
             smoke || loading || generation != serial) return;
-        busy(Koi::tr("Installing Homebrew…"),true);
-        async([this,plan] {
+        App tool;
+        tool.source = Source::Brew;
+        tool.id = tool.name = "Homebrew";
+        perform(tool,"Set Up Homebrew",Koi::tr("Installing Homebrew…"),[this,plan] {
             return Store::installHomebrew(plan,[this](const Progress &event) {
                 QMetaObject::invokeMethod(this,[this,event] { updateProgress(event); },Qt::QueuedConnection);
             });
         },[this](Result result) {
-            busy({});
-            if (!result.ok)
+            if (!result.ok && isVisible())
                 messageDialog(this,Koi::tr("Homebrew setup did not finish"),result.text);
             reload(false,false,result.ok ? Koi::tr("Homebrew installed.") : Koi::tr("Homebrew setup incomplete."));
         });
@@ -192,9 +193,12 @@ void Window::reviewSource(Remote remote, RemoteAction action, const QString &ver
     if (!messageDialog(dialog ? static_cast<QWidget *>(dialog) : this,verb + " source?",review,verb)) return;
     if (smoke || loading) return;
     if (dialog) dialog->accept();
-    busy(Koi::tr("Updating software sources…"),true);
-    async([remote,action] { return editRemote(remote,action); },[this](Result result) {
-        busy({});
+    App source;
+    source.source = Source::Flatpak;
+    source.scope = remote.scope;
+    source.id = source.name = remote.name;
+    perform(source,verb + " Source",Koi::tr("Updating software sources…"),
+            [remote,action] { return editRemote(remote,action); },[this](Result result) {
         if (!result.ok) notice(Koi::tr("Could not update the source."),result.text);
         else reload(true,false,"Software sources updated.");
     });
@@ -328,9 +332,15 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     if (repo) file.name = name->text().trimmed();
     const QString target = scope->currentIndex() ? "system" : "user";
     if (flatpakFileArgs(file,target).isEmpty()) { notice(Koi::tr("Invalid source name or installation.")); return; }
-    busy(repo ? "Adding source…" : "Installing " + file.name + "…",true);
-    async([file,target] { return applyFlatpakFile(file,target); },[this,repo](Result result) {
-        busy({});
+    App item;
+    item.source = Source::Flatpak;
+    item.id = item.name = file.name;
+    item.ref = file.ref.section('/',1);
+    item.arch = file.ref.section('/',2,2);
+    item.scope = target;
+    perform(item,repo ? "Add Source" : "Install Flatpak File",
+            repo ? "Adding source…" : "Installing " + file.name + "…",
+            [file,target] { return applyFlatpakFile(file,target); },[this,repo](Result result) {
         if (result.ok) reload(repo,false,repo ? "Source added." : "Flatpak installed.");
         else notice(Koi::tr("Flatpak could not apply the file."),result.text);
     });

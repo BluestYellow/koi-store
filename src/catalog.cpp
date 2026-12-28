@@ -456,6 +456,8 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
                 catalog.flatpaks = result.flatpaks;
                 catalog.flatpakState = result.flatpakState;
             } else if (job == &brew) catalog.brew = result.brew;
+            if (!result.warnings.isEmpty())
+                catalog.incomplete.insert(job == &fp ? Source::Flatpak : job == &apt ? Source::Apt : Source::Brew);
             catalog.warnings += result.warnings;
             catalog.apps += std::move(result.apps);
         }

@@ -47,6 +47,8 @@ struct App {
 struct Catalog {
     QList<App> apps;
     QStringList warnings;
+    QSet<Source> incomplete;
+    bool checkedSource(Source source) const { return !incomplete.contains(source); }
     QString brew;
     FlatpakState flatpakState = FlatpakState::Unavailable;
     int flatpaks = 0;

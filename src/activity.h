@@ -17,6 +17,7 @@ struct Job {
     std::optional<RemovalReview> cleanup{};
     Job(const App &item, Action operation, Deb local = {}, std::optional<RemovalReview> review = {})
         : app(item), action(operation), file(std::move(local)), cleanup(std::move(review)) {}
+    QString operation;
     QString verb() const;
     QString installedVersion(const QString &brew) const;
 };

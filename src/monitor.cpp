@@ -20,11 +20,31 @@ void Window::activateStore(const QString &file,const QString &component) {
     if (!ratings) requestRatings(false);
     listingDelay.start();
     if (file.isEmpty() && component.isEmpty()) return;
-    if (loading) {
-        pendingFile = file;
-        pendingId = component;
+    requests.append({file,component});
+    syncRequests();
+}
+
+void Window::syncRequests() {
+    if (!nextRequest) return;
+    nextRequest->setText(Koi::tr("Next request (%1)").arg(requests.size()));
+    nextRequest->setEnabled(!loading);
+    nextRequest->setVisible(!smoke && !requests.isEmpty());
+    if (!smoke && !loading && !requests.isEmpty() && !nextRequest->property("offered").toBool()) {
+        nextRequest->setProperty("offered",true);
+        QTimer::singleShot(0,this,&Window::openNextRequest);
+    }
+}
+
+void Window::openNextRequest() {
+    if (requests.isEmpty() || smoke) return;
+    if (loading || QApplication::activeModalWidget()) {
+        QTimer::singleShot(200,this,&Window::openNextRequest);
         return;
     }
+    const auto [file,component] = requests.takeFirst();
+    // Leave the current review in place until the user chooses the next one.
+    nextRequest->setProperty("offered",!requests.isEmpty());
+    syncRequests();
     if (!file.isEmpty()) { installFile(file); return; }
     for (int i = 0; i < catalog.apps.size(); ++i) {
         const auto &app = catalog.apps.at(i);
@@ -107,6 +127,7 @@ void Window::finishScheduledCheck() {
     QList<Job> jobs;
     int manual = 0;
     for (const auto &app : pending) {
+        if (!catalog.checkedSource(app.source)) continue;
         if (nativeUpdates && app.source == Source::Apt) continue;
         if (autoMode == 2 && automaticCandidate(app) && app.unchangedAccess)
             jobs.emplaceBack(app,Action::Update);

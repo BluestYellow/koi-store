@@ -140,6 +140,30 @@ void Window::enqueue(const QList<Store::Job> &jobs) {
     runNext();
 }
 
+void Window::perform(App app, const QString &operation, const QString &message, Work work,
+                     std::function<void(Store::Result)> finish) {
+    if (loading) return;
+    Store::Job job(app,Action::Install);
+    job.operation = operation;
+    busy(message,true,&app);
+    async([job,work,history=log,path=logFile,test=smoke] {
+        auto result = work();
+        auto saved = history;
+        saved.append(job,result);
+        return std::make_pair(result,test || saved.save(path));
+    },[this,job,finish](auto outcome) {
+        auto &[result,saved] = outcome;
+        log.append(job,result);
+        busy({});
+        auto summary = result.ok ? Koi::tr("%1 completed") : Koi::tr("%1 failed. Check Activity.");
+        summary = summary.arg(job.verb());
+        if (!saved) summary += Koi::tr(" · Could not save history");
+        notifyDesktop(job.app.name,summary);
+        finish(result);
+        if (!saved && !loading) notice(summary,statusDetails);
+    });
+}
+
 void Window::runNext() {
     if ((smoke && !simulateJob) || queue.current) return;
     if (!queue.startNext()) {
@@ -222,7 +246,7 @@ void Window::activityDialog() {
     body->insertWidget(0,progressText);
     auto version = QString();
     auto refresh = [&] {
-        progressText->setVisible(queue.current.has_value());
+        progressText->setVisible(writing);
         progressText->setText(statusMessage + "  " + activity.stage +
             (activity.percent < 0 ? "" : QString("  %1%").arg(activity.percent)));
         const auto state = QString("%1/%2/%3/%4").arg(queue.pending.size()).arg(log.records.size())
@@ -267,7 +291,7 @@ void Window::activityDialog() {
             fields << QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime().toString("MMM d, yyyy h:mm AP");
             for (auto key : {"source","scope","origin","arch","branch","version"})
                 if (!o[key].toString().isEmpty()) fields << o[key].toString();
-            if (o["success"].toBool() && o["action"] != "Remove") {
+            if (o["success"].toBool() && !o["auxiliary"].toBool() && o["action"] != "Remove") {
                 const auto version = o["installedVersion"].toString();
                 fields << (version.isEmpty() ? Koi::tr("Installed version unconfirmed")
                                             : Koi::tr("Installed %1").arg(version.size() == 64 ? version.left(12) : version));

@@ -9,6 +9,7 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QComboBox>
 #include <QSettings>
 #include <QDBusConnection>
@@ -168,7 +169,8 @@ QString shortPath(QString path) {
 }
 
 Window::Window(bool test, const QString &deb, const QString &appId)
-    : smoke(test), integrated(Chrome::supported(test)), pendingFile(deb), pendingId(appId) {
+    : smoke(test), integrated(Chrome::supported(test)) {
+    if (!deb.isEmpty() || !appId.isEmpty()) requests.append({deb,appId});
     if (integrated) setWindowFlag(Qt::FramelessWindowHint);
     pool.setMaxThreadCount(2);
     previews.setMaxThreadCount(2);
@@ -304,6 +306,9 @@ void Window::build() {
     auto open = sidebarButton(Koi::tr("Open Package"),"open");
     whenIdle(open);
     connect(open,&QPushButton::clicked,this,[this] { installFile({}); });
+    nextRequest = sidebarButton({},"open");
+    connect(nextRequest,&QPushButton::clicked,this,&Window::openNextRequest);
+    syncRequests();
     auto about = sidebarButton(Koi::tr("About"),"about");
     connect(about,&QPushButton::clicked,this,&Window::aboutDialog);
     auto main = new QVBoxLayout;
@@ -517,9 +522,11 @@ void Window::render() {
                 if (loading || smoke || !messageDialog(this,Koi::tr("Update Homebrew?"),
                     Koi::tr("This updates Homebrew itself and its formula catalog. Installed formulae are reviewed separately."),
                     Koi::tr("Update")) || loading) return;
-                busy(Koi::tr("Updating Homebrew…"),true);
-                async([brew=catalog.brew] { return run(brew,{"update"},-1); },[this](Result result) {
-                    busy({});
+                App tool;
+                tool.source = Source::Brew;
+                tool.id = tool.name = "Homebrew";
+                perform(tool,"Update Homebrew",Koi::tr("Updating Homebrew…"),
+                        [brew=catalog.brew] { return run(brew,{"update"},-1); },[this](Result result) {
                     if (result.ok) reload(false,false,Koi::tr("Homebrew updated. Check for formula updates in Updates."));
                     else notice(Koi::tr("Homebrew update failed."),result.text);
                 });
@@ -1044,6 +1051,7 @@ void Window::busy(QString message, bool changing, const App *app) {
         });
     }
     writing = changing;
+    syncRequests();
     for (auto button : centralWidget()->findChildren<QPushButton *>())
         if (button->property("idleAction").toBool()) button->setEnabled(!loading);
     statusMessage = message;
@@ -1074,7 +1082,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
     };
     async([refresh,updates,scope,automatic,mode=autoMode,first] {
         auto data = Store::load(refresh,updates,scope,automatic,first);
-        if (automatic && mode == 2 && data.warnings.isEmpty()) checkAutomaticAccess(data);
+        if (automatic && mode == 2 && data.checkedSource(Source::Flatpak)) checkAutomaticAccess(data);
         return data;
     },[this,updates,completion,checking,scope,automatic](Store::Catalog data) {
         busy({});
@@ -1110,9 +1118,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
             ? Koi::tr("Homebrew was not found. Choose Install Homebrew to set it up.")
             : Koi::tr("Homebrew detected."));
         if (smoke) { QTimer::singleShot(120,this,&Window::verifyUi); return; }
-        if (automatic && checked && pendingFile.isEmpty() && pendingId.isEmpty()) finishScheduledCheck();
-        if (!pendingFile.isEmpty()) installFile(std::exchange(pendingFile,{}));
-        else if (!pendingId.isEmpty()) activateStore({},std::exchange(pendingId,{}));
+        if (automatic && requests.isEmpty()) finishScheduledCheck();
     });
 }
 
@@ -1214,9 +1220,8 @@ void Window::cleanup(const App &app) {
     for (const auto &path : std::as_const(paths)) if (path.disposable) dirs << path.path;
     const auto serial = generation;
     if (!cacheDialog(this,app,dirs) || serial != generation || loading) return;
-    busy(Koi::tr("Clearing cache…"),true);
-    async([app,approved=paths] { return Store::clearCache(app,approved); },[this](Store::Result result) {
-        busy({});
+    perform(app,"Clear Cache",Koi::tr("Clearing cache…"),
+            [app,approved=paths] { return Store::clearCache(app,approved); },[this](Store::Result result) {
         notice(result.ok ? result.text : "Cleanup incomplete.",result.ok ? QString() : result.text);
     });
 }
@@ -1257,6 +1262,23 @@ void Window::verifyUi() {
         return !image.isNull();
     };
     bool ok = capture(integrated ? "controls-hover" : "discover");
+    bool finished = false;
+    const auto priorLog = log;
+    perform(App{},"Clear Cache","Cleanup fixture",[] { return Result{false,"Timeout"}; },
+            [&finished](Result result) { finished = !result.ok; });
+    ok &= writing && pool.waitForDone(5000);
+    QApplication::processEvents();
+    ok &= finished && !writing && !log.records.isEmpty() &&
+          log.records.first().toObject()["auxiliary"].toBool();
+    log = priorLog;
+    const auto originalRequests = requests;
+    busy("Loading fixture");
+    activateStore("first.deb",{});
+    activateStore({},"org.example.Second");
+    ok &= requests.size() == originalRequests.size()+2 && !nextRequest->isEnabled();
+    ok &= requests.at(originalRequests.size()).first == "first.deb" && requests.last().second == "org.example.Second";
+    requests = originalRequests;
+    busy({});
     const auto priorStatus = statusMessage;
     for (const auto &program : {"/usr/bin/false","/nonexistent/koi-launcher"}) {
         watchLaunch(program,{},"Launch fixture");
@@ -2127,8 +2149,8 @@ void Window::verifyUi() {
         render();
     };
     verifyBrew("brew-preview");
-    if (!pendingFile.isEmpty()) {
-        auto deb = Store::inspectDeb(pendingFile);
+    if (!requests.isEmpty() && !requests.first().first.isEmpty()) {
+        auto deb = Store::inspectDeb(requests.first().first);
         ok &= deb.error.isEmpty();
         if (qEnvironmentVariableIsSet("STORE_TEST_APT")) {
             deb.preview.plan = Store::debianPlan(deb.app);

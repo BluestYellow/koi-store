@@ -96,6 +96,9 @@ private:
     QList<App> reviewUpdates(const QList<App> &updates);
     void enqueue(const QList<Store::Job> &jobs);
     void runNext();
+    using Work = std::function<Store::Result()>;
+    void perform(App app, const QString &operation, const QString &message, Work work,
+                 std::function<void(Store::Result)> finish);
     void aboutDialog();
     void activityDialog();
     void manageSources();
@@ -140,7 +143,10 @@ private:
     bool smoke, darkPreview = false;
     const bool integrated;
     int generation = 0, scrollPosition = 0, sidebarWidth = 188;
-    QString pendingFile, pendingId;
+    QList<QPair<QString,QString>> requests;
+    QPushButton *nextRequest = nullptr;
+    void openNextRequest();
+    void syncRequests();
     QTimer debounce;
     QLineEdit *search = nullptr;
     QWidget *container = nullptr;
