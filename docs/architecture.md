@@ -78,6 +78,8 @@ The desktop smoke test checks the two arrow states, history traversal, row activ
 - Local Flatpak bundles, references, and repository descriptors are staged privately and checked by SHA-256 before applying. The review shows the target, declared sources, and available access data. Local repository descriptors must include a signing key. Review the publisher separately. AppStream links open a catalog entry and never start an installation.
 - APT changes use the PackageKit APT backend. The store resolves the reviewed version, simulates the transaction, and declines plans that would remove additional packages or downgrade software. Essential and selected desktop infrastructure packages cannot be removed from this UI. Dependency changes are possible and the package manager remains responsible for authorization.
 - A local Debian file is copied to a private temporary directory before inspection. The reviewed copy remains available until the transaction ends. A digest identifies that copy. It does not authenticate the publisher. A package may execute privileged maintainer scripts.
+- Homebrew setup uses PackageKit to simulate missing native Debian prerequisites together. The worker rechecks the proposed changes before requesting a trusted installation. Koi downloads [a pinned installer](https://github.com/Homebrew/install/blob/1df8e3f87f3a84ebc3ec2ebde1e17fcd44909b68/install.sh) and checks its SHA-256 before any package changes. Update the URL and digest together after reviewing upstream changes. The digest covers the installer only. Homebrew fetches its own releases and dependencies.
+- The installer runs with `NONINTERACTIVE=1` and `HOMEBREW_NO_SUDO=1` in a new `~/.linuxbrew` directory, or `~/.brew` when the longer path exceeds the installer limit. Koi checks the executable with `brew --version` and reloads the catalog. There is no automatic rollback.
 - Homebrew runs as the current user. A provider update check runs `brew update` before checking outdated formulae. Other commands disable implicit auto-updates.
 - A launcher without an identified package owner can be opened. Automatic update and removal remain unavailable because the store cannot infer how it was installed.
 - Storage inspection looks for existing Flatpak directories, declared filesystem permissions, known XDG and Cutefish locations, package directories, and Homebrew prefixes. It lists up to 12 representative Debian file locations. These are hints about storage and access. No runtime file tracing occurs.
@@ -111,7 +113,7 @@ Run the following commands after a release build for additional local checks.
 
 ```sh
 ./build/release/store-tests --inventory
-./build/release/store-tests --simulate ./build/packages/koi-store_0.17.2-1_amd64.deb
+./build/release/store-tests --simulate ./build/packages/koi-store_0.18.0-1_amd64.deb
 mkdir -p build/screens
 QT_QPA_PLATFORM=offscreen STORE_TEST_OUTPUT="$PWD/build/screens" ./build/release/koi-store --smoke-test
 ```

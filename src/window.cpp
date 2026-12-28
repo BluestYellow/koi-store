@@ -200,6 +200,7 @@ Window::Window(bool test, const QString &deb, const QString &appId)
         else if (!query.isEmpty()) search->clear();
     });
     if (!smoke) {
+        suggestionsDismissed = QSettings().value("sources/dismissed",false).toBool();
         logFile = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/activity.json";
         async([path=logFile] { return ActivityLog::load(path); },[this](ActivityLog saved) {
             if (log.records.isEmpty()) log = std::move(saved);
@@ -497,13 +498,15 @@ void Window::render() {
         connect(refresh,&QPushButton::clicked,this,[this] { reload(true); });
         bar->addWidget(refresh);
     }
-    if (catalog.apps.isEmpty() && !selected) {
+    const bool setup = (section == Filter::Brew && catalog.brew.isEmpty()) ||
+                       (section == Filter::Flatpak && !catalog.flatpaks);
+    if (!selected && (!catalogLoaded || (catalog.apps.isEmpty() && !home && !setup))) {
         auto empty = paragraph(loading || catalog.warnings.isEmpty() ? Koi::tr("Reading local catalogs…") : Koi::tr("No catalog is available. Refresh to retry."));
         empty->setAlignment(Qt::AlignCenter);
         layout->addWidget(empty,1);
         return;
     }
-    if (selected || home) {
+    if (selected || home || setup) {
         auto area = new QScrollArea;
         area->setWidgetResizable(true);
         area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -513,6 +516,7 @@ void Window::render() {
         body->setContentsMargins(0,5,8,22);
         body->setSpacing(12);
         if (selected) detail(body,*selected);
+        else if (setup) sourceSetup(body);
         else discover(body);
         body->addStretch();
         area->setWidget(sheet);
@@ -569,26 +573,18 @@ void Window::render() {
         auto center = new QVBoxLayout(empty);
         center->addStretch();
         QString heading = "No matches", info = "Try another name or search in Discover.";
-        if (section == Filter::Brew && catalog.brew.isEmpty()) {
-            heading = "Homebrew isn’t installed";
-            info = "Install Homebrew for Linux, then refresh the catalog to browse and manage formulae.";
+        if (section == Filter::Brew && query.trimmed().isEmpty()) {
+            heading = Koi::tr("No Homebrew formulae available");
+            info = Koi::tr("Koi found Homebrew but couldn’t load any formulae. Check your internet connection and refresh the catalog.");
         } else if (section == Filter::Updates) {
             heading = checked ? "No updates available" : "Check for updates";
             info = checked ? "Your package managers reported no available updates." :
                              "Refresh Flatpak, APT, and available Homebrew sources to check installed software.";
-        } else if (section == Filter::Flatpak && catalog.flatpaks == 0) {
-            heading = "No Flatpak apps found";
-            info = "Refresh the catalog or check your configured Flatpak remotes.";
         }
         center->addWidget(label(heading,17,QFont::DemiBold),0,Qt::AlignCenter);
         auto msg = paragraph(info);
         msg->setAlignment(Qt::AlignCenter);
         center->addWidget(msg);
-        if (section == Filter::Brew && catalog.brew.isEmpty()) {
-            auto site = button(Koi::tr("Visit brew.sh"));
-            connect(site,&QPushButton::clicked,this,[] { QDesktopServices::openUrl(QUrl("https://brew.sh/")); });
-            center->addWidget(site,0,Qt::AlignCenter);
-        }
         center->addStretch();
         layout->addWidget(empty,1);
         return;
@@ -640,6 +636,7 @@ void Window::discover(QVBoxLayout *body) {
     dailyRotation.start(now.msecsTo(now.date().addDays(1).startOfDay()));
     if (!ratings) requestRatings(false);
     else picks = Store::discoverQt6(catalog,*ratings,now.date());
+    sourceSuggestions(body);
     auto browseRow = row(body,8);
     auto categories = Controls::picker();
     categories->setObjectName("categories");
@@ -1028,6 +1025,8 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         busy({});
         if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
         if (model) model->reset(nullptr,{});
+        const bool recheckBrew = catalogLoaded && section == Filter::Brew && catalog.brew.isEmpty();
+        catalogLoaded = true;
         data.retainUpdates(catalog,updates,scope,completedUpdates);
         completedUpdates.clear();
         catalog = std::move(data);
@@ -1052,6 +1051,9 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         else if (selected && selected->key() == checking)
             notice(selected->next.isEmpty() ? "No update found for " + selected->name + "." : "An update is available for " + selected->name + ".");
         else if (updates) notice(Koi::tr("Update check complete."));
+        else if (recheckBrew) notice(catalog.brew.isEmpty()
+            ? Koi::tr("Homebrew was not found. Choose Install Homebrew to set it up.")
+            : Koi::tr("Homebrew detected."));
         if (smoke) { QTimer::singleShot(120,this,&Window::verifyUi); return; }
         if (automatic && checked && pendingFile.isEmpty() && pendingId.isEmpty()) finishScheduledCheck();
         if (!pendingFile.isEmpty()) installFile(std::exchange(pendingFile,{}));
@@ -1564,6 +1566,65 @@ void Window::verifyUi() {
         });
         sourcesDialog({{{"user","sample","https://example.org/repo",false}},{"Debian · trixie"},{}});
     };
+    auto verifySetup = [&](const QString &suffix) {
+        const auto saved = catalog;
+        catalog = {};
+        catalog.flatpakState = FlatpakState::NoSources;
+        auto findAction = [&](const QString &text) -> QPushButton * {
+            if (scrollArea) for (auto b : scrollArea->findChildren<QPushButton *>())
+                if (b->text() == text) return b;
+            return nullptr;
+        };
+        auto click = [&](const QString &text) {
+            if (auto b = findAction(text)) b->click();
+            else { qWarning() << "Missing setup action" << text; ok = false; }
+        };
+        navigate(Filter::Discover);
+        ok &= capture("setup" + suffix);
+        click("Set Up Flatpak");
+        ok &= section == Filter::Flatpak && capture("setup-flatpak" + suffix);
+        auto cancelReview = [&](const QString &action, const QString &file) {
+            auto add = findAction(action);
+            if (!add) { ok = false; return; }
+            QTimer::singleShot(40,add,[&] {
+                auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog) { ok = false; return; }
+                auto cancel = dialog->findChild<QPushButton *>("cancel");
+                ok &= cancel && cancel->isDefault();
+                if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + file + suffix + ".png");
+                dialog->reject();
+            });
+            add->click();
+            ok &= !loading;
+            activateWindow();
+        };
+        cancelReview("Add Flathub…","setup-review");
+        for (auto state : {FlatpakState::Disabled,FlatpakState::Configured,FlatpakState::Unavailable}) {
+            catalog.flatpakState = state;
+            render();
+            ok &= !findAction("Add Flathub…") && findAction("Software Sources");
+        }
+        catalog.flatpakState = FlatpakState::Missing;
+        render();
+        click("Copy Command");
+        ok &= QApplication::clipboard()->text() == "sudo apt install flatpak";
+        back();
+        click("Set Up Homebrew");
+        ok &= section == Filter::Brew && capture("setup-brew" + suffix);
+        ok &= !findAction("Copy Command") && findAction("Check Again");
+        cancelReview("Install Homebrew…","setup-brew-review");
+        back();
+        click("Dismiss");
+        ok &= !findAction("Set Up Homebrew") && !findAction("Set Up Flatpak");
+        suggestionsDismissed = false;
+        catalog.flatpakState = FlatpakState::Configured;
+        catalog.brew = "/example/bin/brew";
+        render();
+        ok &= !findAction("Set Up Homebrew") && !findAction("Set Up Flatpak");
+        catalog = saved;
+        render();
+    };
+    verifySetup("-light");
     verifySources("sources");
     verifyDialog("confirmation");
     QTimer::singleShot(60,this,[&] {
@@ -2021,6 +2082,7 @@ void Window::verifyUi() {
     verifySidebar();
     resize(minimumSize());
     ok &= capture("narrow");
+    verifySetup("-dark");
     navigate(Filter::Updates);
     ok &= capture("updates-dark");
     verifyUpdates();

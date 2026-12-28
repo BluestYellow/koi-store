@@ -1,4 +1,5 @@
 #include "store.h"
+#include "brewsetup.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -230,6 +231,7 @@ Result run(const QString &program, const QStringList &args, int timeoutMs, const
 QSet<QString> flathubRemotes(const QString &output) {
     QSet<QString> names;
     for (const auto &line : output.split('\n', Qt::SkipEmptyParts)) {
+        if (line.section('\t',2,2).contains("disabled")) continue;
         const auto url = QUrl(line.section('\t',1,1)).adjusted(QUrl::StripTrailingSlash);
         if (url == QUrl("https://dl.flathub.org/repo") || url == QUrl("https://flathub.org/repo"))
             names.insert(line.section('\t',0,0));
@@ -278,16 +280,32 @@ static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QStr
 }
 
 void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStringList &scopes) {
+    if (QStandardPaths::findExecutable("flatpak").isEmpty()) {
+        catalog.flatpakState = FlatpakState::Missing;
+        catalog.warnings << "Flatpak was not found. Open Flatpak for setup instructions.";
+        return;
+    }
+    bool failed = false, configured = false, disabled = false;
     QHash<QString, int> refs;
     const QString columns = "--columns=ref,name,description,version,runtime,origin";
     for (const QString &scope : scopes) {
         const QString flag = "--" + scope;
         auto local = run("flatpak", {"list", flag, "--app", columns});
         if (!local.ok) {
+            failed = true;
             catalog.warnings << "Flatpak (" + scope + ") — " + local.text;
             continue;
         }
-        const auto remotes = run("flatpak", {"remotes", flag, "--columns=name,url"}, 2000);
+        const auto remotes = run("flatpak", {"remotes", flag, "--show-disabled", "--columns=name,url,options"}, 2000);
+        bool enabled = false;
+        if (!remotes.ok) {
+            failed = true;
+            catalog.warnings << "Flatpak sources (" + scope + ") — " + remotes.text;
+        } else for (const auto &line : remotes.text.split('\n',Qt::SkipEmptyParts)) {
+            if (line.section('\t',2,2).contains("disabled")) disabled = true;
+            else enabled = true;
+        }
+        configured |= enabled;
         const auto flathub = flathubRemotes(remotes.ok ? remotes.text : QString());
         mergeFlatpak(catalog, refs, scope, local.text, true, flathub);
         const auto platforms = run("flatpak", {"list",flag,"--runtime","--all",columns});
@@ -303,7 +321,7 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
             } else catalog.warnings << "Flatpak cache — " + remote.text;
         }
         if (!refresh && remote.ok && remote.text.isEmpty()) {
-            if (remotes.ok && !remotes.text.trimmed().isEmpty())
+            if (enabled)
                 catalog.warnings << "Flatpak has no cached catalog for " + scope + ". Refresh to load it.";
         }
         if (remote.ok) mergeFlatpak(catalog, refs, scope, remote.text, false, flathub);
@@ -336,11 +354,17 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
             }
         }
     }
+    catalog.flatpakState = configured ? FlatpakState::Configured :
+                           failed ? FlatpakState::Unavailable :
+                           disabled ? FlatpakState::Disabled : FlatpakState::NoSources;
 }
 
 QString brewPath() {
-    auto path = QStandardPaths::findExecutable("brew", {"/home/linuxbrew/.linuxbrew/bin",
-        QDir::homePath() + "/.linuxbrew/bin", "/usr/local/bin"});
+    QStringList paths{"/home/linuxbrew/.linuxbrew/bin", QDir::homePath() + "/.linuxbrew/bin"};
+    const auto prefix = brewPrefix(QDir::home().canonicalPath());
+    if (!prefix.isEmpty()) paths << prefix + "/bin";
+    paths << "/usr/local/bin";
+    auto path = QStandardPaths::findExecutable("brew",paths);
     return path.isEmpty() ? QStandardPaths::findExecutable("brew") : path;
 }
 

@@ -2,6 +2,16 @@
 
 [Build and run Koi Store](../README.md#build-and-run)
 
+## Set up software sources
+
+APT installs Flatpak as a dependency of the Koi Store Debian package. Homebrew and Flathub are optional. Discover shows **More software sources** if Homebrew is missing or Flatpak needs setup. **Dismiss** hides the suggestions on future visits. You can always open **Flatpak** or **Homebrew** in the sidebar.
+
+- **Flatpak** offers **Add Flathub…** when no sources are configured. Review the address and confirm to add Flathub for your account and refresh the catalog. Cancel leaves the configuration unchanged. Use **Software Sources** to choose another source, enable a disabled source, or configure all users. System changes may require desktop authorization. If Flatpak itself is missing, follow the Debian instructions and choose **Check for Flatpak**.
+- **Homebrew** offers **Install Homebrew…** when Koi cannot find an installation. Review the destination and Debian package changes, then select **Install**. The desktop may ask for authorization to install prerequisites for all users. Koi verifies the [official installer](https://github.com/Homebrew/install) and runs it for your account. The catalog loads automatically, without opening a terminal or changing your shell settings. If you set up Homebrew outside Koi, choose **Check Again**.
+- Koi uses a new folder under your home directory. Homebrew limits the installation path length and some formulae may need to build from source. Koi will stop if the destination already exists. See [Homebrew on Linux](https://docs.brew.sh/Homebrew-on-Linux) for the standard installation and troubleshooting.
+
+Setup needs an internet connection for downloads. Offline, you can still read the instructions and browse cached listings. To undo a source change, use **Software Sources** to disable or remove the remote. Flatpak can refuse removal while installed apps depend on it. If Homebrew setup fails, any installed Debian prerequisites and partial files remain. Removing Koi leaves Homebrew in place.
+
 ## Window controls and navigation
 
 On Cutefish, use the controls above search to close, minimize, or maximize the window. Drag an empty area in the header to move the window. Double-click it to maximize or restore. The controls follow the colored window controls preference in Cutefish Settings. Dialogs use the single close button provided by Cutefish for dialogs.
