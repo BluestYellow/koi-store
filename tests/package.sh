@@ -47,7 +47,15 @@ gzip -cd usr/share/doc/koi-store/changelog.Debian.gz | grep -Fq "koi-store (0.25
     echo "Missing previous Debian package entry" >&2
     exit 1
 }
-gzip -cd usr/share/doc/koi-store/changelog.gz | grep -Fxq "### $version"
+release="https://github.com/BluestYellow/koi-store/releases/tag/v$version"
+gzip -cd usr/share/doc/koi-store/changelog.gz | grep -Fq "## [$version]($release) - " || {
+    echo "Missing release entry for $version in the packaged changelog" >&2
+    exit 1
+}
+grep -Fq "<url>$release</url>" usr/share/metainfo/org.koi.Store.metainfo.xml || {
+    echo "Missing AppStream release link for $version" >&2
+    exit 1
+}
 if grep -aEq 'Launch fixture|smoke-test|org.example.EditorFixture' usr/bin/koi-store; then
     echo "Test-only strings in the packaged program" >&2
     exit 1

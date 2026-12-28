@@ -19,6 +19,13 @@
   <url type="help">https://github.com/BluestYellow/koi-store/blob/main/docs/user-guide.md</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.26.2" date="2026-12-28">
+      <url>https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2</url>
+      <description>
+        <p>Search by task in Discover, control optional online content, and review changes to Flatpak permissions before updating.</p>
+        <p>Find Debian security updates first and follow queued operations in Activity.</p>
+      </description>
+    </release>
     <release version="0.18.0" date="2026-12-28">
       <url>https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0</url>
     </release>

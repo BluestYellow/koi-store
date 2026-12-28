@@ -2,7 +2,7 @@
 
 Koi Store is an independent software store for the [Cutefish desktop](https://cutefish.org/) on Debian 13. Compare Flatpak and Debian versions of an app, review permissions and dependencies, and choose what to install or update. You can also manage Homebrew formulae on Linux.
 
-**[Download 0.18.0](https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0)** · [Install on Cutefish](#install-on-cutefish) · [Build from source](#build-and-run)
+**[Download 0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2)** · [Install on Cutefish](#install-on-cutefish) · [Build from source](#build-and-run)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/discover-dark.png">
@@ -13,19 +13,15 @@ Koi Store is an independent software store for the [Cutefish desktop](https://cu
 
 ## Install on Cutefish
 
-The published **0.18.0** package requires Debian 13 on amd64 and Cutefish Toolkit. Download `koi-store_0.18.0-1_amd64.deb` and `SHA256SUMS` from the [release page](https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0) into the same folder. Run this command there to verify the download before installing.
+The **0.26.2** package requires Debian 13 on amd64 and Cutefish Toolkit. Download `koi-store_0.26.2-1_amd64.deb` and `SHA256SUMS` from the [release page](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2) into the same folder. Run this command there to verify the download before installing.
 
 ```sh
-sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.18.0-1_amd64.deb
+sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.26.2-1_amd64.deb
 ```
 
 Open **Koi Store** from the launcher or run `koi-store` as your regular user. APT installs Flatpak with Koi Store. Flathub and Homebrew are optional.
 
-In **0.18.0**, open **Flatpak** or **Homebrew** in the sidebar to [set up software sources](https://github.com/BluestYellow/koi-store/blob/v0.18.0/docs/user-guide.md#set-up-software-sources).
-
-## What's new in the development build
-
-This checkout builds **0.26.2**. The screenshots and [user guide](docs/user-guide.md) describe this version.
+## What's new in 0.26.2
 
 - **Discover** starts searching as you type. Try `photo editor`, `screen recorder`, or an exact package name. Results are grouped into apps, tools, and libraries.
 - **Software Sources** now contains [Flatpak and Homebrew setup](docs/user-guide.md#set-up-software-sources). Under **Online content and privacy**, turn off **Load optional online content** to keep using cached listings without fetching new ratings, reviews, icons, or screenshots. Package checks and downloads can still use the network.
@@ -76,7 +72,7 @@ Koi uses your configured package sources. The desktop authorization agent handle
 
 ### Build a Debian package
 
-After building and testing, run the following from the project directory to add Koi to your launcher. This example uses the **0.26.2** amd64 build.
+After building and testing 0.26.2 on amd64, run the following from the project directory to add Koi to your launcher.
 
 ```sh
 cpack --config build/release/CPackConfig.cmake -G DEB -B build/packages && \
