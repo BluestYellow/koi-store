@@ -216,8 +216,10 @@ public:
             metaTitle->setText(app.updateCategory().toStdString());
             metaDetail->setText((app.provider() + " · " + Koi::tr("Update")).toStdString());
         } else if (app.source == Store::Source::Brew) {
-            metaTitle->setText((app.installed ? Koi::tr("Installed") : Koi::tr("Available")).toStdString());
-            metaDetail->setText((app.next.isEmpty() ? app.version : app.version + " → " + app.next).toStdString());
+            metaTitle->setText(app.provider().toStdString());
+            const auto status = app.installed ? Koi::tr("Installed %1").arg(app.version) : Koi::tr("Available");
+            metaDetail->setText((app.next.isEmpty() ? status : app.version + " → " + app.next).toStdString());
+            metaDetail->setColor(app.next.isEmpty() ? Id::DisabledText : Id::Highlight);
         } else if (!score.isEmpty()) {
             metaTitle->setText(score.toStdString());
             metaTitle->setColor(Id::Text);

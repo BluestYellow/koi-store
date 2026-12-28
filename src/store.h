@@ -27,7 +27,7 @@ struct App {
     bool flathub = false, isRuntime = false;
     QStringList extends;
     qint64 updateBytes = -1;
-    bool unchangedAccess = false, securityArchive = false;
+    bool unchangedAccess = false, securityArchive = false, library = false;
     int updatePriority() const;
     QString updateCategory() const;
     InstallPlan approvedPlan;
@@ -71,7 +71,8 @@ struct Catalog {
     QList<int> alternatives(const App &app) const;
     int preferred(int index, const QString &requested = {}) const;
     int rank(const App &app, const QString &requested = {}) const;
-    QPair<QList<int>,QList<int>> groupResults(const QList<int> &results) const;
+    struct Matches { QList<int> applications, tools, libraries; };
+    Matches groupResults(const QList<int> &results) const;
     QList<int> search(Filter filter, QString query) const;
     int find(const QString &key) const;
 private:

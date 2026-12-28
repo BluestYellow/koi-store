@@ -290,7 +290,7 @@ QVariant Model::data(const QModelIndex &index, int role) const {
 #ifndef STORE_CUTEFISH_CONTROLS
     if (role == Qt::DecorationRole) return artwork(a,36);
     if (role == Qt::DisplayRole && a.source == Store::Source::Brew)
-        return a.name + "  ·  " + (a.installed ? Koi::tr("Installed") + " " + a.version : Koi::tr("Available")) +
+        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? Koi::tr("Installed") + " " + a.version : Koi::tr("Available")) +
                (a.next.isEmpty() ? QString() : " → " + a.next) + "\n" + summary(a);
     if (role == Qt::DisplayRole)
         return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? "Installed" : a.toolkitEstimate()) + "\n" + summary(a);
@@ -306,7 +306,7 @@ QVariant Model::data(const QModelIndex &index, int role) const {
         info.removeAll(QString());
         return info.join(". ");
     }
-    if (role == Qt::ToolTipRole) return a.name + " • " + a.id +
+    if (role == Qt::ToolTipRole) return a.name + " • " + a.id + " • " + a.provider() +
         (a.toolkitEstimate().isEmpty() ? QString() : "\n" + a.toolkitEstimate() + Koi::tr(" (estimated from runtime or dependencies)"));
     return {};
 }

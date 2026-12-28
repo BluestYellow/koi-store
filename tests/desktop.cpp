@@ -1094,6 +1094,12 @@ void Window::verifyUi() {
         App formula;
         formula.name = formula.id = darkPreview ? "openssl@3" : "jq";
         formula.source = Source::Brew;
+        Catalog formulas;
+        formulas.apps << formula;
+        Design::Model row(nullptr);
+        row.reset(&formulas,{0});
+        UI_CHECK(row.index(0).data(Qt::ToolTipRole).toString().contains("Homebrew"));
+        UI_CHECK(row.index(0).data(Qt::DisplayRole).toString().contains("Homebrew"));
         clearSelection();
         selected = formula;
         inspecting = false;

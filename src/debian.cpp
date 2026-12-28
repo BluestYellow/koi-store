@@ -274,6 +274,8 @@ void addDebian(Catalog &catalog) {
             a.arch = QString::fromUtf8(ver.Arch());
             a.installed = installed;
             a.version = QString::fromUtf8(ver.VerStr());
+            const auto section = QString::fromUtf8(ver.Section()).section('/',-1);
+            a.library = section == "libs" || section == "libdevel" || section == "oldlibs";
             if (installed && !candidate.end() && cache->VS->CmpVersion(candidate.VerStr(), current.VerStr()) > 0)
             {
                 a.next = QString::fromUtf8(candidate.VerStr());

@@ -76,6 +76,12 @@ void Window::render(std::optional<QList<int>> matches) {
     debounce.stop();
     container->setEnabled(true);
     if (section == Filter::Flatpak && catalog.flatpaks) section = Filter::Discover;
+    const auto scope = section == Filter::AllApps ? Koi::tr("Search this collection") :
+        section == Filter::Installed ? Koi::tr("Search installed apps") :
+        installedSection(section) ? Koi::tr("Search installed packages by name or description") :
+        Koi::tr("Search apps, tools and libraries");
+    search->setToolTip(scope);
+    search->setAccessibleName(scope);
     ++searchSerial;
     searches.clear();
     changeButton = nullptr;
@@ -278,21 +284,36 @@ void Window::showResults(QList<int> indices) {
     const bool activate = focusResults;
     if (catalogLoaded || !indices.isEmpty()) focusResults = false;
     if (!query.trimmed().isEmpty() && section == Filter::Discover) {
-        auto [apps,tools] = catalog.groupResults(indices);
-        if (!apps.isEmpty() && !tools.isEmpty()) {
-            const auto &first = catalog.apps.at(indices.first());
-            const bool exactTool = !first.graphical && !first.id.compare(query.trimmed(),Qt::CaseInsensitive);
-            const int group = searchGroup < 0 ? int(exactTool) : searchGroup;
-            auto tabs = Controls::tabs({Koi::tr("Apps (%1)").arg(apps.size()),
-                                        Koi::tr("Tools and libraries (%1)").arg(tools.size())},[this](int i) {
+        auto [apps,tools,libraries] = catalog.groupResults(indices);
+        QList<QList<int> *> groups{&apps,&tools,&libraries};
+        const QStringList labels{Koi::tr("Apps (%1)").arg(apps.size()),Koi::tr("Tools (%1)").arg(tools.size()),
+                                 Koi::tr("Libraries (%1)").arg(libraries.size())};
+        QList<int> visible;
+        QStringList titles;
+        int group = -1;
+        for (int i = 0; i < groups.size(); ++i) {
+            if (groups[i]->isEmpty()) continue;
+            visible << i;
+            titles << labels[i];
+            if (i == searchGroup) group = i;
+        }
+        if (visible.size() > 1) {
+            if (group < 0) {
+                group = visible.first();
+                for (auto i : visible) {
+                    const auto &first = catalog.apps.at(groups[i]->first());
+                    if (!first.id.compare(query.trimmed(),Qt::CaseInsensitive)) { group = i; break; }
+                }
+            }
+            auto tabs = Controls::tabs(titles,[this,visible](int i) {
                 resultKey.clear();
-                searchGroup = i;
+                searchGroup = visible.at(i);
                 scrollPosition = 0;
                 render();
             });
-            Controls::selectTab(tabs,group);
+            Controls::selectTab(tabs,visible.indexOf(group));
             layout->addWidget(tabs,0,Qt::AlignHCenter);
-            indices = group ? std::move(tools) : std::move(apps);
+            indices = std::move(*groups[group]);
         }
     }
     if (indices.isEmpty()) {
@@ -317,7 +338,7 @@ void Window::showResults(QList<int> indices) {
         return;
     }
     const auto count = QLocale().toString(indices.size());
-    const auto sortHint = installedSection(section) ? Koi::tr("  ·  Name A–Z") : QString();
+    const auto sortHint = installedSection(section) && (section != Filter::Installed || query.trimmed().isEmpty()) ? Koi::tr("  ·  Name A–Z") : QString();
     layout->addWidget(label(count + (indices.size()==1 ? Koi::tr(" result") : Koi::tr(" results")) + sortHint,12,QFont::Normal,true));
     if (!resultView) {
         resultView = new QListView(container);

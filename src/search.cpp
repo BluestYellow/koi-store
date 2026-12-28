@@ -1,4 +1,5 @@
 #include "store.h"
+#include "packagepolicy.h"
 #include <QRegularExpression>
 #include <array>
 
@@ -30,6 +31,8 @@ const QHash<QString,quint64> &vocabulary() {
             "screencast screencasting screenrecorder",
             "chat messaging messenger instantmessaging mensagens conversa conversar",
             "email mail e-mail correio",
+            "send enviar mandar",
+            "pdf pdfs",
             "calendar agenda scheduling calendario",
             "task tasks todo tarefas tarefa",
             "note notes notetaking notebook notas anotacoes anotar",
@@ -81,19 +84,34 @@ quint64 conceptsFor(const QString &text) {
 }
 
 struct Document {
-    QString id, name, summary, metadata;
-    quint64 primary = 0, related = 0;
+    QString id, name, summary, metadata, categories;
+    quint64 primary = 0, related = 0, purpose = 0;
 
     explicit Document(const App &app)
         : id(fold(app.id)), name(app.name == app.id ? id : fold(app.name)), summary(fold(app.summary)) {
         if (!app.graphical) return;
         const auto categories = app.listing ? app.listing->categories : QStringList{};
         const auto tags = fold(categories.join(' '));
+        this->categories = " " + tags + " ";
         const auto keywords = app.listing ? fold(app.listing->keywords) : QString();
-        metadata = fold(app.componentId()) + " " + tags + " " + keywords;
+        metadata = fold(app.componentId()) + " " + keywords;
         primary = conceptsFor(name + " " + summary + " " + tags);
         related = conceptsFor(keywords);
         const auto &words = vocabulary();
+        const auto description = name + " " + summary;
+        if (description.contains("text editor") || categories.contains("TextEditor"))
+            purpose |= words.value("edit") | words.value("text");
+        if (!description.contains("metadata") &&
+            (description.contains("video edit") || description.contains("edit video")))
+            purpose |= words.value("edit") | words.value("video");
+        if ((primary & words.value("read")) && ((primary | related) & words.value("pdf") || id.contains("pdf")))
+            purpose |= words.value("read") | words.value("pdf");
+        if ((categories.contains("Email") && !description.contains("viewer")) || description.contains("email client") ||
+            description.contains("mail client") || description.contains("e-mail client"))
+            purpose |= words.value("email") | words.value("send");
+        if (description.contains("web browser") && !description.contains("mobile") &&
+            !description.contains("browser for ") && !description.contains("embedded"))
+            purpose |= words.value("browser") | words.value("web");
         if ((primary | related) & words.value("screencast")) related |= words.value("record");
         // Avoid treating firmware and disk images as photographs.
         if (categories.isEmpty() || categories.contains("Graphics") || categories.contains("Photography")) {
@@ -130,15 +148,18 @@ QList<Term> terms(const QString &query) {
     return result;
 }
 
-enum Relevance { Exact, Prefix, Name, Metadata, Summary, Concept, Related, NoMatch };
+enum Relevance { Exact, Prefix, Purpose, Name, Metadata, Summary, Concept, Related, NoMatch };
 
 Relevance relevance(const Document &doc, const QString &query, const QList<Term> &terms) {
     if (doc.id == query || doc.name == query) return Exact;
     if (doc.name.startsWith(query) || doc.id.startsWith(query)) return Prefix;
+    if (doc.purpose && std::all_of(terms.begin(),terms.end(),[&](const auto &term) {
+        return (term.concepts & doc.purpose) != 0;
+    })) return Purpose;
     Relevance score = Name;
     for (const auto &term : terms) {
         if (doc.name.contains(term.word) || doc.id.contains(term.word)) continue;
-        if (doc.metadata.contains(term.word)) score = std::max(score,Metadata);
+        if (doc.metadata.contains(term.word) || (!doc.categories.isEmpty() && doc.categories.contains(" " + term.word + " "))) score = std::max(score,Metadata);
         else if (doc.summary.contains(term.word)) score = std::max(score,Summary);
         else if (term.concepts & doc.primary) score = std::max(score,Concept);
         else if (term.concepts & doc.related) score = Related;
@@ -174,7 +195,14 @@ QList<int> Catalog::discoverMatches(const QString &query) const {
         if (score != NoMatch) buckets[score].append(i);
     }
     QList<int> results;
-    for (auto &bucket : buckets) results += std::move(bucket);
+    for (auto &bucket : buckets) {
+        // Prefer desktop integration only among equally relevant applications.
+        if (bucket.size() > 1) std::stable_partition(bucket.begin(),bucket.end(),[&](int i) {
+            const auto &app = apps.at(i);
+            return app.graphical && app.source == Source::Apt && Policy::desktopPackage(app.id);
+        });
+        results += std::move(bucket);
+    }
     return results;
 }
 }

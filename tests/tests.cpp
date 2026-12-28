@@ -81,7 +81,13 @@ static void verifyPreviews() {
         CHECK(items.search(Filter::Debian,"EDITOR text") == QList<int>{1});
         CHECK(items.search(Filter::Discover,"plain UTILITY") == QList<int>{1});
         const auto groups = items.groupResults(matches);
-        CHECK(matches.first() == 1 && groups.first == QList<int>{0} && groups.second == QList<int>{1});
+        CHECK(matches.first() == 1 && groups.applications == QList<int>{0} && groups.tools == QList<int>{1});
+        App library;
+        library.id = "libeditor1";
+        library.summary = "Shared library for editing";
+        items.apps << library;
+        const auto mixed = items.groupResults(items.search(Filter::Discover,"editor"));
+        CHECK(mixed.tools == QList<int>{1} && mixed.libraries == QList<int>{2});
     }
     {
         App estimated;
@@ -648,6 +654,36 @@ static void verifyBrewSetup() {
     CHECK(!installHomebrew(blocked,{}).ok);
 }
 
+static void verifyTaskRanking() {
+    struct Scenario { QString query, distractor, target; };
+    const QList<Scenario> matrix{
+        {"navegador","Web Browser for PyQt6 based on QtWebEngine","Web browser"},
+        {"editor de texto","Edit text in books","Plain text editor"},
+        {"editor de vídeo","Edit video metadata","Video editor"},
+        {"ler pdf","Merge PDF documents","PDF reader"},
+        {"enviar email","Email attachment viewer","Email client"},
+        {"gravar tela","Take screenshots","Screen recorder"},
+        {"editar fotos","View images","Retouch pictures"}
+    };
+    for (const auto &test : matrix) {
+        Catalog sample;
+        for (const auto &description : {test.distractor,test.target}) {
+            App item;
+            item.id = item.name = QString("sample%1").arg(sample.apps.size());
+            item.summary = description;
+            item.graphical = true;
+            sample.apps << item;
+        }
+        for (bool indexed : {false,true}) {
+            if (indexed) sample.prepareIndex();
+            const auto matches = sample.search(Filter::Discover,test.query);
+            if (matches.value(0,-1) != 1) qWarning() << test.query << matches;
+            CHECK(matches.value(0,-1) == 1);
+            CHECK(sample.search(Filter::Discover,"sample0").first() == 0);
+        }
+    }
+}
+
 static void verifyDiscoverSearch() {
     auto graphical = [](QString name, QString summary) {
         App app;
@@ -659,6 +695,38 @@ static void verifyDiscoverSearch() {
         app.listing->component = "org.example." + name;
         return app;
     };
+    Catalog tasks;
+    tasks.apps = {graphical("E-book Editor","Edit text in e-books"), graphical("Write","Plain text editor"),
+                  graphical("Letter","Email client"),graphical("PDF Organizer","Arrange PDFs"),
+                  graphical("View","PDF viewer"),graphical("Mobile","Webbrowser for mobile devices"),
+                  graphical("Browse","Web browser")};
+    tasks.prepareIndex();
+    CHECK(tasks.search(Filter::Discover,"editor de texto").value(0,-1) == 1);
+    CHECK(tasks.search(Filter::Discover,"enviar email").value(0,-1) == 2);
+    CHECK(tasks.search(Filter::Discover,"ler pdf").value(0,-1) == 4);
+    CHECK(tasks.search(Filter::Discover,"navegador").value(0,-1) == 6);
+    tasks.apps[1].installed = true;
+    CHECK(tasks.search(Filter::AllApps,"editor de texto").value(0,-1) == 1);
+    CHECK(tasks.search(Filter::Installed,"editor de texto") == QList<int>{1});
+    CHECK(tasks.search(Filter::Installed,"enviar email").isEmpty());
+    auto tags = graphical("Tune","Edit sound tags");
+    tags.listing->categories = {"AudioVideo","Audio","AudioVideoEditing"};
+    auto clips = graphical("Clip","Video editor");
+    clips.listing->categories = {"AudioVideo","Video","AudioVideoEditing"};
+    Catalog media;
+    media.apps = {tags,clips};
+    CHECK(media.search(Filter::Discover,"editor de vídeo") == QList<int>{1});
+    media.prepareIndex();
+    CHECK(media.search(Filter::Discover,"video") == QList<int>{1});
+    CHECK(media.search(Filter::Discover,"audio") == QList<int>{0});
+    auto native = graphical("Text Editor","Edit text documents");
+    native.id = "cutefish-texteditor";
+    Catalog desktop;
+    desktop.apps = {graphical("Other","Plain text editor"),native};
+    CHECK(desktop.search(Filter::Discover,"editor de texto").first() == 1);
+    desktop.prepareIndex();
+    CHECK(desktop.search(Filter::Discover,"editor de texto").first() == 1);
+    CHECK(desktop.search(Filter::Discover,"other").first() == 0);
     auto firmware = graphical("Firmware","System image editor");
     firmware.listing->categories = {"System","Development"};
     auto viewer = graphical("Album","View images");
@@ -709,6 +777,7 @@ static void verifyDiscoverSearch() {
 }
 
 static void verify() {
+    verifyTaskRanking();
     verifyDiscoverSearch();
     verifyBrewSetup();
     verifyUpdates();

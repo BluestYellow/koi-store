@@ -159,9 +159,15 @@ Toolkit dependencyToolkit(const QString &s) {
     return Toolkit::Other;
 }
 
-QPair<QList<int>,QList<int>> Catalog::groupResults(const QList<int> &results) const {
-    QPair<QList<int>,QList<int>> groups;
-    for (const int i : results) (apps.at(i).graphical ? groups.first : groups.second).append(i);
+Catalog::Matches Catalog::groupResults(const QList<int> &results) const {
+    Matches groups;
+    for (int index : results) {
+        const auto &app = apps.at(index);
+        if (app.graphical) groups.applications << index;
+        else if (app.library || app.summary.contains("shared library",Qt::CaseInsensitive) ||
+                 app.summary.startsWith("Library for ",Qt::CaseInsensitive)) groups.libraries << index;
+        else groups.tools << index;
+    }
     return groups;
 }
 
@@ -170,6 +176,16 @@ QList<int> Catalog::search(Filter filter, QString query) const {
     if (query.isEmpty() && indexedSize == apps.size() && inventories.contains(filter))
         return inventories.value(filter);
     if (filter == Filter::Discover && !query.isEmpty()) return groupComponents(discoverMatches(query),query);
+    if (!query.isEmpty() && (filter == Filter::AllApps || filter == Filter::Installed)) {
+        auto matches = discoverMatches(query);
+        matches.removeIf([&](int i) {
+            const auto &app = apps.at(i);
+            return !app.graphical || (filter == Filter::Installed && !app.installed);
+        });
+        // Installed displays every installation, never a preferred uninstalled variant.
+        if (filter == Filter::Installed) return matches;
+        return groupComponents(matches,query);
+    }
     const auto words = query.toLower().split(' ', Qt::SkipEmptyParts);
     QList<int> exact, matches;
     QSet<QString> seenUpdates;
