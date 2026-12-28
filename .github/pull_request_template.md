@@ -6,6 +6,7 @@ List the purpose of each change and the regression check for each behavior. Expl
 
 ## Verification
 
+- [ ] Branch history checked and private fixups consolidated
 - [ ] Clean build and CTest pass
 - [ ] Light, dark, keyboard, and narrow windows checked for UI changes
 - [ ] Failure, cancellation, and offline paths covered for provider changes
