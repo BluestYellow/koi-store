@@ -30,6 +30,26 @@ static void put(const QString &path, const QByteArray &content) {
 }
 
 static void verifyPreviews() {
+    {
+        QTemporaryDir config;
+        CHECK(config.isValid());
+        const auto root = config.path();
+        const auto path = root + "/autostart/org.koi.Store.Monitor.desktop";
+        CHECK(!setMonitorStartup({},true) && !setMonitorStartup("relative",true));
+        CHECK(setMonitorStartup(root,false) && !QFile::exists(path));
+        CHECK(setMonitorStartup(root,true) && setMonitorStartup(root,true));
+        QFile entry(path);
+        CHECK(entry.open(QIODevice::ReadOnly) && entry.readAll().contains("Exec=koi-store --background"));
+        entry.close();
+        CHECK(setMonitorStartup(root,false) && !QFile::exists(path));
+        put(path,"[Desktop Entry]\nHidden=true\n");
+        CHECK(!setMonitorStartup(root,true) && setMonitorStartup(root,false));
+        CHECK(entry.open(QIODevice::ReadOnly) && entry.readAll().contains("Hidden=true"));
+        entry.close();
+        CHECK(entry.rename(root + "/override"));
+        CHECK(QFile::link(root + "/override",path));
+        CHECK(!setMonitorStartup(root,true) && setMonitorStartup(root,false) && QFileInfo(path).isSymLink());
+    }
     CHECK(Policy::protectRemoval("apt",false,false));
     CHECK(Policy::protectRemoval("cutefish-compositor",false,false));
     CHECK(Policy::protectRemoval("other",true,false) && Policy::protectRemoval("other",false,true));

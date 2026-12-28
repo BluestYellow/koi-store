@@ -19,6 +19,8 @@ export QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=
 mkdir -m 700 -p "$XDG_CONFIG_HOME/Koi" "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME/Koi/koi-store"
 printf '%s\n' '{"org.example.Fixture":{"star1":0,"star2":0,"star3":0,"star4":1,"star5":0,"total":1}}' > "$XDG_CACHE_HOME/Koi/koi-store/ratings.json"
 timeout 4 "$store" --background
+startup="$XDG_CONFIG_HOME/autostart/org.koi.Store.Monitor.desktop"
+test ! -e "$startup"
 printf '[updates]\nmode=1\n' > "$XDG_CONFIG_HOME/Koi/koi-store.conf"
 "$store" --background &
 pid=$!
@@ -31,6 +33,7 @@ for attempt in $(seq 1 40); do
 done
 echo "$api" | grep -F 'activateStore('
 if echo "$api" | grep -E '(close|deleteLater|hide)\('; then exit 1; fi
+grep -Fxq "Exec=koi-store --background" "$startup"
 # Keep the monitor hidden through its first catalog render.
 sleep 4
 kill -0 "$pid"

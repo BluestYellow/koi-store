@@ -9,6 +9,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QSettings>
+#include <QStandardPaths>
 
 using namespace Widgets;
 using namespace Store;
@@ -63,6 +64,14 @@ void Window::configureMonitor() {
     lastCheck = settings.value("updates/lastCheck").toDateTime();
     autoMode = settings.value("updates/mode",0).toInt();
     if (autoMode < 0 || autoMode > 2) autoMode = 0;
+    // Migrate an existing opt-in once. Respect later desktop startup changes.
+    if (autoMode && !settings.value("updates/perUserStartup",false).toBool()) {
+        if (setMonitorStartup(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation),true))
+            settings.setValue("updates/perUserStartup",true);
+        else QTimer::singleShot(0,this,[this] {
+            notice(Koi::tr("Could not enable startup. Check your desktop’s startup applications."));
+        });
+    }
     connect(&schedule,&QTimer::timeout,this,&Window::scheduledCheck);
     schedule.start(60000);
     QTimer::singleShot(15000,this,&Window::scheduledCheck);
@@ -91,8 +100,24 @@ void Window::updateOptions() {
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
     if (dialog.exec() != QDialog::Accepted || smoke) return;
-    autoMode = options->currentIndex();
-    QSettings().setValue("updates/mode",autoMode);
+    const int requested = options->currentIndex();
+    const auto root = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    const bool updated = setMonitorStartup(root,requested != 0);
+    if (requested && !updated) {
+        notice(Koi::tr("Could not enable startup. Check your desktop’s startup applications."));
+        return;
+    }
+    QSettings settings;
+    settings.setValue("updates/mode",requested);
+    settings.setValue("updates/perUserStartup",true);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        setMonitorStartup(root,autoMode != 0);
+        notice(Koi::tr("Could not save update preferences."));
+        return;
+    }
+    autoMode = requested;
+    if (!updated) notice(Koi::tr("Manual mode is active. The startup entry could not be removed."));
     if (autoMode) QTimer::singleShot(1000,this,&Window::scheduledCheck);
     render();
 }

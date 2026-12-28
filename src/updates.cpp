@@ -1,10 +1,37 @@
 #include "activity.h"
 #include "i18n.h"
+#include "monitorentry.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QTemporaryFile>
 #include <QRegularExpression>
 #include <QLocale>
 #include <limits>
 
 namespace Store {
+bool setMonitorStartup(const QString &root,bool enable) {
+    if (!QDir::isAbsolutePath(root)) return false;
+    const QString directory = QDir(root).filePath("autostart");
+    const QString path = directory + "/org.koi.Store.Monitor.desktop";
+    const QFileInfo entry(path);
+    // Never overwrite or remove a desktop environment override.
+    if (entry.isSymLink() || QFileInfo(directory).isSymLink()) return !enable;
+    if (entry.exists()) {
+        QFile existing(path);
+        if (!entry.isFile() || entry.size() != sizeof(monitorEntry)-1 ||
+            !existing.open(QIODevice::ReadOnly) || existing.readAll() != monitorEntry) return !enable;
+        return enable || existing.remove();
+    }
+    if (!enable) return true;
+    if (!QDir().mkpath(directory)) return false;
+    QTemporaryFile file(directory + "/.koi-XXXXXX");
+    if (!file.open() || file.write(monitorEntry) != sizeof(monitorEntry)-1 || !file.flush()) return false;
+    file.close();
+    if (!file.rename(path)) return false;
+    file.setAutoRemove(false);
+    return true;
+}
+
 bool checkDue(QDateTime last,QDateTime now) {
     return !last.isValid() || last > now || last.addSecs(6*3600) <= now;
 }

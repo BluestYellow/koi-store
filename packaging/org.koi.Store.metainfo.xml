@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.koi.Store</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>BSD-3-Clause</project_license>
+  <name>Koi Store</name>
+  <summary>Find and manage software on the Cutefish desktop</summary>
+  <developer id="io.github.bluestyellow">
+    <name>bluex and Koi Store contributors</name>
+  </developer>
+  <description>
+    <p>Compare apps from Flatpak and Debian, check which permissions they request and see what will change before you install them. You can also search for command-line tools from Homebrew.</p>
+    <p>Review available updates by source, choose which ones to apply and follow each operation in the activity history.</p>
+  </description>
+  <launchable type="desktop-id">org.koi.Store.desktop</launchable>
+  <provides><binary>koi-store</binary></provides>
+  <url type="homepage">https://github.com/BluestYellow/koi-store</url>
+  <url type="bugtracker">https://github.com/BluestYellow/koi-store/issues</url>
+  <url type="help">https://github.com/BluestYellow/koi-store/blob/main/docs/user-guide.md</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.18.0" date="2026-12-28">
+      <url>https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0</url>
+    </release>
+  </releases>
+</component>

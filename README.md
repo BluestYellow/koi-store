@@ -35,12 +35,12 @@ These examples use simulated transactions. Actual sizes depend on your system.
 
 ## Dependencies
 
-Koi uses C++20, Qt 6, AppStream, APT, PackageKit, and Flatpak. On Debian 13, install the build and test dependencies with APT.
+Koi uses C++20, Qt 6.8 or newer, AppStream, APT, PackageKit, and Flatpak 1.14 or newer. On Debian 13, install the build and test dependencies with APT.
 
 ```sh
 sudo apt install git g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins \
     libappstream-dev libapt-pkg-dev libpackagekit-glib2-dev libflatpak-dev \
-    packagekit flatpak libglib2.0-bin dbus-daemon
+    packagekit flatpak libglib2.0-bin dbus-daemon appstream desktop-file-utils gzip dpkg-dev
 ```
 
 For the interface shown above, install [Cutefish Toolkit](https://github.com/cutefishos/cutefish-toolkit) before configuring CMake. On a Cutefish system with its package sources enabled, the following packages also enable translucent menus on Wayland.
@@ -88,4 +88,4 @@ I used Codex to assist in the development of Koi Store.
 
 ## License
 
-Koi Store is licensed under the [BSD 3-Clause License](LICENSE). The bundled [Cutefish surface blur protocol](src/protocols/cutefish-surface-blur-v1.xml) retains its [BSD 3-Clause license](src/protocols/LICENSE.cutefish-toolkit).
+Koi Store is licensed under the [BSD 3-Clause License](LICENSE). The new [AppStream metadata](packaging/org.koi.Store.metainfo.xml) uses CC0-1.0. The bundled [Cutefish surface blur protocol](src/protocols/cutefish-surface-blur-v1.xml) retains its [BSD 3-Clause license](src/protocols/LICENSE.cutefish-toolkit).

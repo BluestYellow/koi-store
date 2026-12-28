@@ -24,8 +24,9 @@ void Window::loadVisibleListings() {
         async([id,offline] { return Store::loadFlathubListing(id,offline); },
               [this,id](Store::FlathubListing data) {
             fetching.remove(id);
+            const bool changed = !data.summary.isEmpty() || !data.icon.isNull();
             Design::listings().insert(id,std::move(data));
-            if (selected && selected->flathub && selected->id == id) {
+            if (changed && selected && selected->flathub && selected->id == id) {
                 if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
                 render();
             }

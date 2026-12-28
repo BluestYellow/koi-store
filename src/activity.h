@@ -6,6 +6,7 @@
 #include <QUuid>
 
 namespace Store {
+bool setMonitorStartup(const QString &root,bool enable);
 bool automaticCandidate(const App &app);
 bool checkDue(QDateTime last,QDateTime now);
 bool canCheckAlongsideDesktop(const QString &state);

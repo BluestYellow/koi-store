@@ -1,0 +1,41 @@
+.TH KOI-STORE 1 "December 2026" "Koi Store" "User Commands"
+.SH NAME
+koi-store \- find and manage software on Cutefish
+.SH SYNOPSIS
+.B koi-store
+.RI [ options ]
+.RB [ \-\- ]
+.RI [ "file or link" ]
+.SH DESCRIPTION
+Browse Flatpak applications, Debian packages and Homebrew formulae.
+Open a local .deb, .flatpak, .flatpakref or .flatpakrepo file to review it,
+or follow an appstream:// link to a catalog entry.
+Run the program as the desktop user.
+The system authorization agent handles privileged operations.
+.SH OPTIONS
+.TP
+.BI \-\-show-app " id"
+Open an application by package or component identifier.
+.TP
+.B \-\-background
+Monitor updates if enabled in Update Preferences.
+Exit immediately in manual mode.
+.TP
+.B \-\-help
+Show command line help.
+.TP
+.B \-\-version
+Print the application version.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/Koi/koi-store.conf
+User preferences.
+.TP
+.I $XDG_CONFIG_HOME/autostart/org.koi.Store.Monitor.desktop
+Per-user startup entry for opted-in update checks.
+.TP
+.I $XDG_DATA_HOME/Koi/koi-store/activity.json
+Recent operation outcomes.
+.SH SEE ALSO
+.BR flatpak (1),
+.BR apt (8)

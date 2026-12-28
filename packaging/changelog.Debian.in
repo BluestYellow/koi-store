@@ -1,0 +1,7 @@
+koi-store (@PROJECT_VERSION@-@CPACK_DEBIAN_PACKAGE_RELEASE@) trixie; urgency=medium
+
+  * Package the upstream changes described in changelog.gz.
+  * Supply AppStream and manual page metadata.
+  * Register update checks only for users who opt in.
+
+ -- @CPACK_PACKAGE_CONTACT@  @package_date@

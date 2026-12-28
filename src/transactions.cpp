@@ -4,6 +4,9 @@
 #include <QRegularExpression>
 #include <limits>
 #include <flatpak.h>
+#if !FLATPAK_CHECK_VERSION(1,14,0)
+#error "Koi Store requires Flatpak 1.14 or newer"
+#endif
 #include <packagekit-glib2/packagekit.h>
 
 namespace Store {

@@ -766,7 +766,9 @@ void Window::verifyUi() {
         UI_CHECK(area->horizontalScrollBar()->maximum() == 0);
         area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
         UI_CHECK(capture(name + "-info"));
-        area->verticalScrollBar()->setValue(0);
+        // capture() dispatches pending listing callbacks and may replace the page.
+        if (!scrollArea) { UI_CHECK(false); return; }
+        scrollArea->verticalScrollBar()->setValue(0);
     };
     {
         App app;
@@ -843,7 +845,6 @@ void Window::verifyUi() {
         render();
         previewCapture(name);
         auto area = qobject_cast<QScrollArea *>(layout->itemAt(1)->widget());
-        auto actions = area ? area->widget()->findChild<QHBoxLayout *>("appActions") : nullptr;
         if (area) {
             const auto bars = area->findChildren<QProgressBar *>();
             UI_CHECK(bars.size() == 5 && bars.first()->value() == 65 &&
@@ -854,12 +855,19 @@ void Window::verifyUi() {
             if (darkPreview) UI_CHECK(texts.contains("Permission changes in this update"));
             if (!bars.isEmpty()) {
                 area->ensureWidgetVisible(bars.first(),0,200);
+                // Exercise a provider completing while the screenshot is taken.
+                QTimer::singleShot(0,this,[this] {
+                    if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
+                    render();
+                });
                 UI_CHECK(capture(name + "-ratings"));
-                area->verticalScrollBar()->setValue(0);
+                area = qobject_cast<QScrollArea *>(scrollArea.data());
+                if (area) area->verticalScrollBar()->setValue(0);
             }
         }
         catalog.apps.removeLast();
         ratings = originalRatings;
+        auto actions = area ? area->widget()->findChild<QHBoxLayout *>("appActions") : nullptr;
         if (!actions || actions->count() != (darkPreview ? 4 : 5)) { UI_CHECK(false); return; }
         int right = -1, center = -1;
         QStringList labels{"Open","Clear Cache","Remove…"};
