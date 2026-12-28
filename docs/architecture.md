@@ -122,7 +122,7 @@ mkdir -p build/screens
 QT_QPA_PLATFORM=offscreen STORE_TEST_OUTPUT="$PWD/build/screens" ./build/release/koi-store-ui-tests --smoke-test
 ```
 
-Inventory output and screenshots can include local application names and paths. Keep them private. The simulation uses PackageKit to preview the local file and the ninja-build package when it is available and not installed. It does not approve either transaction. Before a public release, verify the Polkit dialog, cancellation, real APT changes, and a real Linux Homebrew installation in a disposable desktop session.
+Inventory output and screenshots can include local application names and paths. Keep them private. The optional simulation compares two independent PackageKit previews of the local file and of the ninja-build package. It requires an available, uninstalled ninja-build candidate and a local package with a pending change. It does not approve either transaction. Before a public release, verify the Polkit dialog, cancellation, real APT changes, and a real Linux Homebrew installation in a disposable desktop session.
 
 ## Accessibility and translation
 

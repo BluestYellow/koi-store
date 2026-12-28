@@ -46,9 +46,10 @@ jobs:
         run: |
           mkdir -p build/native/screens
           STORE_TEST_OUTPUT="$PWD/build/native/screens" ctest --test-dir build/native --output-on-failure
-          QT_SCALE_FACTOR=1.5 ctest --test-dir build/native -R '^desktop$' --output-on-failure
           cd build/native && cpack -G DEB
       - uses: actions/upload-artifact@v4
         with:
           name: koi-store-cutefish-checks
-          path: build/native/screens/*.png
+          path: |
+            build/native/screens/*.png
+            build/native/*.deb

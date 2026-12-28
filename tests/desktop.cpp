@@ -106,8 +106,9 @@ void Window::verifyDialog(const QString &name) {
         if (!dialog) { UI_CHECK(dialog); return; }
         auto cancel = dialog->findChild<QPushButton *>("cancel");
         UI_CHECK(cancel && cancel->isDefault());
+        UI_CHECK(cancel && cancel->width() > 40 && cancel->height() > 20);
         if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
-        if (cancel && cancel->width() > 40 && cancel->height() > 20) cancel->click();
+        if (cancel) cancel->click();
         else { UI_CHECK(false); dialog->reject(); }
     });
     UI_CHECK(!messageDialog(this,"Remove Example?","Example package for testing. No software will change.","Remove",true));
@@ -429,8 +430,18 @@ void Window::verifyUi() {
     activateStore({},"org.example.Second");
     UI_CHECK(requests.size() == originalRequests.size()+2 && !nextRequest->isEnabled());
     UI_CHECK(requests.at(originalRequests.size()).first == "first.deb" && requests.last().second == "org.example.Second");
+    // Recreating the sidebar must not advance a queue waiting for user input.
+    holdNextRequest = true;
+    const auto previousButton = nextRequest;
+    updateTheme();
+    UI_CHECK(nextRequest != previousButton && holdNextRequest && !requestTimer.isActive());
+    UI_CHECK(requests.size() == originalRequests.size()+2 && !nextRequest->isEnabled());
+    requests.clear();
+    syncRequests();
+    UI_CHECK(!holdNextRequest && !requestTimer.isActive());
     requests = originalRequests;
     busy({});
+    QApplication::processEvents();
     const auto priorStatus = statusMessage;
     for (const auto &program : {"/usr/bin/false","/nonexistent/koi-launcher"}) {
         watchLaunch(program,{},"Launch fixture");

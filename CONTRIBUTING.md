@@ -10,9 +10,11 @@ Koi Store is maintained independently. For a change to Cutefish itself, consult 
 
 The Linux workflow tests the Qt fallback on pushes and pull requests. Its native job runs on a manual dispatch from main using a dedicated, disposable Linux runner labeled cutefish. Provide the native dependencies listed in README.md. Use -DKOI_REQUIRE_NATIVE=ON for an equivalent local check. Configuration fails if Wayland support or native controls are missing.
 
+See the [history guide](docs/history.md) for the initial import, review boundaries and a check for the branch.
+
 Keep `main` buildable. Start short branches from an updated main, such as `feat/flatpak-scopes`, `fix/cache-symlinks`, or `docs/release`. Use `git switch -c feat/name` or `git worktree add -b fix/name ../store-fix main` for isolated work. Keep commits focused and independently reviewable. Use Conventional Commits, for example `fix(flatpak): preserve the installed branch`. Mark incompatible changes with `!` and describe the migration.
 
-Review `git diff --check` and `git diff --staged`. Run the tests in README.md. Include screenshots for UI changes and document package manager behavior, authorization, offline behavior, and rollback for transactions. Open a pull request using the template. Require green CI and a reviewer on the hosting service when one is connected. Rebase only private work. Revert shared changes with `git revert`.
+Review `git diff --check` and `git diff --staged`. Run the tests in README.md. Before release, run the [native and fallback checks](docs/verification.md) and confirm that all ten suites are present. Include screenshots for UI changes and document package manager behavior, authorization, offline behavior, and rollback for transactions. Open a pull request using the template. Require green CI and a reviewer on the hosting service when one is connected. Rebase only private work. Revert shared changes with `git revert`.
 
 Use `git log --oneline --graph --decorate --all` to inspect history and `git bisect` with a reproducible failing test for regressions. Use `git stash push -u -m "work in progress"` for a temporary local snapshot. Inspect it before applying.
 

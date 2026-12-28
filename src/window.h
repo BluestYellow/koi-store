@@ -174,6 +174,8 @@ private:
     int generation = 0, scrollPosition = 0, sidebarWidth = 188;
     QList<QPair<QString,QString>> requests;
     QPushButton *nextRequest = nullptr;
+    QTimer requestTimer;
+    bool holdNextRequest = false;
     void openNextRequest();
     void syncRequests();
     QTimer debounce;

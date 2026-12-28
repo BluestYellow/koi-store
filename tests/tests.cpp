@@ -809,18 +809,25 @@ int main(int argc, char **argv) {
     if (argc == 3 && QByteArray(argv[1]) == "--simulate") {
         const auto deb = inspectDeb(QString::fromLocal8Bit(argv[2]));
         if (!deb.error.isEmpty()) { qWarning() << deb.error; return 1; }
-        const auto local = changeDebian(deb.app, Action::Install, true);
-        qInfo() << "Local simulation" << local.ok << local.text;
+        // Exercise the actual review logic and compare two independent plans.
+        // Neither request permits applying the transaction.
+        auto stablePlan = [](const App &app) {
+            const auto first = debianPlan(app);
+            const auto second = debianPlan(app);
+            const bool stable = second.checked && first.matches(second.operations);
+            qInfo() << app.id << "simulation" << stable << first.blocked << second.blocked;
+            return stable;
+        };
+        const bool local = deb.app.matchesArchive() && stablePlan(deb.app);
         const auto catalog = load();
         bool remote = false;
         for (const App &app : catalog.apps) {
             if (app.source == Source::Apt && !app.installed && app.id == "ninja-build") {
-                auto result = changeDebian(app, Action::Install, true);
-                qInfo() << "APT simulation" << result.ok << result.text;
-                remote = result.ok;
+                remote = stablePlan(app);
+                break;
             }
         }
-        return !(local.ok && remote);
+        return !(local && remote);
     }
     if (argc > 1 && QByteArray(argv[1]) == "--inventory") {
         QElapsedTimer timer;

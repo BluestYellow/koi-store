@@ -110,6 +110,17 @@ if(BUILD_TESTING)
     add_test(NAME documentation COMMAND "${CMAKE_COMMAND}" -P tests/documentation.cmake)
     set_tests_properties(documentation PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME desktop COMMAND koi-store-ui-tests --smoke-test)
+    add_test(NAME desktop-scaled COMMAND koi-store-ui-tests --smoke-test)
+    set_tests_properties(desktop-scaled PROPERTIES TIMEOUT 90
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_SCALE_FACTOR=1.5;STORE_TEST_OUTPUT=")
+    set_tests_properties(desktop desktop-scaled PROPERTIES RESOURCE_LOCK store_ui)
+    find_program(DPKG_DEB dpkg-deb)
+    if(DPKG_DEB AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME packaged-store COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/package.sh"
+            "${CMAKE_CPACK_COMMAND}" "${CMAKE_CURRENT_BINARY_DIR}/CPackConfig.cmake"
+            "${PROJECT_VERSION}" "$<TARGET_EXISTS:Cutefish::Toolkit>")
+        set_tests_properties(packaged-store PROPERTIES TIMEOUT 60)
+    endif()
     add_test(NAME production-cli COMMAND koi-store --help)
     set_tests_properties(production-cli PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         FAIL_REGULAR_EXPRESSION "smoke-test")

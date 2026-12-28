@@ -21,7 +21,7 @@ printf '%s\n' '{"org.example.Fixture":{"star1":0,"star2":0,"star3":0,"star4":1,"
 timeout 4 "$store" --background
 startup="$XDG_CONFIG_HOME/autostart/org.koi.Store.Monitor.desktop"
 test ! -e "$startup"
-printf '[updates]\nmode=1\n' > "$XDG_CONFIG_HOME/Koi/koi-store.conf"
+printf '[privacy]\nonlineExtras=false\n[updates]\nmode=1\n' > "$XDG_CONFIG_HOME/Koi/koi-store.conf"
 "$store" --background &
 pid=$!
 gdbus wait --session --timeout 5 org.koi.Store

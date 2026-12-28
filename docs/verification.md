@@ -2,6 +2,35 @@
 
 Use these regression cases to review behavior independently of the release number.
 
+## How to reproduce the checks
+
+Run CTest as a regular user. Use separate build directories. The native configuration requires Cutefish Toolkit, Qt private headers and Wayland development files. The Qt fallback deliberately disables the toolkit.
+
+```sh
+cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DKOI_REQUIRE_NATIVE=ON
+cmake -S . -B build/qt -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_CutefishToolkit=ON
+for build in build/native build/qt
+do
+    cmake --build "$build" --parallel 4 || exit 1
+    mkdir -p "$build/screens"
+    STORE_TEST_OUTPUT="$PWD/$build/screens" ctest --test-dir "$build" --output-on-failure || exit 1
+done
+python3 tests/history.py HEAD
+```
+
+## What the checks cover
+
+- The engine checks identity, plan changes, failure states, cache boundaries and activity records. The isolated Flatpak test builds a local repository and exercises installation, updates, cancellation and removal.
+- The activation test uses a private session bus. Desktop scenarios use offscreen rendering, both color schemes, narrow layouts and simulated jobs. A separate run exercises 150 percent scaling.
+- The package test extracts the Debian archive, checks metadata, icons, manuals, dependencies and the production binary, and exercises manual startup without installing anything. Desktop file and AppStream validation require their respective command-line tools.
+- Check `ctest --test-dir build/native -N` for all ten tests. Minimal builds can omit platform-specific checks. Earlier revisions use the suites available at that revision.
+
+## Before publishing
+
+Use a disposable Cutefish session to check the compositor, screen reader, real authorization dialogs, an upgrade from the published package, removal, and live APT and Homebrew transactions. Run the hosted workflows and review their results. The local suites do not certify these integrations.
+
+## Individual changes
+
 | Change | Verification |
 | --- | --- |
 | guard the hidden Discover page before ratings arrive | Keep the monitor hidden before activation with standard library assertions enabled. |
@@ -50,3 +79,11 @@ Use these regression cases to review behavior independently of the release numbe
 | assert visible permissions revisions digests and binary details | Expand each provider disclosure and verify accessible field names and exact values. |
 | align the guides and native screenshots with current behavior | Check screenshot links, named controls and the test-only executable example. |
 | require native Cutefish and Wayland in a dedicated CI job | Configure the native build in strict mode and reject a forced fallback in that mode. |
+| reuse the native results view and model across refreshes and navigation | Check view and model identity, keyboard focus and scroll offset after returning from a package. |
+| index inventories and move search icon decoding and appearance queries off the UI thread | Check indexed lookups, superseded searches and worker-driven icon rendering. |
+| share the render buffer and pointer and wheel translation across embedded controls | Exercise mouse wheel and precise touchpad deltas, native popup selection and text fields. |
+| separate read-only storage hints from removal protection rules | Test package flags, explicit system protections and known and unknown profile mappings. |
+| separate translated prompts from package and action identifiers | Use a test translator for removal and architecture, then verify package identity and the persisted action. |
+| validate Debian metadata and enable monitor startup per account | Check AppStream and desktop files, manual and enabled startup, migration, custom overrides and symbolic links. Force a page refresh during a ratings capture. |
+| map the original import and verify each stabilization commit | Check the parent, version, changelog and regression note of every commit from the published baseline. |
+| exercise packaged binaries scaled desktops and activation during a theme change | Run native and fallback release suites, inspect extracted binaries and check queue state after a sidebar rebuild and verify the native Cancel target before first paint. |

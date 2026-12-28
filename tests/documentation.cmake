@@ -1,3 +1,7 @@
+file(READ "docs/history.md" history)
+if(NOT history MATCHES "3803a03" OR NOT EXISTS "tests/history.py")
+    message(FATAL_ERROR "The history guide needs a review baseline and a version checker")
+endif()
 file(READ "README.md" readme)
 file(READ "docs/user-guide.md" guide)
 file(READ "docs/architecture.md" architecture)

@@ -1,5 +1,9 @@
 ## User-visible change
 
+## Review scope
+
+List the purpose of each change and the regression check for each behavior. Explain any changes that must be reviewed together.
+
 ## Verification
 
 - [ ] Clean build and CTest pass

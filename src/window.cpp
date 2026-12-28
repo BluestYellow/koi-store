@@ -23,6 +23,8 @@ using namespace Store;
 
 Window::Window(bool test, const QString &deb, const QString &appId)
     : smoke(test), integrated(Chrome::supported(test)) {
+    requestTimer.setSingleShot(true);
+    connect(&requestTimer,&QTimer::timeout,this,&Window::openNextRequest);
     if (!deb.isEmpty() || !appId.isEmpty()) requests.append({deb,appId});
     if (integrated) setWindowFlag(Qt::FramelessWindowHint);
     searches.setMaxThreadCount(1);

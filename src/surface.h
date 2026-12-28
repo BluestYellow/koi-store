@@ -102,6 +102,18 @@ public:
         });
     }
 
+    void layoutControl() {
+        window.setActive(host->isActiveWindow());
+        window.setScale(host->devicePixelRatioF());
+        window.setSize({double(host->width()),double(host->height())});
+        view->setGeometry({double(inset),double(inset),double(host->width()-2*inset),
+                           double(host->height()-2*inset)});
+        if (prepare) {
+            window.updateLayout();
+            prepare();
+        }
+    }
+
     bool eventFilter(QObject *object, QEvent *event) override {
         auto widget = static_cast<QWidget *>(object);
         if (object == host && event->type() == QEvent::Paint) {
@@ -110,15 +122,7 @@ public:
                 auto bar = static_cast<QScrollBar *>(host);
                 scroll->setRange(bar->pageStep(),bar->maximum()+bar->pageStep(),bar->value());
             }
-            window.setActive(host->isActiveWindow());
-            window.setScale(host->devicePixelRatioF());
-            window.setSize({double(host->width()),double(host->height())});
-            view->setGeometry({double(inset),double(inset),double(host->width()-2*inset),
-                               double(host->height()-2*inset)});
-            if (prepare) {
-                window.updateLayout();
-                prepare();
-            }
+            layoutControl();
             QPainter painter(host);
             drawBuffer(painter,host->rect(),window.render());
             return true;

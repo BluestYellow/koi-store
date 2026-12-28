@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+#### Added
+
+- Choose whether to load optional online content. Discover can show daily local picks offline.
+- Sort the catalog by name, rating, rating count or release date.
+- Review permissions, versions and package details before installing. Identify Debian security updates and retry failed operations from Activity.
+
+#### Changed
+
+- Improve contrast, keyboard navigation, application details and recovery when a source is unavailable.
+- Keep the catalog responsive while providers load and package jobs finish.
+- Enable update checks per account and include desktop metadata and a manual in the Debian package.
+
+#### Fixed
+
+- Check Flatpak revisions, APT actions and local archive integrity before applying changes.
+- Restrict cache cleanup to reviewed private directories and distinguish skipped cleanup from successful removal.
+
 ## [0.18.0](https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0) - 2026-12-28
 
 - Show optional setup shortcuts in Discover when Flatpak or Homebrew needs configuration.

@@ -90,7 +90,7 @@ bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QStri
     dialog.setFixedWidth(width);
     body->addWidget(host);
     auto surface = new Surface(host,std::move(control),0,false);
-    auto cancel = new Segment("Cancel");
+    auto cancel = new Segment(Koi::tr("Cancel"));
     auto accept = new Segment(action);
     for (auto b : {cancel,accept}) {
         b->setParent(host);
@@ -109,6 +109,8 @@ bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QStri
             b->setGeometry(qRound(r.x),qRound(r.y),qRound(r.width),qRound(r.height));
         }
     };
+    // Keyboard focus and accessibility can arrive before the first paint.
+    surface->layoutControl();
     return true;
 #else
     Q_UNUSED(dialog); Q_UNUSED(body); Q_UNUSED(title); Q_UNUSED(message); Q_UNUSED(action); Q_UNUSED(destructive);

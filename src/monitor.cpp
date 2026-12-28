@@ -30,21 +30,25 @@ void Window::syncRequests() {
     nextRequest->setText(Koi::tr("Next request (%1)").arg(requests.size()));
     nextRequest->setEnabled(!loading);
     nextRequest->setVisible(!smoke && !requests.isEmpty());
-    if (!smoke && !loading && !requests.isEmpty() && !nextRequest->property("offered").toBool()) {
-        nextRequest->setProperty("offered",true);
-        QTimer::singleShot(0,this,&Window::openNextRequest);
+    if (requests.isEmpty()) {
+        requestTimer.stop();
+        holdNextRequest = false;
+    } else if (!smoke && !loading && !holdNextRequest && !requestTimer.isActive()) {
+        requestTimer.start(0);
     }
 }
 
 void Window::openNextRequest() {
+    // A button click and a queued activation can arrive in the same event loop.
+    requestTimer.stop();
     if (requests.isEmpty() || smoke) return;
     if (loading || QApplication::activeModalWidget()) {
-        QTimer::singleShot(200,this,&Window::openNextRequest);
+        requestTimer.start(200);
         return;
     }
     const auto [file,component] = requests.takeFirst();
     // Leave the current review in place until the user chooses the next one.
-    nextRequest->setProperty("offered",!requests.isEmpty());
+    holdNextRequest = !requests.isEmpty();
     syncRequests();
     if (!file.isEmpty()) { installFile(file); return; }
     for (int i = 0; i < catalog.apps.size(); ++i) {
