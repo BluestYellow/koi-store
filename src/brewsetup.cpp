@@ -115,7 +115,7 @@ Result installHomebrew(const BrewSetup &plan, const ProgressCallback &report) {
     installer.start("/usr/bin/timeout",{"--kill-after=15s","20m","/bin/bash","--noprofile","--norc",
                                         installerPath,"--path",plan.prefix},QIODevice::ReadOnly);
     if (!installer.waitForStarted()) return {false,installer.errorString()};
-    if (!installer.waitForFinished(-1) || installer.exitStatus() != QProcess::NormalExit || installer.exitCode() != 0)
+    if (!installer.waitForFinished(21 * 60 * 1000) || installer.exitStatus() != QProcess::NormalExit || installer.exitCode() != 0)
         return {false,"Setup stopped. Files may remain in " + plan.prefix + ".\n" +
                       QString::fromUtf8(installer.readAll().right(1800)).trimmed()};
     report({"Checking Homebrew…"});

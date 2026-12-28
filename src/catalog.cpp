@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <algorithm>
+#include <future>
 
 namespace Store {
 QString App::key() const {
@@ -211,13 +212,20 @@ Result run(const QString &program, const QStringList &args, int timeoutMs, const
             }
         });
     }
-    process.start(program, args, QIODevice::ReadOnly);
+    // Give writes a grace period to unwind and stop their subprocesses together.
+    const bool write = timeoutMs < 0;
+    if (write) {
+        timeoutMs = 31 * 60 * 1000;
+        process.start("/usr/bin/timeout",QStringList{"--kill-after=15s","30m",program} + args,QIODevice::ReadOnly);
+    } else process.start(program, args, QIODevice::ReadOnly);
     if (!process.waitForStarted()) return {false, program + " — " + process.errorString()};
     if (!process.waitForFinished(timeoutMs)) {
         process.kill();
         process.waitForFinished();
         return {false, program + " timed out."};
     }
+    if (write && (process.exitCode() == 124 || process.exitCode() == 137 || process.exitStatus() == QProcess::CrashExit))
+        return {false,program + " timed out or was interrupted. Refresh and check the installed version before retrying."};
     outputBytes += process.readAllStandardOutput();
     const auto output = QString::fromUtf8(outputBytes);
     if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0)
@@ -428,18 +436,74 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
     }
 }
 
-Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background) {
+Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady first) {
+    using namespace std::chrono_literals;
+    auto start = [](Reader reader) {
+        return std::async(std::launch::async,[reader] {
+            Catalog result;
+            reader(result);
+            sortCatalog(result);
+            return result;
+        });
+    };
+    auto fp = start(flatpak), apt = start(debian), brew = start(homebrew);
     Catalog catalog;
-    const auto includes = [&](Source source) { return !only || source == *only; };
-    if (!background && checkUpdates && includes(Source::Apt)) {
-        auto result = refreshApt();
-        if (!result.ok) catalog.warnings << "APT refresh — " + result.text;
+    for (int pending = 3; pending;) {
+        for (auto job : {&fp,&apt,&brew}) {
+            if (!job->valid() || job->wait_for(10ms) != std::future_status::ready) continue;
+            auto result = job->get();
+            if (--pending && first && !result.apps.isEmpty()) {
+                first(result);
+                first = {};
+            }
+            if (job == &fp) {
+                catalog.flatpaks = result.flatpaks;
+                catalog.flatpakState = result.flatpakState;
+            } else if (job == &brew) catalog.brew = result.brew;
+            catalog.warnings += result.warnings;
+            catalog.apps += std::move(result.apps);
+        }
     }
-    addFlatpaks(catalog, refresh && includes(Source::Flatpak), checkUpdates && includes(Source::Flatpak));
-    addDebian(catalog);
-    addBrew(catalog, checkUpdates && includes(Source::Brew), brewPath());
+    QHash<QString,int> ids;
+    for (int i = 0; i < catalog.apps.size(); ++i) {
+        const auto &app = catalog.apps.at(i);
+        if (app.source != Source::Apt || !app.listing || app.listing->component.isEmpty()) continue;
+        auto id = app.listing->component.toLower();
+        if (id.endsWith(".desktop")) id.chop(8);
+        ids.insert(id,i);
+    }
+    // AppStream can fill in names and artwork missing from a cached Flatpak summary.
+    for (auto &app : catalog.apps) {
+        if (app.source != Source::Flatpak || app.isRuntime) continue;
+        auto index = ids.value(app.id.toLower(), -1);
+        if (index < 0) continue;
+        const auto &meta = catalog.apps.at(index);
+        app.listing = app.listing ? std::make_shared<Listing>(*app.listing) : std::make_shared<Listing>();
+        if (app.listing->categories.isEmpty()) app.listing->categories = meta.listing->categories;
+        if (app.listing->keywords.isEmpty()) app.listing->keywords = meta.listing->keywords;
+        if (app.summary.isEmpty()) app.summary = meta.summary;
+        if (!app.installed) {
+            app.name = meta.name;
+            app.icon = meta.icon;
+        }
+    }
     sortCatalog(catalog);
     return catalog;
+}
+
+Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background, CatalogReady first) {
+    const auto includes = [&](Source source) { return !only || source == *only; };
+    return readSources([&](Catalog &data) {
+        addFlatpaks(data, refresh && includes(Source::Flatpak), checkUpdates && includes(Source::Flatpak));
+    },[&](Catalog &data) {
+        if (!background && checkUpdates && includes(Source::Apt)) {
+            auto result = refreshApt();
+            if (!result.ok) data.warnings << "APT refresh — " + result.text;
+        }
+        addDebian(data);
+    },[&](Catalog &data) {
+        addBrew(data, checkUpdates && includes(Source::Brew), brewPath());
+    },std::move(first));
 }
 
 void sortCatalog(Catalog &catalog) {

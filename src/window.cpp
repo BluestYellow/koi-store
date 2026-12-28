@@ -296,10 +296,12 @@ void Window::build() {
     nav(Filter::Brew,"brew");
     side->addStretch();
     auto manage = sidebarButton(Koi::tr("Software Sources"),"sources");
+    whenIdle(manage);
     connect(manage,&QPushButton::clicked,this,&Window::manageSources);
     side->addWidget(rule());
     side->addSpacing(8);
     auto open = sidebarButton(Koi::tr("Open Package"),"open");
+    whenIdle(open);
     connect(open,&QPushButton::clicked,this,[this] { installFile({}); });
     auto about = sidebarButton(Koi::tr("About"),"about");
     connect(about,&QPushButton::clicked,this,&Window::aboutDialog);
@@ -480,6 +482,7 @@ void Window::render() {
         const auto pending = catalog.pendingUpdates();
         if (!pending.isEmpty()) {
             auto review = button(Koi::tr("Update All…"),"secondary");
+            whenIdle(review);
             review->setAccessibleName(Koi::tr("Review and select updates"));
             connect(review,&QPushButton::clicked,this,[this,pending] {
                 if (loading || smoke) return;
@@ -501,17 +504,19 @@ void Window::render() {
             bar->addWidget(review);
         }
         auto check = button(Koi::tr("Check for Updates"),"action");
+        whenIdle(check);
         check->setAccessibleName(Koi::tr("Check for Updates"));
         connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
         bar->addWidget(check);
     } else if (!selected) {
         auto refresh = Controls::headerButton(Controls::HeaderAction::Refresh);
+        whenIdle(refresh);
         connect(refresh,&QPushButton::clicked,this,[this] { reload(true); });
         bar->addWidget(refresh);
     }
-    const bool setup = (section == Filter::Brew && catalog.brew.isEmpty()) ||
-                       (section == Filter::Flatpak && !catalog.flatpaks);
-    if (!selected && (!catalogLoaded || (catalog.apps.isEmpty() && !home && !setup))) {
+    const bool setup = catalogLoaded && ((section == Filter::Brew && catalog.brew.isEmpty()) ||
+                       (section == Filter::Flatpak && !catalog.flatpaks));
+    if (!selected && ((!catalogLoaded && catalog.apps.isEmpty()) || (catalog.apps.isEmpty() && !home && !setup))) {
         auto empty = paragraph(loading || catalog.warnings.isEmpty() ? Koi::tr("Reading local catalogs…") : Koi::tr("No catalog is available. Refresh to retry."));
         empty->setAlignment(Qt::AlignCenter);
         layout->addWidget(empty,1);
@@ -844,17 +849,17 @@ void Window::detail(QVBoxLayout *body, const App &app) {
         actions->addWidget(open);
     }
     auto check = button(Koi::tr("Check for Updates"),"secondary");
-    check->setEnabled(app.managed());
+    whenIdle(check,app.managed());
     connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
     actions->addWidget(check);
     auto clean = button(Koi::tr("Clear Cache"),"secondary");
-    clean->setEnabled(canClean);
+    whenIdle(clean,canClean);
     clean->setToolTip(inspecting ? Koi::tr("Checking app folders…") : canClean ? Koi::tr("Clear private cache and temporary files") :
                       "No private cache or temporary folder was found.");
     connect(clean,&QPushButton::clicked,this,[this,app] { cleanup(app); });
     actions->addWidget(clean);
     auto remove = button(Koi::tr("Remove"),"remove");
-    remove->setEnabled(app.managed() && !app.protectedPackage);
+    whenIdle(remove,app.managed() && !app.protectedPackage);
     connect(remove,&QPushButton::clicked,this,[this,app] { change(app,Action::Remove); });
     actions->addWidget(remove);
     actions->addStretch();
@@ -1009,9 +1014,21 @@ void Window::notice(const QString &message, const QString &details) {
     syncFooter();
 }
 
+void Window::whenIdle(QPushButton *button, bool available) {
+    button->setProperty("idleAction",available);
+    button->setEnabled(available && !loading);
+}
+
 void Window::busy(QString message, bool changing, const App *app) {
     loading = !message.isEmpty();
+    if (!loading && !autoMode && !smoke && !isVisible()) {
+        QTimer::singleShot(0,this,[this] {
+            if (!loading && !autoMode && !isVisible() && !QApplication::activeModalWidget()) QApplication::quit();
+        });
+    }
     writing = changing;
+    for (auto button : centralWidget()->findChildren<QPushButton *>())
+        if (button->property("idleAction").toBool()) button->setEnabled(!loading);
     statusMessage = message;
     statusDetails.clear();
     activeApp = app ? std::optional(*app) : std::nullopt;
@@ -1029,8 +1046,17 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
     else busy(updates ? "Checking installed software for updates…" : "Reading app catalogs…");
     const QString checking = !automatic && updates && selected ? selected->key() : QString();
     const auto scope = !automatic && updates && selected ? std::optional(selected->source) : std::nullopt;
-    async([refresh,updates,scope,automatic,mode=autoMode] {
-        auto data = Store::load(refresh,updates,scope,automatic);
+    CatalogReady first;
+    if (!catalogLoaded && !smoke) first = [this](Catalog partial) {
+        QMetaObject::invokeMethod(this,[this,partial=std::move(partial)]() mutable {
+            if (catalogLoaded || !loading) return;
+            catalog = std::move(partial);
+            catalog.preferredChannel = QSettings().value("preferredChannel").toString();
+            render();
+        },Qt::QueuedConnection);
+    };
+    async([refresh,updates,scope,automatic,mode=autoMode,first] {
+        auto data = Store::load(refresh,updates,scope,automatic,first);
         if (automatic && mode == 2 && data.warnings.isEmpty()) checkAutomaticAccess(data);
         return data;
     },[this,updates,completion,checking,scope,automatic](Store::Catalog data) {
@@ -1155,7 +1181,9 @@ void Window::cleanup(const App &app) {
 void Window::closeEvent(QCloseEvent *event) {
     if (writing) {
         event->ignore();
-        messageDialog(this,QApplication::applicationDisplayName(),"Wait for the current operation to finish before closing the store.");
+        hide();
+        if (!smoke) notifyDesktop(Koi::tr("Work continues in the background"),
+                                 Koi::tr("Reopen Koi Store to follow progress."));
     } else if (autoMode && !smoke) {
         event->ignore();
         hide();
@@ -1468,6 +1496,17 @@ void Window::verifyUi() {
         });
         ok &= !installDialog(this,sample,info);
         busy("Installing " + sample.name,true,&sample);
+        int idleActions = 0;
+        for (auto button : centralWidget()->findChildren<QPushButton *>()) {
+            if (!button->property("idleAction").toBool()) continue;
+            ++idleActions;
+            ok &= !button->isEnabled();
+        }
+        ok &= idleActions >= 2;
+        QCloseEvent close;
+        closeEvent(&close);
+        ok &= !close.isAccepted() && !isVisible() && writing;
+        show();
         ok &= progress->maximum() == 0 && percent->isHidden();
         updateProgress({local ? "Downloading packages…" : "GNOME Platform 51 (1 of 2)",63,"4.2 MB/s"});
         QApplication::processEvents();
@@ -1481,6 +1520,8 @@ void Window::verifyUi() {
         ok &= progress->maximum() == 0 && percent->isHidden() && rate->isHidden();
         busy({});
         ok &= footer->isHidden();
+        for (auto button : centralWidget()->findChildren<QPushButton *>())
+            if (button->property("idleAction").toBool()) ok &= button->isEnabled();
         activateWindow();
         QApplication::processEvents();
     };

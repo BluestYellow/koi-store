@@ -27,6 +27,14 @@ static void put(const QString &path, const QByteArray &content) {
 }
 
 static void verifyPreviews() {
+    {
+        auto read = [](Catalog &part) { part.apps.append(App{}); };
+        int firstCount = 0;
+        auto all = readSources(read,read,read,[&](Catalog first){ firstCount += first.apps.size(); });
+        CHECK(firstCount == 1 && all.apps.size() == 3);
+    }
+    CHECK(run("/usr/bin/sleep",{"2"},20).text.contains("timed out"));
+    CHECK(run("/usr/bin/true",{},-1).ok);
     InstallPlan reviewed;
     reviewed.checked = true;
     reviewed.operations = {"install|editor;1;amd64;repo","update|lib;2;amd64;repo"};

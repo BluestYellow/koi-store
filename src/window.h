@@ -85,6 +85,7 @@ private:
     void syncFooter();
     void updateProgress(const Store::Progress &event);
     void syncAction();
+    void whenIdle(QPushButton *button, bool available = true);
     void busy(QString message, bool changing = false, const App *app = nullptr);
     void notice(const QString &message, const QString &details = {});
     void installFile(const QString &path);

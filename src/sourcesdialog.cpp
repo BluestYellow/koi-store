@@ -36,7 +36,7 @@ void Window::sourceSuggestions(QVBoxLayout *body) {
     const bool flatpak = !catalog.flatpaks && (catalog.flatpakState == FlatpakState::NoSources ||
                                              catalog.flatpakState == FlatpakState::Missing);
     const bool brew = catalog.brew.isEmpty();
-    if (suggestionsDismissed || (!flatpak && !brew)) return;
+    if (!catalogLoaded || suggestionsDismissed || (!flatpak && !brew)) return;
     auto box = panel(body);
     auto heading = row(box);
     heading->addWidget(label(Koi::tr("More software sources"),14,QFont::DemiBold),1);
@@ -104,6 +104,7 @@ void Window::setupHomebrew() {
 void Window::sourceSetup(QVBoxLayout *body) {
     auto check = [&](const QString &text, bool refresh) {
         auto retry = button(text,"action");
+        whenIdle(retry);
         connect(retry,&QPushButton::clicked,this,[this,refresh] { reload(refresh); });
         return retry;
     };
@@ -121,9 +122,11 @@ void Window::sourceSetup(QVBoxLayout *body) {
         actions->addWidget(site);
         actions->addStretch();
         auto retry = button(Koi::tr("Check Again"),"secondary");
+        whenIdle(retry);
         connect(retry,&QPushButton::clicked,this,[this] { reload(); });
         actions->addWidget(retry);
         auto install = button(Koi::tr("Install Homebrew…"),"action");
+        whenIdle(install);
         connect(install,&QPushButton::clicked,this,&Window::setupHomebrew);
         actions->addWidget(install);
         return;
@@ -155,11 +158,13 @@ void Window::sourceSetup(QVBoxLayout *body) {
     box->addWidget(paragraph(info,false));
     auto actions = row(box);
     auto manage = button(Koi::tr("Software Sources"),"secondary");
+    whenIdle(manage);
     connect(manage,&QPushButton::clicked,this,&Window::manageSources);
     actions->addWidget(manage);
     actions->addStretch();
     if (add) {
         auto enable = button(Koi::tr("Add Flathub…"),"action");
+        whenIdle(enable);
         connect(enable,&QPushButton::clicked,this,[this] { reviewSource(flathub,RemoteAction::Add,"Add"); });
         actions->addWidget(enable);
     } else if (catalog.flatpakState != FlatpakState::Disabled) {

@@ -52,7 +52,6 @@ void metadata(Catalog &catalog, const Index &packages) {
         return;
     }
     g_autoptr(AsComponentBox) box = as_pool_get_components_by_kind(pool, AS_COMPONENT_KIND_DESKTOP_APP);
-    Index ids;
     for (uint i = 0; i < as_component_box_len(box); ++i) {
         auto component = as_component_box_index(box, i);
         const QString package = QString::fromUtf8(as_component_get_pkgname(component));
@@ -71,7 +70,6 @@ void metadata(Catalog &catalog, const Index &packages) {
         if (auto icon = as_component_get_icon_by_size(component, 64, 64))
             app.icon = QString::fromUtf8(as_icon_get_filename(icon));
         if (app.icon.isEmpty()) app.icon = id;
-        ids[id.toLower()] = index;
     }
     g_autoptr(AsComponentBox) addons = as_pool_get_components_by_kind(pool,AS_COMPONENT_KIND_ADDON);
     for (uint i = 0; i < as_component_box_len(addons); ++i) {
@@ -86,21 +84,7 @@ void metadata(Catalog &catalog, const Index &packages) {
             if (!name.isEmpty()) addon.name = name;
         }
     }
-    // AppStream can fill in names and artwork missing from a cached Flatpak summary.
-    for (auto &app : catalog.apps) {
-        if (app.source != Source::Flatpak || app.isRuntime) continue;
-        auto index = ids.value(app.id.toLower(), -1);
-        if (index < 0) continue;
-        const auto &meta = catalog.apps.at(index);
-        if (!app.listing) app.listing = std::make_shared<Listing>();
-        if (app.listing->categories.isEmpty()) app.listing->categories = meta.listing->categories;
-        if (app.listing->keywords.isEmpty()) app.listing->keywords = meta.listing->keywords;
-        if (app.summary.isEmpty()) app.summary = meta.summary;
-        if (!app.installed) {
-            app.name = meta.name;
-            app.icon = meta.icon;
-        }
-    }
+
 }
 
 void desktops(Catalog &catalog, const Index &packages) {

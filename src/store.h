@@ -100,7 +100,10 @@ void readFlatpakMetadata(Catalog &catalog, const QString &path, const QString &s
 QSet<QString> flathubRemotes(const QString &output);
 void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStringList &scopes = {"user", "system"});
 void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable);
-Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false);
+using CatalogReady = std::function<void(Catalog)>;
+using Reader = std::function<void(Catalog &)>;
+Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady first = {});
+Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false, CatalogReady first = {});
 void sortCatalog(Catalog &catalog);
 Deb inspectDeb(const QString &path);
 Result refreshApt();
