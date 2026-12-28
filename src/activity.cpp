@@ -278,7 +278,8 @@ void Window::activityDialog() {
     body->insertWidget(0,progressText);
     auto version = QString();
     auto refresh = [&] {
-        progressText->setVisible(writing);
+        const bool all = filter->currentIndex() == 0;
+        progressText->setVisible(all && writing);
         progressText->setText(statusMessage + "  " + activity.stage +
             (activity.percent < 0 ? "" : QString("  %1%").arg(activity.percent)));
         const auto state = QString("%1/%2/%3/%4").arg(queue.pending.size()).arg(log.records.size())
@@ -291,16 +292,32 @@ void Window::activityDialog() {
             if (item->widget()) { item->widget()->hide(); item->widget()->deleteLater(); }
             delete item;
         }
-        auto entry = [&](const QString &name,const QString &info) {
+        auto entry = [&](const QString &name,const QString &info,const QString &time = {},
+                         const QString &outcome = {},const QString &reason = {}) {
             auto box = panel(rows);
             auto line = row(box);
             auto title = label(name,13,QFont::DemiBold);
             title->setWordWrap(true);
             line->addWidget(title,1);
+            if (!time.isEmpty()) {
+                auto timestamp = label(time,12,QFont::Normal,true);
+                timestamp->setObjectName("activityTime");
+                line->addWidget(timestamp);
+            }
+            if (!outcome.isEmpty()) {
+                auto status = label(outcome,13,QFont::Medium);
+                status->setObjectName("activityOutcome");
+                box->addWidget(status);
+            }
             box->addWidget(paragraph(info));
+            if (!reason.isEmpty()) {
+                auto message = paragraph(reason,false);
+                message->setObjectName("activityReason");
+                box->addWidget(message);
+            }
             return line;
         };
-        for (const auto &job : std::as_const(queue.pending)) {
+        if (all) for (const auto &job : std::as_const(queue.pending)) {
             auto line = entry(job.app.name,Koi::tr(job.verb().toUtf8().constData()) + Koi::tr("  ·  Queued  ·  ") + job.app.provider());
             auto cancel = button(Koi::tr("Cancel"),"cancel");
             line->addWidget(cancel);
@@ -310,16 +327,16 @@ void Window::activityDialog() {
                 syncAction();
             });
         }
-        rows->addWidget(label(Koi::tr("History"),15,QFont::DemiBold));
         int count = 0;
         for (auto record : std::as_const(log.records)) {
             auto o = record.toObject();
             const bool attention = (!o["success"].toBool() && !o["canceled"].toBool()) || o["cleanup"] == "skipped";
             if ((filter->currentIndex() == 1 && !attention) ||
                 (filter->currentIndex() == 2 && (!o["success"].toBool() || attention))) continue;
-            ++count;
+            if (!count++) rows->addWidget(label(Koi::tr("History"),15,QFont::DemiBold));
             QStringList fields;
-            fields << QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime().toString("MMM d, yyyy h:mm AP");
+            const auto time = QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime();
+            const auto timestamp = QLocale().toString(time,QLocale::ShortFormat);
             if (o["scope"] == "user") fields << Koi::tr("Current user");
             if (o["scope"] == "system") fields << Koi::tr("All users");
             for (auto key : {"source","origin","arch","branch","version"})
@@ -331,10 +348,12 @@ void Window::activityDialog() {
             } else if (!o["next"].toString().isEmpty()) fields << Koi::tr("Requested %1").arg(o["next"].toString());
             if (o["cleanup"] == "skipped") fields << Koi::tr("Data cleanup skipped. Check the app folder and Trash.");
             if (o["cleanup"] == "trashed") fields << Koi::tr("Private data moved to Trash");
-            if (!o["reason"].toString().isEmpty()) fields << o["reason"].toString();
             if (o["restart"].toBool()) fields << Koi::tr("Restart required");
-            auto line = entry(o["name"].toString() + "  ·  " + Koi::tr(o["action"].toString().toUtf8().constData()) +
-                  (o["canceled"].toBool() ? Koi::tr(" canceled") : o["success"].toBool() ? Koi::tr(" completed") : Koi::tr(" failed")),fields.join("  ·  "));
+            const auto action = Koi::tr(o["action"].toString().toUtf8().constData());
+            const auto outcome = o["canceled"].toBool() ? Koi::tr("%1 canceled") :
+                o["success"].toBool() ? Koi::tr("%1 completed") : Koi::tr("%1 failed");
+            auto line = entry(o["name"].toString(),fields.join("  ·  "),timestamp,
+                              outcome.arg(action),o["reason"].toString());
             for (const auto &[job,error] : std::as_const(failures)) {
                 if (job.eventId != o["event"].toString()) continue;
                 auto details = button(Koi::tr("Details"),"text");
@@ -348,7 +367,8 @@ void Window::activityDialog() {
                 connect(again,&QPushButton::clicked,&dialog,[&,job] { retry = job; dialog.accept(); });
             }
         }
-        if (!count) rows->addWidget(paragraph(Koi::tr("No matching activity.")));
+        if (!count && (!all || (!writing && queue.pending.isEmpty())))
+            rows->addWidget(paragraph(all ? Koi::tr("No activity yet.") : Koi::tr("No matching activity.")));
         rows->addStretch();
     };
     connect(filter,&QComboBox::activated,&dialog,refresh);

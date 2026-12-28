@@ -212,7 +212,9 @@ public:
         auto sub = Design::summary(app);
         if (sub.isEmpty()) sub = !score.isEmpty() ? app.provider() : app.runtime.isEmpty() ? app.version : app.id;
         summary->setText(sub.toStdString());
-        if (!app.next.isEmpty() && score.isEmpty() && app.source != Store::Source::Brew) {
+        if (!app.next.isEmpty() && score.isEmpty()) {
+            metaTitle->setColor(Id::DisabledText);
+            metaDetail->setColor(Id::Highlight);
             metaTitle->setText(app.updateCategory().toStdString());
             metaDetail->setText((app.provider() + " · " + Koi::tr("Update")).toStdString());
         } else if (app.source == Store::Source::Brew) {

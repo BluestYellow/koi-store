@@ -393,6 +393,12 @@ void Window::verifyBatch(const QString &name) {
     one.version = "2.0";
     one.approvedPlan.checked = true;
     one.updateBytes = 4200000;
+    const auto summary = Design::summary(one);
+    UI_CHECK(summary.contains("2.0 → 2.1") && summary.contains("MB"));
+    auto unknown = one;
+    unknown.updateBytes = -1;
+    UI_CHECK(Design::summary(unknown).contains("size unavailable"));
+
     two = one;
     two.id = "org.example.Player";
     two.name = "Player";
@@ -885,6 +891,25 @@ void Window::verifyUi() {
     container->setFocus();
     UI_CHECK(capture("sidebar"));
     verifySidebar();
+    {
+        const auto snapshot = catalog;
+        App update;
+        update.id = update.name = "package";
+        update.next = "2";
+        update.installed = true;
+        catalog = {};
+        catalog.apps = {update,update};
+        catalog.prepareIndex();
+        navigate(Filter::Updates);
+        for (auto [filter,nav] : navigation) if (filter == Filter::Updates)
+            UI_CHECK(nav->text() == "Updates (1)" && nav->accessibleName() == nav->text());
+        catalog = {};
+        render();
+        for (auto [filter,nav] : navigation) if (filter == Filter::Updates)
+            UI_CHECK(nav->text() == "Updates");
+        catalog = snapshot;
+        navigate(Filter::Discover);
+    }
     const auto searchTop = search->mapTo(this,QPoint()).y();
     navigate(Filter::Updates);
     container->setFocus();
@@ -1038,6 +1063,15 @@ void Window::verifyUi() {
             right = b->geometry().right();
         }
         UI_CHECK(right < area->viewport()->width());
+        if (darkPreview) {
+            queue.current.emplace(app,Action::Remove);
+            busy("Removing Player",true,&app);
+            UI_CHECK(changeButton && changeButton->text() == "Removing…" && !changeButton->isEnabled());
+            queue.current.reset();
+            busy("Clearing cache",true,&app);
+            UI_CHECK(changeButton && changeButton->text() != "Updating…" && !changeButton->isEnabled());
+            busy({});
+        }
         QTimer::singleShot(45,this,[&] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!dialog) { UI_CHECK(dialog); return; }
@@ -1314,6 +1348,30 @@ void Window::verifyUi() {
         player.ref = player.id + "/aarch64/stable";
         player.name = "Player";
         catalog.apps.append(player);
+        queue.pending.append(Job{editor,Action::Update});
+        busy("In progress",true,&player);
+        QTimer::singleShot(0,this,[&] {
+            auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!modal) { UI_CHECK(false); return; }
+            auto filter = modal->findChild<QComboBox *>();
+            if (!filter) { UI_CHECK(false); modal->reject(); return; }
+            auto visible = [&](const QString &word) {
+                for (auto caption : modal->findChildren<QLabel *>())
+                    if (caption->isVisible() && caption->text().contains(word)) return true;
+                return false;
+            };
+            UI_CHECK(visible("Queued") && !visible("No matching activity"));
+            for (int index : {2,1}) {
+                filter->setCurrentIndex(index);
+                filter->activated(index);
+                QApplication::processEvents();
+                UI_CHECK(!visible("Queued") && !visible("In progress") && visible("No matching activity"));
+            }
+            modal->reject();
+        });
+        activityDialog();
+        queue.pending.clear();
+        busy({});
         simulateJob = [player](const Job &job) {
             return job.app.id == player.id ? Result{false,"The source is offline."} : Result{true,{}};
         };
@@ -1331,6 +1389,9 @@ void Window::verifyUi() {
             auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!modal) { UI_CHECK(false); return; }
             if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/activity-dark.png"));
+            UI_CHECK(modal->findChildren<QLabel *>("activityTime").size() == 2);
+            UI_CHECK(modal->findChildren<QLabel *>("activityOutcome").size() == 2);
+            UI_CHECK(modal->findChildren<QLabel *>("activityReason").size() == 1);
             int playerRows = 0;
             for (auto caption : modal->findChildren<QLabel *>())
                 if (caption->text().startsWith(player.name)) ++playerRows;

@@ -112,8 +112,11 @@ void Window::updateProgress(const Store::Progress &event) {
 void Window::syncAction() {
     if (!changeButton || !selected) return;
     const bool current = activeApp && selected->key() == activeApp->key();
-    if (selected->installed)
-        changeButton->setText(current ? Koi::tr("Updating…") : Koi::tr("Update"));
+    if (current && queue.current && queue.current->action == Action::Remove)
+        changeButton->setText(Koi::tr("Removing…"));
+    else if (selected->installed)
+        changeButton->setText(current && queue.current && queue.current->action == Action::Update ?
+                              Koi::tr("Updating…") : Koi::tr("Update"));
     else
         changeButton->setText(current ? Koi::tr("Installing…") : Koi::tr("Install"));
     const bool scheduled = queue.contains(*selected) || completedUpdates.contains(selected->updateId());

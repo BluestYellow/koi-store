@@ -57,7 +57,7 @@ void Catalog::prepareIndex() {
             if (items.isEmpty() || items.last() != i) items.append(i);
         }
     }
-    for (auto filter : {Filter::Installed,Filter::System,Filter::Packages})
+    for (auto filter : {Filter::Installed,Filter::System,Filter::Packages,Filter::Updates})
         inventories.insert(filter,search(filter,{}));
     indexSearch();
     indexedSize = apps.size();

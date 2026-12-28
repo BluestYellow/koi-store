@@ -105,8 +105,15 @@ void Window::render(std::optional<QList<int>> matches) {
     list = nullptr;
     model = nullptr;
     clearPageLayout(layout);
-    for (auto &[filter,b] : navigation)
+    for (auto &[filter,b] : navigation) {
+        if (filter == Filter::Updates) {
+            const auto count = catalog.search(Filter::Updates,{}).size();
+            const auto title = count ? Koi::tr("Updates (%1)").arg(QLocale().toString(count)) : titleFor(filter);
+            b->setText(title);
+            b->setAccessibleName(title);
+        }
         b->setChecked(section == filter || (section == Filter::AllApps && filter == Filter::Discover) || (filter == Filter::Installed && installedSection(section)));
+    }
     auto header = Chrome::titleRegion(integrated);
     header->setObjectName("pageHeader");
     auto bar = new QHBoxLayout(header);

@@ -110,7 +110,7 @@ void Window::change(App app, Action action, Store::Deb deb) {
     } else {
         QString message = description(app) + "\n" + (app.ref.isEmpty() ? app.id : app.ref);
         if (!app.version.isEmpty()) message += "  " + app.version;
-        message += "  →  " + app.next + Koi::tr("\n\nRequired dependencies may also be installed.");
+        message += "  →  " + app.next + "\n" + app.updateCategory() + "  ·  " + updateSize({app}) + Koi::tr("\n\nRequired dependencies may also be installed.");
         if (!details.plan.additional.isEmpty()) message += Koi::tr("\nAlso installs: ") + details.plan.additional.join(", ");
         if (!details.plan.upgrades.isEmpty()) message += Koi::tr("\nAlso updates: ") + details.plan.upgrades.join(", ");
         if (!details.permissionChanges.isEmpty()) message += "\n\n" + details.permissionChanges;

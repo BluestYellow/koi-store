@@ -141,6 +141,8 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
             app.securityArchive = old->securityArchive;
         }
     }
+    inventories.remove(Filter::Updates);
+    if (indexedSize == apps.size()) inventories.insert(Filter::Updates,search(Filter::Updates,{}));
 }
 
 QString updateSize(const QList<App> &apps) {
@@ -151,7 +153,7 @@ QString updateSize(const QList<App> &apps) {
         else bytes += app.updateBytes;
     }
     if (apps.isEmpty()) return "Nothing selected";
-    if (unknown == apps.size()) return "Download size unavailable";
+    if (unknown == apps.size()) return Koi::tr("Download size unavailable");
     auto size = QLocale(QLocale::English,QLocale::UnitedStates).formattedDataSize(bytes,1,QLocale::DataSizeSIFormat);
     return unknown ? size + " + " + QString::number(unknown) + " unknown" : "About " + size;
 }

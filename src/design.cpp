@@ -230,6 +230,10 @@ void Listings::insert(const QString &id, Store::FlathubListing data) {
 }
 
 QString summary(const Store::App &app) {
+    if (app.installed && !app.next.isEmpty()) {
+        const auto installed = app.version.isEmpty() ? Koi::tr("Unknown") : app.version;
+        return Koi::tr("%1 → %2  ·  %3").arg(installed,app.next,Store::updateSize({app}));
+    }
     if (const auto info = listings().get(app); info && !info->summary.isEmpty()) return info->summary;
     return app.summary;
 }
@@ -308,6 +312,8 @@ QVariant Model::data(const QModelIndex &index, int role) const {
         info.removeAll(QString());
         return info.join(". ");
     }
+    if (role == Qt::ToolTipRole && !a.next.isEmpty())
+        return a.name + " • " + a.provider() + " • " + a.updateCategory() + "\n" + summary(a);
     if (role == Qt::ToolTipRole) return a.name + " • " + a.id + " • " + a.provider() +
         (a.toolkitEstimate().isEmpty() ? QString() : "\n" + a.toolkitEstimate() + Koi::tr(" (estimated from runtime or dependencies)"));
     return {};
