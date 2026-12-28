@@ -176,7 +176,7 @@ void Window::render(std::optional<QList<int>> matches) {
                 App tool;
                 tool.source = Source::Brew;
                 tool.id = tool.name = "Homebrew";
-                perform(tool,"Update Homebrew",Koi::tr("Updating Homebrew…"),
+                perform(tool,QT_TRANSLATE_NOOP("Koi","Update Homebrew"),Koi::tr("Updating Homebrew…"),
                         [brew=catalog.brew] { return run(brew,{"update"},-1); },[this](Result result) {
                     if (result.ok) reload(false,false,Koi::tr("Homebrew updated. Check for formula updates in Updates."));
                     else notice(Koi::tr("Homebrew update failed."),result.text);

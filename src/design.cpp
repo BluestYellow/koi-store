@@ -299,10 +299,10 @@ QVariant Model::data(const QModelIndex &index, int role) const {
         return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? Koi::tr("Installed") + " " + a.version : Koi::tr("Available")) +
                (a.next.isEmpty() ? QString() : " → " + a.next) + "\n" + summary(a);
     if (role == Qt::DisplayRole)
-        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? "Installed" : a.toolkitEstimate()) + "\n" + summary(a);
+        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? Koi::tr("Installed") : a.toolkitEstimate()) + "\n" + summary(a);
 #endif
     if (role == Qt::DisplayRole || role == Qt::AccessibleTextRole)
-        return a.name + ", " + a.provider() + (a.installed ? ", installed" : "");
+        return a.name + ", " + a.provider() + (a.installed ? Koi::tr(", installed") : QString());
     if (role == Qt::AccessibleDescriptionRole) {
         QStringList info{summary(a),a.version,a.toolkitEstimate()};
         if (!a.next.isEmpty()) info << a.updateCategory() << Koi::tr("Update available to %1").arg(a.next);

@@ -190,7 +190,7 @@ void Window::cleanup(const App &app) {
     }
     const auto serial = generation;
     if (!cacheDialog(this,app,dirs,bytes) || serial != generation || loading) return;
-    perform(app,"Clear Cache",Koi::tr("Clearing cache…"),
+    perform(app,QT_TRANSLATE_NOOP("Koi","Clear Cache"),Koi::tr("Clearing cache…"),
             [app,approved=paths] { return Store::clearCache(app,approved); },[this](Store::Result result) {
         notice(result.ok ? result.text : Koi::tr("Cleanup incomplete."),result.ok ? QString() : result.text);
     });

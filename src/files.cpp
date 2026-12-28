@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "sources.h"
 #include <QCryptographicHash>
 #include <QTemporaryDir>
@@ -24,12 +25,12 @@ FlatpakFile inspectFlatpak(const QString &file) {
         return data;
     };
     if (!info.isFile() || info.isSymLink() || !QStringList{"flatpak","flatpakref","flatpakrepo"}.contains(data.kind))
-        return fail("Choose a regular Flatpak bundle, reference, or repository file.");
-    if (data.kind != "flatpak" && info.size() > 1024*1024) return fail("The source descriptor is too large.");
+        return fail(Koi::tr("Choose a regular Flatpak bundle, reference, or repository file."));
+    if (data.kind != "flatpak" && info.size() > 1024*1024) return fail(Koi::tr("The source descriptor is too large."));
     data.staging = std::make_shared<QTemporaryDir>();
     data.path = data.staging->filePath("review." + data.kind);
     if (!data.staging->isValid() || !QFile::copy(file,data.path) || (data.digest = checksum(data.path)).isEmpty())
-        return fail("Could not make a private copy for review.");
+        return fail(Koi::tr("Could not make a private copy for review."));
     g_autoptr(GError) error = nullptr;
     if (data.kind == "flatpak") {
         g_autoptr(GFile) staged = g_file_new_for_path(QFile::encodeName(data.path));
@@ -58,15 +59,15 @@ FlatpakFile inspectFlatpak(const QString &file) {
         };
         data.origin = field("Url");
         data.runtimeRepo = field("RuntimeRepo");
-        if (!httpsSource(data.origin)) return fail("A valid HTTPS repository is required.");
+        if (!httpsSource(data.origin)) return fail(Koi::tr("A valid HTTPS repository is required."));
         if (repo) {
             data.name = info.completeBaseName();
             if (!validId(data.name)) data.name = "local-source";
-            if (field("GPGKey").isEmpty()) return fail("This repository file has no signing key.");
+            if (field("GPGKey").isEmpty()) return fail(Koi::tr("This repository file has no signing key."));
         } else {
             data.name = field("Name");
             const auto branch = field("Branch").isEmpty() ? QString("stable") : field("Branch");
-            if (!validId(data.name) || !validId(branch)) return fail("Invalid Flatpak name or branch.");
+            if (!validId(data.name) || !validId(branch)) return fail(Koi::tr("Invalid Flatpak name or branch."));
             const auto kind = g_key_file_get_boolean(key,section,"IsRuntime",nullptr) ? "runtime/" : "app/";
             data.ref = kind + data.name + "/" + QString::fromUtf8(flatpak_get_default_arch()) + "/" + branch;
             g_autoptr(FlatpakRef) ref = flatpak_ref_parse(data.ref.toUtf8(),&error);
@@ -74,7 +75,7 @@ FlatpakFile inspectFlatpak(const QString &file) {
         }
     }
     for (const auto &url : {data.origin,data.runtimeRepo})
-        if (!url.isEmpty() && !httpsSource(url)) return fail("Only HTTPS sources are supported.");
+        if (!url.isEmpty() && !httpsSource(url)) return fail(Koi::tr("Only HTTPS sources are supported."));
     return data;
 }
 
@@ -91,7 +92,7 @@ QStringList flatpakFileArgs(const FlatpakFile &file,const QString &scope) {
 Result applyFlatpakFile(const FlatpakFile &file,const QString &scope) {
     const auto args = flatpakFileArgs(file,scope);
     if (args.isEmpty() || file.digest.isEmpty() || checksum(file.path) != file.digest)
-        return {false,"The reviewed file is no longer available or has changed."};
+        return {false,Koi::tr("The reviewed file is no longer available or has changed.")};
     return run("flatpak",args,-1);
 }
 }

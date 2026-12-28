@@ -89,6 +89,8 @@ struct Result {
     bool restart = false, canceled = false;
     Cleanup cleanup = Cleanup::None;
     QString observedVersion = {};
+    int exitCode = -1;
+    bool timedOut = false;
 };
 
 struct Folder {

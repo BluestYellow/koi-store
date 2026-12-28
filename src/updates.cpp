@@ -152,9 +152,9 @@ QString updateSize(const QList<App> &apps) {
         if (app.updateBytes < 0 || app.updateBytes > std::numeric_limits<qint64>::max() - bytes) ++unknown;
         else bytes += app.updateBytes;
     }
-    if (apps.isEmpty()) return "Nothing selected";
+    if (apps.isEmpty()) return Koi::tr("Nothing selected");
     if (unknown == apps.size()) return Koi::tr("Download size unavailable");
     auto size = QLocale(QLocale::English,QLocale::UnitedStates).formattedDataSize(bytes,1,QLocale::DataSizeSIFormat);
-    return unknown ? size + " + " + QString::number(unknown) + " unknown" : "About " + size;
+    return unknown ? Koi::tr("%1 + %2 unknown").arg(size).arg(unknown) : Koi::tr("About %1").arg(size);
 }
 }

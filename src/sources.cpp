@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "sources.h"
 #include <QDir>
 #include <QFile>
@@ -87,14 +88,14 @@ QStringList sourceArgs(const Remote &remote,RemoteAction action,const QString &f
 
 Result editRemote(const Remote &remote,RemoteAction action,const QString &file) {
     const auto args = sourceArgs(remote,action,file);
-    if (args.isEmpty()) return {false,"Use a valid remote name and an HTTPS .flatpakrepo address."};
+    if (args.isEmpty()) return {false,Koi::tr("Use a valid remote name and an HTTPS .flatpakrepo address.")};
     if (action != RemoteAction::Add) {
         const auto before = sources();
         bool found = false;
         for (const auto &item : before.remotes)
             if (item.channel() == remote.channel() && remote.url == item.url && remote.disabled == item.disabled)
                 found = true;
-        if (!found) return {false,"This source changed. Open Software Sources again."};
+        if (!found) return {false,Koi::tr("This source changed. Open Software Sources again.")};
     }
     return run("flatpak",args,-1);
 }

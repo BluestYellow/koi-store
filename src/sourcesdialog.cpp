@@ -84,7 +84,7 @@ void Window::setupHomebrew() {
         App tool;
         tool.source = Source::Brew;
         tool.id = tool.name = "Homebrew";
-        perform(tool,"Set Up Homebrew",Koi::tr("Installing Homebrew…"),[this,plan] {
+        perform(tool,QT_TRANSLATE_NOOP("Koi","Set Up Homebrew"),Koi::tr("Installing Homebrew…"),[this,plan] {
             return Store::installHomebrew(plan,[this](const Progress &event) {
                 QMetaObject::invokeMethod(this,[this,event] { updateProgress(event); },Qt::QueuedConnection);
             });
@@ -411,7 +411,7 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     item.ref = file.ref.section('/',1);
     item.arch = file.ref.section('/',2,2);
     item.scope = target;
-    perform(item,repo ? "Add Source" : "Install Flatpak File",
+    perform(item,repo ? QT_TRANSLATE_NOOP("Koi","Add Source") : QT_TRANSLATE_NOOP("Koi","Install Flatpak File"),
             repo ? Koi::tr("Adding source…") : Koi::tr("Installing %1…").arg(file.name),
             [file,target] { return applyFlatpakFile(file,target); },[this,repo](Result result) {
         if (result.ok) reload(repo,false,repo ? Koi::tr("Source added.") : Koi::tr("Flatpak installed."));

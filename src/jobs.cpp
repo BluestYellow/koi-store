@@ -11,9 +11,9 @@ namespace Store {
 QString Job::verb() const {
     if (!operation.isEmpty()) return operation;
     switch (action) {
-    case Action::Install: return "Install";
-    case Action::Update: return "Update";
-    case Action::Remove: return "Remove";
+    case Action::Install: return QT_TRANSLATE_NOOP("Koi","Install");
+    case Action::Update: return QT_TRANSLATE_NOOP("Koi","Update");
+    case Action::Remove: return QT_TRANSLATE_NOOP("Koi","Remove");
     }
     return {};
 }
@@ -66,17 +66,32 @@ bool JobQueue::cancel(const QString &key) {
 }
 
 // Persist a closed set of reasons. Diagnostics may contain local paths or tokens.
-QString failureReason(const Result &result) {
+static QString diagnosticCode(const Result &result) {
     if (result.ok || result.canceled) return {};
     const auto text = result.text.toLower();
-    if (text.contains("timed out") || text.contains("timeout")) return Koi::tr("Timed out. Refresh before retrying.");
-    if (text.contains("changed") || text.contains("revision")) return Koi::tr("Package changed. Review the latest version.");
-    if (text.contains("no space")) return Koi::tr("Insufficient disk space. Free space before retrying.");
-    if (text.contains("permission denied") || text.contains("authorized")) return Koi::tr("Access denied. Check account permissions.");
-    if (text.contains("network") || text.contains("resolve host") || text.contains("connection"))
-        return Koi::tr("Connection failed. Check your network and software sources.");
-    if (text.contains("dependenc")) return Koi::tr("Dependency problem. Review the package plan.");
-    return Koi::tr("Provider failed. Refresh the source and review the package.");
+    if (result.timedOut || text.contains("timed out") || text.contains("timeout")) return "timeout";
+    if (text.contains("changed") || text.contains("revision")) return "changed";
+    if (text.contains("no space")) return "storage";
+    if (text.contains("permission denied") || text.contains("authorized")) return "authorization";
+    if (text.contains("network") || text.contains("resolve host") || text.contains("connection") ||
+        text.contains("offline")) return "network";
+    if (text.contains("dependenc")) return "dependencies";
+    return "provider";
+}
+
+QString recoveryHint(const QJsonObject &record) {
+    const auto code = record["diagnostic"].toString();
+    if (code.isEmpty()) return record["reason"].toString(); // Previously saved, sanitized messages.
+    QString hint;
+    if (code == "timeout") hint = Koi::tr("Timed out. Refresh before retrying.");
+    else if (code == "changed") hint = Koi::tr("Package changed. Review the latest version.");
+    else if (code == "storage") hint = Koi::tr("Insufficient disk space. Free space before retrying.");
+    else if (code == "authorization") hint = Koi::tr("Access denied. Check account permissions.");
+    else if (code == "network") hint = Koi::tr("Connection failed. Check your network and software sources.");
+    else if (code == "dependencies") hint = Koi::tr("Dependency problem. Review the package plan.");
+    else hint = Koi::tr("Provider failed. Refresh the source and review the package.");
+    const int exitCode = record["exitCode"].toInt(-1);
+    return exitCode < 0 ? hint : Koi::tr("%1 (exit code %2)").arg(hint).arg(exitCode);
 }
 
 void ActivityLog::append(const Job &job, const Result &result) {
@@ -89,7 +104,8 @@ void ActivityLog::append(const Job &job, const Result &result) {
         {"arch",app.arch.left(40)},{"version",app.version.left(80)},{"next",app.next.left(80)},
         {"installedVersion",result.observedVersion.left(100)},
         {"cleanup",result.cleanup == Cleanup::Skipped ? "skipped" : result.cleanup == Cleanup::Trashed ? "trashed" : ""},
-        {"reason",failureReason(result)},{"success",result.ok},{"canceled",result.canceled},{"restart",result.restart}});
+        {"diagnostic",diagnosticCode(result)},{"exitCode",result.exitCode},
+        {"success",result.ok},{"canceled",result.canceled},{"restart",result.restart}});
     while (records.size() > 100) records.removeLast();
 }
 

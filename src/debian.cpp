@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "store.h"
 #include "packagepolicy.h"
 #include <QCryptographicHash>
@@ -195,7 +196,7 @@ void readFlatpakMetadata(Catalog &catalog, const QString &path, const QString &s
     as_metadata_set_locale(data,"en_US");
     g_autoptr(GFile) file = g_file_new_for_path(QFile::encodeName(path));
     if (!as_metadata_parse_file(data,file,AS_FORMAT_KIND_XML,nullptr)) {
-        catalog.warnings << "Unable to read the AppStream catalog for " + origin;
+        catalog.warnings << Koi::tr("Unable to read the AppStream catalog for %1").arg(origin);
         return;
     }
     Index refs;
@@ -314,7 +315,7 @@ void addDebian(Catalog &catalog) {
     } else {
         std::string message;
         _error->PopMessage(message);
-        catalog.warnings << "APT catalog unavailable. " + QString::fromStdString(message);
+        catalog.warnings << Koi::tr("APT catalog unavailable. %1").arg(QString::fromStdString(message));
     }
     file.Close();
     Index launchers;
@@ -335,26 +336,26 @@ Deb inspectDeb(const QString &path) {
     Deb deb;
     QFileInfo info(path);
     if (!info.isFile() || info.isSymLink() || info.suffix().compare("deb", Qt::CaseInsensitive)) {
-        deb.error = "Choose a regular .deb file.";
+        deb.error = Koi::tr("Choose a regular .deb file.");
         return deb;
     }
     deb.staging = std::make_shared<QTemporaryDir>();
     const auto staged = deb.staging->filePath("package.deb");
     if (!deb.staging->isValid() || !QFile::copy(path, staged)) {
-        deb.error = "Could not make a private copy for review. Check permissions and free space.";
+        deb.error = Koi::tr("Could not make a private copy for review. Check permissions and free space.");
         return deb;
     }
     auto result = run("dpkg-deb", {"--field", staged, "Package", "Architecture", "Version", "Description",
                                    "Maintainer", "Homepage", "Installed-Size", "Section", "Depends", "Pre-Depends"});
     const auto fields = controlFields(result.text);
     if (!result.ok || !validId(fields["Package"]) || !validId(fields["Architecture"]) || fields["Version"].isEmpty()) {
-        deb.error = result.ok ? "Missing or invalid Debian package metadata." : result.text;
+        deb.error = result.ok ? Koi::tr("Missing or invalid Debian package metadata.") : result.text;
         return deb;
     }
     QFile input(staged);
     QCryptographicHash sha(QCryptographicHash::Sha256);
     if (!input.open(QIODevice::ReadOnly) || !sha.addData(&input)) {
-        deb.error = "Could not read the selected package.";
+        deb.error = Koi::tr("Could not read the selected package.");
         return deb;
     }
     deb.digest = sha.result().toHex();

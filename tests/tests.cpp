@@ -178,6 +178,8 @@ static void verifyPreviews() {
             bool isEmpty() const override { return false; }
             QString translate(const char *context,const char *source,const char *,int) const override {
                 if (qstrcmp(context,"Koi") != 0) return {};
+                if (qstrcmp(source,"Nothing selected") == 0) return "No packages selected";
+                if (qstrcmp(source,"Read your home folder") == 0) return "View personal files";
                 if (qstrcmp(source,"Architecture") == 0) return "Processor type";
                 if (qstrcmp(source,"Remove") == 0) return "Uninstall";
                 return {};
@@ -189,6 +191,10 @@ static void verifyPreviews() {
         CHECK(localized.technical.contains({"Package ID",app.id}));
         CHECK(Koi::tr("Remove") == "Uninstall");
         CHECK(Job(app,Action::Remove).verb() == "Remove");
+        CHECK(updateSize({}) == "No packages selected");
+        Preview access;
+        readPermissions(access,"org.example.Player","[Application]\nname=org.example.Player\n[Context]\nfilesystems=home:ro;\n");
+        CHECK(access.files.contains("View personal files"));
         CHECK(QCoreApplication::removeTranslator(&translator));
     }
     const auto apt = candidate.review(app);
@@ -269,7 +275,7 @@ static void verifyPreviews() {
         "[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n";
     const auto delta = permissionDiff("org.example.App",metadata,
         "[Application]\nname=org.example.App\n[Context]\nsockets=pulseaudio;\n");
-    CHECK(delta.contains("Added") && delta.contains("pulseaudio") && delta.contains("Removed"));
+    CHECK(delta.contains("Added") && delta.contains("pulseaudio") && delta.contains("Audio and microphone") && delta.contains("Removed"));
     const auto changed = comparePermissions("org.example.App",
         QString(metadata) + "[Environment]\nTOKEN=old\n",QString(metadata) + "[Environment]\nTOKEN=secret\n");
     CHECK(changed.verified && changed.changed && changed.text.contains("TOKEN") && !changed.text.contains("secret"));
@@ -592,10 +598,19 @@ static void verifyUpdates() {
     CHECK(log.save(path));
     auto loaded = ActivityLog::load(path);
     CHECK(loaded.records.size() == 100);
-    CHECK(loaded.records.first().toObject()["reason"].toString().contains("Timed out"));
+    CHECK(recoveryHint(loaded.records.first().toObject()).contains("Timed out"));
     CHECK(!QJsonDocument(loaded.records).toJson().contains("/private"));
     CHECK(!QJsonDocument(loaded.records).toJson().contains("private text"));
     CHECK(loaded.records.first().toObject()["scope"].toString() == app.scope);
+    CHECK(loaded.records.first().toObject()["diagnostic"] == "timeout");
+    log.append(*queue.current,run("/usr/bin/false",{}));
+    CHECK(log.save(path));
+    const auto provider = ActivityLog::load(path).records.first().toObject();
+    CHECK(provider["diagnostic"] == "provider" && provider["exitCode"].toInt() == 1);
+    CHECK(recoveryHint(provider).contains("exit code 1"));
+    CHECK(recoveryHint({{"reason","Previous message"}}) == "Previous message");
+    CHECK(!provider.contains("output") && !provider.contains("path"));
+
     App launcher;
     launcher.id = "sample";
     launcher.installed = true;

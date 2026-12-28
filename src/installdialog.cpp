@@ -177,7 +177,7 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     auto title = new QVBoxLayout;
     title->setSpacing(2);
     title->addWidget(wrapped(question,17,QFont::DemiBold));
-    const auto subtitle = installing ? impact.scope : cache ? app.provider() + " · Your account" : review.source;
+    const auto subtitle = installing ? impact.scope : cache ? app.provider() + Koi::tr(" · Your account") : review.source;
     title->addWidget(wrapped(subtitle,12,QFont::Normal,true));
     header->addLayout(title,1);
 

@@ -13,13 +13,14 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     if (updates.isEmpty()) return {};
     QDialog dialog(this);
     auto body = dialogBody(dialog,Koi::tr("Review Updates"));
-    const int preferredHeight = 228 + qMin(5,int(updates.size())) * 72;
-    dialog.resize(qMin(780,width()-32),qMin(preferredHeight,height()-40));
+    const int reviewWidth = qMin(dialogWidth(*this,780),width()-32);
     auto heading = row(body);
     auto summary = label({},14,QFont::DemiBold);
     heading->addWidget(summary,1);
     auto toggle = button(Koi::tr("Deselect All"),"text");
     toggle->setObjectName("toggleSelection");
+    for (const auto &title : {Koi::tr("Deselect All"),Koi::tr("Select Eligible"),Koi::tr("Select All")})
+        toggle->setMinimumWidth(qMax(toggle->minimumWidth(),toggle->fontMetrics().horizontalAdvance(title) + 32));
     heading->addWidget(toggle);
     auto area = new QScrollArea;
     area->setAccessibleName(Koi::tr("Updates to apply"));
@@ -133,6 +134,9 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         recalculate();
     });
     recalculate();
+    const int content = sheet->layout()->totalHeightForWidth(reviewWidth-64);
+    const int chrome = dialog.layout()->totalHeightForWidth(reviewWidth) - area->sizeHint().height();
+    dialog.resize(reviewWidth,qMin(height()-40,chrome + content + 16));
     return dialog.exec() == QDialog::Accepted ? selection : QList<App>{};
 }
 
@@ -355,7 +359,7 @@ void Window::activityDialog() {
             const auto outcome = o["canceled"].toBool() ? Koi::tr("%1 canceled") :
                 o["success"].toBool() ? Koi::tr("%1 completed") : Koi::tr("%1 failed");
             auto line = entry(o["name"].toString(),fields.join("  ·  "),timestamp,
-                              outcome.arg(action),o["reason"].toString());
+                              outcome.arg(action),Store::recoveryHint(o));
             for (const auto &[job,error] : std::as_const(failures)) {
                 if (job.eventId != o["event"].toString()) continue;
                 auto details = button(Koi::tr("Details"),"text");

@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "removal.h"
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -70,8 +71,8 @@ struct Inspection {
         how.flags = O_PATH | O_CLOEXEC | O_NOFOLLOW;
         how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV;
         int fd = syscall(SYS_openat2,parent,name,&how,sizeof(how));
-        if (fd < 0) return reject(errno == EXDEV ? "The app folder contains a mount point." :
-                                  "An entry in the app folder could not be checked.");
+        if (fd < 0) return reject(errno == EXDEV ? Koi::tr("The app folder contains a mount point.") :
+                                  Koi::tr("An entry in the app folder could not be checked."));
         struct stat s{};
         const bool known = !fstat(fd,&s);
         // Flatpak keeps a relative pointer to a generated loader cache. Read
@@ -80,15 +81,15 @@ struct Inspection {
         const bool link = known && S_ISLNK(s.st_mode);
         const auto length = link && kind == Entry::CachePointer ? readlinkat(fd,"",target,sizeof(target)) : -1;
         close(fd);
-        if (!known) return reject("An entry in the app folder could not be checked.");
-        if (s.st_uid != geteuid()) return reject("Another account owns part of this app folder.");
-        if (kind == Entry::Folder && !S_ISDIR(s.st_mode)) return reject("The app folder changed during the check.");
+        if (!known) return reject(Koi::tr("An entry in the app folder could not be checked."));
+        if (s.st_uid != geteuid()) return reject(Koi::tr("Another account owns part of this app folder."));
+        if (kind == Entry::Folder && !S_ISDIR(s.st_mode)) return reject(Koi::tr("The app folder changed during the check."));
         if (kind != Entry::Folder) {
-            if (link && kind != Entry::CachePointer) return reject("The app folder contains an unverified symbolic link.");
-            if (!link && !S_ISREG(s.st_mode)) return reject("The app folder contains a special file or socket.");
+            if (link && kind != Entry::CachePointer) return reject(Koi::tr("The app folder contains an unverified symbolic link."));
+            if (!link && !S_ISREG(s.st_mode)) return reject(Koi::tr("The app folder contains a special file or socket."));
             if (kind == Entry::CacheTarget && (s.st_mode & 0022))
-                return reject("Other accounts can modify the loader cache.");
-            if (s.st_nlink != 1) return reject("A file in the app folder has multiple hard links.");
+                return reject(Koi::tr("Other accounts can modify the loader cache."));
+            if (s.st_nlink != 1) return reject(Koi::tr("A file in the app folder has multiple hard links."));
         }
         // Count allocated file blocks once. Directories and links do not contribute.
         if (kind == Entry::File && allocated >= 0) {
@@ -106,22 +107,22 @@ struct Inspection {
         if (length != 64 || !std::all_of(target,target+64,[](char c) {
                 return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
             }) || !record(parent,target,Entry::CacheTarget))
-            return reject("Flatpak’s .ld.so/active link could not be verified inside the app’s cache.");
+            return reject(Koi::tr("Flatpak’s .ld.so/active link could not be verified inside the app’s cache."));
         return true;
     }
 
     bool inspect(const Directory &dir, int depth = 0, bool loaderCache = false) {
-        if (depth > 64) return reject("The app folder exceeds the 64-level inspection limit.");
+        if (depth > 64) return reject(Koi::tr("The app folder exceeds the 64-level inspection limit."));
         if (!dir.valid() || !record(dir.fd,".",Entry::Folder)) return false;
         auto entries = entriesOf(dir);
-        if (!entries) return reject("A directory in the app folder could not be read.");
+        if (!entries) return reject(Koi::tr("A directory in the app folder could not be read."));
         while (true) {
             errno = 0;
             const auto entry = readdir(entries.get());
-            if (!entry) return errno == 0 || reject("A directory in the app folder could not be read.");
+            if (!entry) return errno == 0 || reject(Koi::tr("A directory in the app folder could not be read."));
             const auto name = entry->d_name;
             if (!strcmp(name,".") || !strcmp(name,"..")) continue;
-            if (--remaining < 0) return reject("The app folder exceeds the 100,000-entry inspection limit.");
+            if (--remaining < 0) return reject(Koi::tr("The app folder exceeds the 100,000-entry inspection limit."));
             if (entry->d_type == DT_DIR || entry->d_type == DT_UNKNOWN) {
                 Directory child(dir.fd,name);
                 if (child.valid()) {
@@ -130,7 +131,7 @@ struct Inspection {
                     continue;
                 }
                 if (entry->d_type == DT_DIR)
-                    return reject("A subfolder could not be verified as private and accessible.");
+                    return reject(Koi::tr("A subfolder could not be verified as private and accessible."));
             }
             const auto kind = allowLoaderLink && loaderCache && !strcmp(name,"active") ? Entry::CachePointer : Entry::File;
             if (!record(dir.fd,name,kind)) return false;
@@ -166,7 +167,7 @@ struct PrivateData {
         Inspection check;
         check.hash.addData(app.key().toUtf8());
         if (!independentRoot(apps)) {
-            if (problem) *problem = "The Flatpak profiles directory contains a link or an unreadable entry.";
+            if (problem) *problem = Koi::tr("The Flatpak profiles directory contains a link or an unreadable entry.");
             return {};
         }
         if (!check.record(apps.fd,name.constData(),Inspection::Entry::Folder) || !check.inspect(folder)) {
@@ -188,23 +189,23 @@ bool eligible(const App &app) {
 QString conflicts(const App &app, bool removed) {
     const auto list = run("flatpak",{"list","--app","--all","--columns=ref,origin,installation"},5000);
     const auto running = run("flatpak",{"ps","--columns=application"},5000);
-    if (!list.ok || !running.ok) return "Could not verify installed or running copies.";
+    if (!list.ok || !running.ok) return Koi::tr("Could not verify installed or running copies.");
     for (const auto &line : running.text.split('\n',Qt::SkipEmptyParts)) {
-        if (line.trimmed() == app.id) return "Close the app before requesting data cleanup.";
-        if (!validId(line.trimmed())) return "Could not identify a running Flatpak.";
+        if (line.trimmed() == app.id) return Koi::tr("Close the app before requesting data cleanup.");
+        if (!validId(line.trimmed())) return Koi::tr("Could not identify a running Flatpak.");
     }
     int matches = 0;
     for (const auto &line : list.text.split('\n',Qt::SkipEmptyParts)) {
         const auto fields = line.split('\t');
         auto ref = fields.first();
         if (ref.startsWith("app/")) ref.remove(0,4);
-        if (fields.size() != 3 || ref.count('/') != 2) return "Could not verify all Flatpak installations.";
+        if (fields.size() != 3 || ref.count('/') != 2) return Koi::tr("Could not verify all Flatpak installations.");
         if (ref.section('/',0,0) != app.id) continue;
         ++matches;
         if (removed || matches > 1 || ref != app.ref || fields[1] != app.origin || fields[2] != app.scope)
-            return "Another installation or branch may use this folder.";
+            return Koi::tr("Another installation or branch may use this folder.");
     }
-    if (!removed && matches != 1) return "The selected installation could not be verified.";
+    if (!removed && matches != 1) return Koi::tr("The selected installation could not be verified.");
     return {};
 }
 
@@ -319,38 +320,38 @@ Result clearCache(const App &app, const QList<Folder> &approved) {
     for (const auto &folder : approved) {
         if (!folder.disposable) continue;
         if (folder.fingerprint.isEmpty() || inspectCache(app,folder.path) != folder.fingerprint)
-            return {false,"Cache changed or is in use. Close the app and review its folders again."};
+            return {false,Koi::tr("Cache changed or is in use. Close the app and review its folders again.")};
         found = true;
     }
-    if (!found) return {false,"No verified cache folders."};
+    if (!found) return {false,Koi::tr("No verified cache folders.")};
     for (const auto &folder : approved) {
         if (folder.disposable && inspectCache(app,folder.path,folder.fingerprint).isEmpty())
-            return {false,"Cleanup stopped. Some items may have been cleared. Review the app again."};
+            return {false,Koi::tr("Cleanup stopped. Some items may have been cleared. Review the app again.")};
     }
-    return {true,"Cache and temporary files cleared."};
+    return {true,Koi::tr("Cache and temporary files cleared.")};
 }
 
 RemovalReview reviewRemoval(const App &app) {
     auto unavailable = [](const QString &reason) { return RemovalReview{{},reason,{}}; };
     if (!app.installed || app.protectedPackage || !app.managed())
-        return unavailable("Koi Store cannot remove this app.");
+        return unavailable(Koi::tr("Koi Store cannot remove this app."));
     // Installed local .deb files are cataloged by dpkg as APT packages.
     // Package names and storage hints do not prove ownership of user data.
     if (app.isRuntime)
-        return {{},"Only this add-on will be removed. App data stays in place.",{},RemovalReview::Scope::PackageOnly};
+        return {{},Koi::tr("Only this add-on will be removed. App data stays in place."),{},RemovalReview::Scope::PackageOnly};
     if (app.source == Source::Apt || app.source == Source::Brew) {
         const QString explanation = app.source == Source::Apt
-            ? "APT packages can share folders. Koi Store won’t delete personal files or backups."
-            : "Homebrew formulas can share folders. Koi Store won’t delete personal files or shared data.";
+            ? Koi::tr("APT packages can share folders. Koi Store won’t delete personal files or backups.")
+            : Koi::tr("Homebrew formulas can share folders. Koi Store won’t delete personal files or shared data.");
         return {{},explanation,{},RemovalReview::Scope::PackageOnly};
     }
-    if (app.source == Source::File) return unavailable("Open the installed package to remove it.");
-    if (!eligible(app)) return unavailable("The Flatpak installation could not be verified.");
-    if (!standardTrash()) return unavailable("The local Trash location could not be verified.");
+    if (app.source == Source::File) return unavailable(Koi::tr("Open the installed package to remove it."));
+    if (!eligible(app)) return unavailable(Koi::tr("The Flatpak installation could not be verified."));
+    if (!standardTrash()) return unavailable(Koi::tr("The local Trash location could not be verified."));
     const auto problem = conflicts(app,false);
     if (!problem.isEmpty()) return unavailable(problem);
     PrivateData data(app);
-    if (!data.folder.valid()) return unavailable("No private Flatpak folder could be verified.");
+    if (!data.folder.valid()) return unavailable(Koi::tr("No private Flatpak folder could be verified."));
     QString reason;
     const auto fingerprint = data.fingerprint(app,&reason);
     if (fingerprint.isEmpty()) return unavailable(reason);
@@ -358,14 +359,14 @@ RemovalReview reviewRemoval(const App &app) {
 }
 
 Result removeApp(const App &app, const QString &brew, const std::optional<RemovalReview> &cleanup) {
-    if (!app.installed || app.protectedPackage) return {false,"This app cannot be removed here."};
+    if (!app.installed || app.protectedPackage) return {false,Koi::tr("This app cannot be removed here.")};
     if (cleanup && (!cleanup->available() || reviewRemoval(app) != *cleanup))
-        return {false,"The app or its data changed. Nothing was removed. Review the app again."};
+        return {false,Koi::tr("The app or its data changed. Nothing was removed. Review the app again.")};
     const auto removed = transact(app,Action::Remove,brew);
     if (!removed.ok) return removed;
-    if (!cleanup) return {true,app.name + " removed.",removed.restart};
+    if (!cleanup) return {true,Koi::tr("%1 removed.").arg(app.name),removed.restart};
     if (!trash(app,*cleanup))
-        return {true,app.name + " removed. Data cleanup skipped. Check the app folder and Trash.",removed.restart,false,Cleanup::Skipped};
-    return {true,app.name + " removed. Private data moved to Trash.",removed.restart,false,Cleanup::Trashed};
+        return {true,Koi::tr("%1 removed. Data cleanup skipped. Check the app folder and Trash.").arg(app.name),removed.restart,false,Cleanup::Skipped};
+    return {true,Koi::tr("%1 removed. Private data moved to Trash.").arg(app.name),removed.restart,false,Cleanup::Trashed};
 }
 }

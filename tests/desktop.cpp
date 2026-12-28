@@ -422,7 +422,7 @@ void Window::verifyBatch(const QString &name) {
     const QString installed = "[Application]\nname=" + two.id + "\n[Context]\nshared=network;\n";
     const auto candidate = installed + "filesystems=home;\nsockets=pulseaudio;\n";
     two.accessChanges = comparePermissions(two.id,installed,candidate);
-    UI_CHECK(two.accessChanges.text.contains("pulseaudio") && two.accessChanges.changed);
+    UI_CHECK(two.accessChanges.text.contains("Audio and microphone") && two.accessChanges.changed);
     QTimer::singleShot(0,this,[&] {
         auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (!modal) { UI_CHECK(false); return; }
@@ -442,6 +442,13 @@ void Window::verifyBatch(const QString &name) {
         UI_CHECK(apply->text() == "Update All");
         choices.first()->click();
         UI_CHECK(apply->isEnabled() && apply->text() == "Update Selected");
+        modal->layout()->activate();
+        UI_CHECK(toggle->width() >= toggle->fontMetrics().horizontalAdvance(toggle->text()) + 24);
+        auto area = modal->findChild<QScrollArea *>();
+        UI_CHECK(area && area->verticalScrollBar()->maximum() == 0);
+        auto group = area ? area->findChild<QFrame *>("panel") : nullptr;
+        UI_CHECK(group && area->viewport()->height() - group->height() < 80);
+
         if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/" + name + ".png"));
         modal->accept();
     });

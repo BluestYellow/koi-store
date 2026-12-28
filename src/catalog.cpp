@@ -273,7 +273,7 @@ int Catalog::find(const QString &key) const {
 }
 
 Result run(const QString &program, const QStringList &args, int timeoutMs, const TextCallback &onLine) {
-    if (program.isEmpty()) return {false, "This provider is unavailable."};
+    if (program.isEmpty()) return {false, Koi::tr("This provider is unavailable.")};
     QProcess process;
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert("LC_ALL", "C.UTF-8");
@@ -307,10 +307,11 @@ Result run(const QString &program, const QStringList &args, int timeoutMs, const
     if (!process.waitForFinished(timeoutMs)) {
         process.kill();
         process.waitForFinished();
-        return {false, program + " timed out."};
+        return {false, Koi::tr("%1 timed out.").arg(program),false,false,Cleanup::None,{},-1,true};
     }
     if (write && (process.exitCode() == 124 || process.exitCode() == 137 || process.exitStatus() == QProcess::CrashExit))
-        return {false,program + " timed out or was interrupted. Refresh and check the installed version before retrying."};
+        return {false,Koi::tr("%1 timed out or was interrupted. Refresh and check the installed version before retrying.").arg(program),
+                false,false,Cleanup::None,{},process.exitCode(),process.exitCode() == 124};
     outputBytes += process.readAllStandardOutput();
     const auto output = QString::fromUtf8(outputBytes);
     if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0)
@@ -318,7 +319,9 @@ Result run(const QString &program, const QStringList &args, int timeoutMs, const
     if (program == "dpkg-query" && args.value(0) == "-S" && !output.isEmpty()) return {true, output};
     QString error = QString::fromUtf8(process.readAllStandardError()).trimmed();
     if (error.isEmpty()) error = output.trimmed();
-    return {false, error.isEmpty() ? program + " failed." : error.right(1600)};
+    Result failure{false,error.isEmpty() ? Koi::tr("%1 failed.").arg(program) : error.right(1600)};
+    if (process.exitStatus() == QProcess::NormalExit) failure.exitCode = process.exitCode();
+    return failure;
 }
 
 QSet<QString> flathubRemotes(const QString &output) {
@@ -376,7 +379,7 @@ static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QStr
 void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStringList &scopes) {
     if (QStandardPaths::findExecutable("flatpak").isEmpty()) {
         catalog.flatpakState = FlatpakState::Missing;
-        catalog.warnings << "Flatpak was not found. Open Software Sources for setup instructions.";
+        catalog.warnings << Koi::tr("Flatpak was not found. Open Software Sources for setup instructions.");
         return;
     }
     bool failed = false, configured = false, disabled = false;
@@ -394,7 +397,7 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         bool enabled = false;
         if (!remotes.ok) {
             failed = true;
-            catalog.warnings << "Flatpak sources (" + scope + ") — " + remotes.text;
+            catalog.warnings << Koi::tr("Flatpak sources (%1) — %2").arg(scope,remotes.text);
         } else for (const auto &line : remotes.text.split('\n',Qt::SkipEmptyParts)) {
             if (line.section('\t',2,2).contains("disabled")) disabled = true;
             else enabled = true;
@@ -416,7 +419,7 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         }
         if (!refresh && remote.ok && remote.text.isEmpty()) {
             if (enabled)
-                catalog.warnings << "Flatpak has no cached catalog for " + scope + ". Refresh to load it.";
+                catalog.warnings << Koi::tr("Flatpak has no cached catalog for %1. Refresh to load it.").arg(scope);
         }
         if (remote.ok) mergeFlatpak(catalog, refs, scope, remote.text, false, flathub);
         const auto base = scope == "user" ? qEnvironmentVariable("FLATPAK_USER_DIR",
@@ -439,8 +442,8 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         else for (const auto &line : updates.text.split('\n', Qt::SkipEmptyParts)) {
             auto f = line.split('\t');
             if (f.size() < 5 || f[0].isEmpty() || !validId(f[1]) || f[4].trimmed().isEmpty()) {
-                if (!catalog.warnings.contains("Flatpak returned an incomplete update list."))
-                    catalog.warnings << "Flatpak returned an incomplete update list.";
+                if (!catalog.warnings.contains(Koi::tr("Flatpak returned an incomplete update list.")))
+                    catalog.warnings << Koi::tr("Flatpak returned an incomplete update list.");
                 continue;
             }
             for (auto &app : catalog.apps) {
@@ -489,14 +492,14 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
         if (!updates.ok) catalog.warnings << "Homebrew — " + updates.text;
         else {
             auto entries = QJsonDocument::fromJson(updates.text.toUtf8()).object().value("formulae");
-            if (!entries.isArray()) catalog.warnings << "Homebrew returned an invalid update list.";
+            if (!entries.isArray()) catalog.warnings << Koi::tr("Homebrew returned an invalid update list.");
             for (auto entry : entries.toArray()) {
                 auto item = entry.toObject();
                 const auto name = item["name"].toString();
                 const auto version = item["current_version"].toString().trimmed();
                 if (!validId(name) || version.isEmpty() || version.contains('\n') || !versions.contains(name)) {
-                    if (!catalog.warnings.contains("Homebrew returned an invalid update list."))
-                        catalog.warnings << "Homebrew returned an invalid update list.";
+                    if (!catalog.warnings.contains(Koi::tr("Homebrew returned an invalid update list.")))
+                        catalog.warnings << Koi::tr("Homebrew returned an invalid update list.");
                     continue;
                 }
                 outdated.insert(name,version);
@@ -523,7 +526,7 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
         a.installed = versions.contains(id);
         a.version = versions.value(id);
         a.next = outdated.value(id);
-        a.summary = descriptions.value(id,"Linux formula");
+        a.summary = descriptions.value(id,Koi::tr("Linux formula"));
         a.icon = "utilities-terminal";
         catalog.apps << a;
     }

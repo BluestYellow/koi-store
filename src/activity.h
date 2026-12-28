@@ -25,6 +25,7 @@ struct Job {
     QString installedVersion(const QString &brew) const;
 };
 
+QString recoveryHint(const QJsonObject &record);
 struct ActivityLog {
     QJsonArray records;
     void append(const Job &job, const Result &result);

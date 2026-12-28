@@ -198,7 +198,7 @@ QByteArray fetchCatalogData(const QUrl &url) { return requestData(url); }
 
 QString reviewText(const QByteArray &response,const QString &id) {
     const auto doc = QJsonDocument::fromJson(response);
-    if (!doc.isArray()) return "Reviews are unavailable. Try again later.";
+    if (!doc.isArray()) return Koi::tr("Reviews are unavailable. Try again later.");
     QStringList comments;
     for (const auto value : doc.array()) {
         const auto item = value.toObject();
@@ -215,11 +215,11 @@ QString reviewText(const QByteArray &response,const QString &id) {
         comments << header + "\n" + item["summary"].toString().simplified().left(240) + "\n" + text;
         if (comments.size() == 20) break;
     }
-    return comments.isEmpty() ? "No written reviews are available." : comments.join("\n\n");
+    return comments.isEmpty() ? Koi::tr("No written reviews are available.") : comments.join("\n\n");
 }
 
 QString fetchReviews(const QString &id) {
-    if (!validId(id)) return "This application has no review identifier.";
+    if (!validId(id)) return Koi::tr("This application has no review identifier.");
     // A new random request identifier avoids sending a stable device ID.
     auto nonce = QUuid::createUuid().toString(QUuid::Id128) + QUuid::createUuid().toString(QUuid::Id128).left(8);
     const QJsonObject body{{"app_id",id},{"locale","en_US.UTF-8"},{"distro","Linux"},
@@ -324,14 +324,19 @@ void readPermissions(Preview &p, const QString &id, const QString &metadata) {
         const auto path = entry.section(':',0,0);
         if (path == "host" || path == "home") {
             p.broadAccess = true;
-            const auto target = path == "host" ? "host files" : "your home folder";
-            p.files.prepend((entry.endsWith(":ro") ? QString("Read ") : QString("Read and change ")) + target);
+            const bool readOnly = entry.endsWith(":ro");
+            if (path == "host")
+                p.files.prepend(readOnly ? Koi::tr("Read host files") : Koi::tr("Read and change host files"));
+            else
+                p.files.prepend(readOnly ? Koi::tr("Read your home folder") : Koi::tr("Read and change your home folder"));
         } else {
             static const QHash<QString,QString> folders{
-                {"xdg-music","Music folder"}, {"xdg-videos","Videos folder"}, {"xdg-pictures","Pictures folder"},
-                {"xdg-documents","Documents folder"}, {"xdg-download","Downloads folder"}, {"xdg-desktop","Desktop folder"}
+                {"xdg-music",QT_TRANSLATE_NOOP("Koi","Music folder")}, {"xdg-videos",QT_TRANSLATE_NOOP("Koi","Videos folder")},
+                {"xdg-pictures",QT_TRANSLATE_NOOP("Koi","Pictures folder")}, {"xdg-documents",QT_TRANSLATE_NOOP("Koi","Documents folder")},
+                {"xdg-download",QT_TRANSLATE_NOOP("Koi","Downloads folder")}, {"xdg-desktop",QT_TRANSLATE_NOOP("Koi","Desktop folder")}
             };
-            p.files << folders.value(path,path) + (entry.endsWith(":ro") ? " (read only)" : " (read and write)");
+            const auto title = folders.contains(path) ? Koi::tr(folders.value(path).toUtf8().constData()) : path;
+            p.files << (entry.endsWith(":ro") ? Koi::tr("%1 (read only)") : Koi::tr("%1 (read and write)")).arg(title);
         }
     }
     if (context("shared").contains("network")) p.access << QT_TRANSLATE_NOOP("Koi","Network");
@@ -384,11 +389,11 @@ Preview brewPreview(const App &app, const QString &brew) {
     data.kegOnly = formula["keg_only"].toBool();
     data.disabled = formula["disabled"].toBool();
     if (data.disabled || formula["deprecated"].toBool()) {
-        p.warning = data.disabled ? "Homebrew has disabled this formula." : "Homebrew has deprecated this formula.";
+        p.warning = data.disabled ? Koi::tr("Homebrew has disabled this formula.") : Koi::tr("Homebrew has deprecated this formula.");
         const auto reason = formula[data.disabled ? "disable_reason" : "deprecation_reason"].toString();
         const auto replacement = formula[data.disabled ? "disable_replacement_formula" : "deprecation_replacement_formula"].toString();
-        if (!reason.isEmpty()) p.warning += " Reason: " + reason;
-        if (!replacement.isEmpty()) p.warning += "\nSuggested alternative: " + replacement;
+        if (!reason.isEmpty()) p.warning += Koi::tr(" Reason: %1").arg(reason);
+        if (!replacement.isEmpty()) p.warning += Koi::tr("\nSuggested alternative: %1").arg(replacement);
     }
     const auto cellar = run(brew,{"--cellar",app.id},3000);
     const auto path = cellar.text.trimmed();
@@ -438,7 +443,7 @@ InstallImpact Preview::installation(const App &app) const {
         impact.scope = (app.scope == "system" ? Koi::tr("From %1 for all users") : Koi::tr("From %1 for your account")).arg(remote);
         impact.download = estimatedDownload();
         if (!runtime.name.isEmpty() && !runtime.installed) {
-            impact.note = (impact.download.isEmpty() ? "Also installs " : "Includes ") + runtime.name;
+            impact.note = (impact.download.isEmpty() ? Koi::tr("Also installs %1") : Koi::tr("Includes %1")).arg(runtime.name);
             if (!runtime.downloadSize.isEmpty()) impact.note += " (" + runtime.downloadSize + ")";
         }
         if (app.isRuntime) impact.caution = Koi::tr("An add-on runs with its host app’s access. Only install add-ons you trust.");
@@ -466,10 +471,10 @@ PackageReview Preview::review(const App &app, const QString &digest) const {
     result.source = app.provider();
     if (flatpak) {
         result.source += " · " + (app.flathub && app.origin == "flathub" ? "Flathub" : app.origin);
-        if (app.installed) result.source += app.scope == "system" ? " · All users" : " · Current user";
+        if (app.installed) result.source += app.scope == "system" ? Koi::tr(" · All users") : Koi::tr(" · Current user");
     } else if (formula && !section.isEmpty()) result.source += " · " + section;
-    else if (debian && app.installed) result.source += " · All users";
-    else if (!debian && app.system) result.source += " · System app";
+    else if (debian && app.installed) result.source += Koi::tr(" · All users");
+    else if (!debian && app.system) result.source += Koi::tr(" · System app");
 
     auto fact = [&](const QString &name,const QString &value) {
         if (!value.isEmpty()) result.facts.append({name,value});
@@ -526,6 +531,25 @@ QString Preview::accessLevel() const {
     return Koi::tr("Sandboxed application");
 }
 
+// Keep raw grants as comparison keys and translate only their presentation.
+static QString grantLabel(const QString &grant) {
+    static const QHash<QString,const char *> labels{
+        {"Context · shared · network",QT_TRANSLATE_NOOP("Koi","Network")},
+        {"Context · sockets · pulseaudio",QT_TRANSLATE_NOOP("Koi","Audio and microphone")},
+        {"Context · sockets · cups",QT_TRANSLATE_NOOP("Koi","Printing")},
+        {"Context · sockets · x11",QT_TRANSLATE_NOOP("Koi","X11 display")},
+        {"Context · sockets · system-bus",QT_TRANSLATE_NOOP("Koi","System bus")},
+        {"Context · sockets · session-bus",QT_TRANSLATE_NOOP("Koi","Session bus")},
+        {"Context · devices · all",QT_TRANSLATE_NOOP("Koi","All devices")},
+        {"Context · devices · dri",QT_TRANSLATE_NOOP("Koi","Graphics acceleration")},
+        {"Context · filesystems · home",QT_TRANSLATE_NOOP("Koi","Read and change your home folder")},
+        {"Context · filesystems · home:ro",QT_TRANSLATE_NOOP("Koi","Read your home folder")}
+    };
+    const auto label = labels.value(grant,nullptr);
+    if (!label) return grant;
+    return Koi::tr("%1 (%2)").arg(Koi::tr(label),grant.section(" · ",-1));
+}
+
 PermissionComparison comparePermissions(const QString &id, const QString &installed, const QString &candidate) {
     auto grants = [&](const QString &text) -> std::optional<QMap<QString,QString>> {
         g_autoptr(GKeyFile) metadata = g_key_file_new();
@@ -554,13 +578,13 @@ PermissionComparison comparePermissions(const QString &id, const QString &instal
     for (auto it = after->cbegin(); it != after->cend(); ++it) {
         if (!before->contains(it.key())) {
             changes << (it.key() == "Context · filesystems · home" ? Koi::tr("Added access to your home folder.")
-                : Koi::tr("Added  ·  %1").arg(it.key()));
+                : Koi::tr("Added  ·  %1").arg(grantLabel(it.key())));
         } else if (before->value(it.key()) != it.value()) {
             changes << Koi::tr("Changed  ·  %1").arg(it.key());
         }
     }
     for (const auto &key : before->keys())
-        if (!after->contains(key)) changes << Koi::tr("Removed  ·  %1").arg(key);
+        if (!after->contains(key)) changes << Koi::tr("Removed  ·  %1").arg(grantLabel(key));
     changes.sort();
     return {changes.isEmpty() ? Koi::tr("No changes to the reviewed permissions.") : changes.join("\n"),
             true, !changes.isEmpty()};

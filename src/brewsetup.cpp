@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "brewsetup.h"
 #include <QCryptographicHash>
 #include <QDir>
@@ -22,7 +23,7 @@ QString brewPrefix(const QString &home) {
 BrewSetup brewRequirements(const Catalog &catalog, const QString &architecture) {
     BrewSetup plan;
     if (architecture != "amd64" && architecture != "arm64") {
-        plan.error = "Homebrew setup requires a 64-bit Intel, AMD, or ARM system.";
+        plan.error = Koi::tr("Homebrew setup requires a 64-bit Intel, AMD, or ARM system.");
         return plan;
     }
     QSet<QString> needed{"build-essential","procps","curl","file","git"};
@@ -31,20 +32,20 @@ BrewSetup brewRequirements(const Catalog &catalog, const QString &architecture) 
             !needed.remove(app.id)) continue;
         if (!app.installed) plan.missing << app;
     }
-    if (!needed.isEmpty()) plan.error = "Refresh the Debian catalog. Missing packages: " + needed.values().join(", ");
+    if (!needed.isEmpty()) plan.error = Koi::tr("Refresh the Debian catalog. Missing packages: %1").arg(needed.values().join(", "));
     return plan;
 }
 
 static QString checkDestination(const QString &prefix) {
     if (geteuid() == 0 || QFileInfo::exists("/etc/homebrew/brew.no_install"))
-        return "Homebrew installation is disabled on this system.";
-    if (!brewPath().isEmpty()) return "Homebrew was detected. Refresh the catalog.";
+        return Koi::tr("Homebrew installation is disabled on this system.");
+    if (!brewPath().isEmpty()) return Koi::tr("Homebrew was detected. Refresh the catalog.");
     if (prefix.isEmpty() || prefix != brewPrefix(QDir::home().canonicalPath()))
-        return "Your home directory does not meet Homebrew’s path requirements. See the official installation guide.";
+        return Koi::tr("Your home directory does not meet Homebrew’s path requirements. See the official installation guide.");
     const QFileInfo target(prefix);
     if (target.exists() || target.isSymLink())
-        return "Koi won’t overwrite an existing folder or link. Check " + prefix + " before trying again.";
-    if (!QFileInfo(target.path()).isWritable()) return "Your home directory is not writable.";
+        return Koi::tr("Koi won’t overwrite an existing folder or link. Check %1 before trying again.").arg(prefix);
+    if (!QFileInfo(target.path()).isWritable()) return Koi::tr("Your home directory is not writable.");
     return {};
 }
 
@@ -59,7 +60,7 @@ BrewSetup prepareHomebrew(const Catalog &catalog) {
     requirements.prefix = plan.prefix;
     if (requirements.error.isEmpty()) {
         const auto preview = brewPrerequisites(requirements.missing,requirements.changes,false);
-        if (!preview.ok) requirements.error = preview.text.isEmpty() ? "Could not verify the Debian prerequisites." : preview.text;
+        if (!preview.ok) requirements.error = preview.text.isEmpty() ? Koi::tr("Could not verify the Debian prerequisites.") : preview.text;
     }
     return requirements;
 }
@@ -73,17 +74,17 @@ Result installHomebrew(const BrewSetup &plan, const ProgressCallback &report) {
     if (!plan.error.isEmpty()) return {false,plan.error};
     const auto error = checkDestination(plan.prefix);
     if (!error.isEmpty()) return {false,error};
-    report({"Verifying the Homebrew installer…"});
+    report({Koi::tr("Verifying the Homebrew installer…")});
     const auto script = fetchCatalogData(brewInstallerUrl);
-    if (script.isEmpty()) return {false,"Could not download the Homebrew installer. Check your connection and try again."};
-    if (!verifiedBrewInstaller(script)) return {false,"The Homebrew installer failed verification. Nothing was installed."};
+    if (script.isEmpty()) return {false,Koi::tr("Could not download the Homebrew installer. Check your connection and try again.")};
+    if (!verifiedBrewInstaller(script)) return {false,Koi::tr("The Homebrew installer failed verification. Nothing was installed.")};
     QTemporaryFile file;
     if (!file.open() || file.write(script) != script.size() || !file.flush())
-        return {false,"Could not stage the Homebrew installer."};
+        return {false,Koi::tr("Could not stage the Homebrew installer.")};
     const auto installerPath = file.fileName();
     file.close();
     if (!plan.missing.isEmpty()) {
-        report({"Installing Debian prerequisites…"});
+        report({Koi::tr("Installing Debian prerequisites…")});
         auto changes = plan.changes;
         auto result = brewPrerequisites(plan.missing,changes,true);
         if (!result.ok) return result;
@@ -93,8 +94,8 @@ Result installHomebrew(const BrewSetup &plan, const ProgressCallback &report) {
     const auto changed = checkDestination(plan.prefix);
     if (!changed.isEmpty()) return {false,changed};
     if (!QDir().mkdir(plan.prefix,QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
-        return {false,"Could not create " + plan.prefix};
-    report({"Downloading and installing Homebrew…"});
+        return {false,Koi::tr("Could not create %1").arg(plan.prefix)};
+    report({Koi::tr("Downloading and installing Homebrew…")});
     QProcessEnvironment env;
     env.insert("HOME",QDir::homePath());
     env.insert("SHELL","/bin/bash");
@@ -116,11 +117,11 @@ Result installHomebrew(const BrewSetup &plan, const ProgressCallback &report) {
                                         installerPath,"--path",plan.prefix},QIODevice::ReadOnly);
     if (!installer.waitForStarted()) return {false,installer.errorString()};
     if (!installer.waitForFinished(21 * 60 * 1000) || installer.exitStatus() != QProcess::NormalExit || installer.exitCode() != 0)
-        return {false,"Setup stopped. Files may remain in " + plan.prefix + ".\n" +
+        return {false,Koi::tr("Setup stopped. Files may remain in %1.\n").arg(plan.prefix) +
                       QString::fromUtf8(installer.readAll().right(1800)).trimmed()};
-    report({"Checking Homebrew…"});
+    report({Koi::tr("Checking Homebrew…")});
     const auto brew = plan.prefix + "/bin/brew";
-    if (brewPath() != brew) return {false,"Koi could not find the new Homebrew installation."};
+    if (brewPath() != brew) return {false,Koi::tr("Koi could not find the new Homebrew installation.")};
     return run(brew,{"--version"});
 }
 }
