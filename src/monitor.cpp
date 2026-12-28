@@ -1,4 +1,5 @@
 #include "i18n.h"
+#include "updatepolicy.h"
 #include "window.h"
 #include "widgets.h"
 #include "controls.h"
@@ -152,16 +153,7 @@ void Window::scheduledCheck() {
 
 void Window::finishScheduledCheck() {
     if (!autoMode || smoke) return;
-    const auto pending = catalog.pendingUpdates();
-    QList<Job> jobs;
-    int manual = 0;
-    for (const auto &app : pending) {
-        if (!catalog.checkedSource(app.source)) continue;
-        if (nativeUpdates && app.source == Source::Apt) continue;
-        if (autoMode == 2 && automaticCandidate(app) && app.unchangedAccess)
-            jobs.emplaceBack(app,Action::Update);
-        else ++manual;
-    }
+    const auto [jobs,manual] = scheduleUpdates(catalog,autoMode == 2,nativeUpdates);
     if (manual) notifyDesktop(Koi::tr("Updates available"),Koi::tr("%1 updates are ready to review in Koi Store.").arg(manual));
     if (!jobs.isEmpty()) {
         if (!QApplication::activeModalWidget()) enqueue(jobs);

@@ -218,8 +218,10 @@ void Window::runNext() {
 #ifdef STORE_UI_TESTS
         if (smoke) return std::make_pair(simulateJob(job),true);
 #endif
-        const auto report = [this](const Store::Progress &event) {
-            QMetaObject::invokeMethod(this,[this,event] { updateProgress(event); },Qt::QueuedConnection);
+        const auto report = [this,id=job.eventId](const Store::Progress &event) {
+            QMetaObject::invokeMethod(this,[this,id,event] {
+                if (queue.current && queue.current->eventId == id) updateProgress(event);
+            },Qt::QueuedConnection);
         };
         auto result = job.action == Action::Remove ? Store::removeApp(job.app,brew,job.cleanup)
             : Store::transact(job.app,job.action,brew,report,stop);

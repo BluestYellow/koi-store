@@ -1,3 +1,4 @@
+#include "updatepolicy.h"
 #include "store.h"
 #include "packagepolicy.h"
 #include "brewsetup.h"
@@ -137,6 +138,10 @@ static void verifyPreviews() {
         CHECK(mixed.checkedSource(Source::Flatpak) && mixed.checkedSource(Source::Apt));
         CHECK(!mixed.checkedSource(Source::Brew) && !mixed.warnings.isEmpty());
         CHECK(!readSources(unavailable,read,read).checkedSource(Source::Flatpak));
+        auto brokenApt = readSources(read,unavailable,read);
+        CHECK(!brokenApt.checkedSource(Source::Apt) && brokenApt.apps.size() == 2);
+        const auto down = readSources(unavailable,unavailable,unavailable);
+        CHECK(down.incomplete.size() == 3 && down.warnings.size() == 3);
     }
     CHECK(run("/usr/bin/sleep",{"2"},20).text.contains("timed out"));
     CHECK(run("/usr/bin/true",{},-1).ok);
@@ -556,6 +561,15 @@ static void verifyUpdates() {
     CHECK(automaticCandidate(trusted));
     trusted.revision = QString(64,'a');
     CHECK(flatpakArgs(trusted,Action::Update).contains("--commit=" + trusted.revision));
+    Catalog schedule;
+    trusted.unchangedAccess = true;
+    schedule.apps = {trusted};
+    CHECK(scheduleUpdates(schedule,true,false).automatic.isEmpty());
+    schedule.apps.first().accessChanges.verified = true;
+    CHECK(scheduleUpdates(schedule,true,false).automatic.size() == 1);
+    CHECK(scheduleUpdates(schedule,false,false).manual == 1);
+    schedule.incomplete.insert(Source::Flatpak);
+    CHECK(scheduleUpdates(schedule,true,false).automatic.isEmpty());
     trusted.revision = "--override";
     CHECK(flatpakArgs(trusted,Action::Update).isEmpty());
     trusted.scope = "system";
@@ -973,6 +987,24 @@ esac
     }
     qunsetenv("KOI_TEST_MANIFEST");
     CHECK(qputenv("PATH",pathBefore));
+    const auto malformed = home + "/bad-brew";
+    put(malformed,R"sh(#!/bin/sh
+case "$1" in
+  list) echo 'fish 1.0' ;;
+  formulae) echo fish ;;
+  outdated) printf '%s\n' "$KOI_BAD_REPLY" ;;
+  *) exit 1 ;;
+esac
+)sh");
+    CHECK(QFile::setPermissions(malformed,QFile::ReadOwner | QFile::ExeOwner));
+    for (auto reply : {"invalid","{}",R"({"formulae":[{"name":"fish"}]})",R"({"formulae":[null]})"}) {
+        qputenv("KOI_BAD_REPLY",reply);
+        auto empty = [](Catalog &) {};
+        auto result = readSources(empty,empty,[&](Catalog &c) { addBrew(c,true,malformed); });
+        CHECK(!result.checkedSource(Source::Brew) && result.pendingUpdates().isEmpty());
+        CHECK(result.apps.size() == 1 && result.apps.first().installed);
+    }
+    qunsetenv("KOI_BAD_REPLY");
     Catalog catalog;
     addBrew(catalog, true, fake);
     CHECK(catalog.brew == fake && catalog.warnings.isEmpty());
@@ -1026,6 +1058,11 @@ esac
     CHECK(!preview(stale,fake).canInstall() && !transact(stale,Action::Update,fake).ok);
     CHECK(installedInfo.version == "1.2" && installedInfo.warning.contains("deprecated"));
     CHECK(fish.icon == "utilities-terminal" && fish.next == "1.2" && !tool.installed);
+    std::stop_source stop;
+    const auto aborted = transact(fish,Action::Update,fake,[&](const Progress &event) {
+        if (event.cancellable) stop.request_stop();
+    },stop.get_token());
+    CHECK(aborted.canceled && !aborted.ok && stop.stop_requested());
     CHECK(fish.version == "1.0" && transact(fish, Action::Update, fake).ok);
     qunsetenv("KOI_TEST_DEPS");
     CHECK(removeApp(fish,fake,std::nullopt).ok);

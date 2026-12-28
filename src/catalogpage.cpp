@@ -1,4 +1,5 @@
 #include "i18n.h"
+#include "updatepolicy.h"
 #include "window.h"
 #include "controls.h"
 #include "widgets.h"
@@ -149,13 +150,7 @@ void Window::render(std::optional<QList<int>> matches) {
                 if (loading || smoke) return;
                 busy(Koi::tr("Comparing update permissions…"));
                 async([pending,brew=catalog.brew] {
-                    auto items = pending;
-                    for (auto &item : items) {
-                        if (item.source == Source::Apt) item.approvedPlan = debianPlan(item);
-                        else if (item.source == Source::Brew) item.approvedPlan = preview(item,brew).plan;
-                        else reviewFlatpakAccess(item);
-                    }
-                    return items;
+                    return prepareUpdates(pending,brew);
                 },[this](QList<App> items) {
                     busy({});
                     QList<Job> jobs;

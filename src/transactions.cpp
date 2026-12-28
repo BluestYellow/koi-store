@@ -12,6 +12,18 @@
 
 namespace Store {
 namespace {
+// Disconnect the callback before releasing the GLib object it references.
+class Cancellation {
+    std::unique_ptr<GCancellable,decltype(&g_object_unref)> handle{g_cancellable_new(),g_object_unref};
+    std::stop_callback<std::function<void()>> callback;
+public:
+    explicit Cancellation(std::stop_token stop)
+        : callback(stop,[this] { g_cancellable_cancel(handle.get()); }) {}
+    GCancellable *get() const { return handle.get(); }
+};
+
+Result canceled() { return {false,Koi::tr("Canceled."),false,true}; }
+
 Result status(PkResults *results, GError *error) {
     if (error) return {false, QString::fromUtf8(error->message)};
     if (!results) return {false, "PackageKit did not return a result."};
@@ -22,14 +34,15 @@ Result status(PkResults *results, GError *error) {
     return {true, {}};
 }
 
-Result resolve(PkClient *client, const App &app, Action action) {
+Result resolve(PkClient *client, const App &app, Action action, GCancellable *cancel = nullptr) {
     const bool removing = action == Action::Remove;
     PkBitfield filters = pk_bitfield_value(removing ? PK_FILTER_ENUM_INSTALLED : PK_FILTER_ENUM_NOT_INSTALLED);
     if (!removing) pk_bitfield_add(filters, PK_FILTER_ENUM_NEWEST);
     QByteArray name = app.id.toUtf8();
     char *names[] = {name.data(), nullptr};
     g_autoptr(GError) error = nullptr;
-    g_autoptr(PkResults) results = pk_client_resolve(client, filters, names, nullptr, nullptr, nullptr, &error);
+    g_autoptr(PkResults) results = pk_client_resolve(client, filters, names, cancel, nullptr, nullptr, &error);
+    if (cancel && g_cancellable_is_cancelled(cancel)) return canceled();
     auto outcome = status(results, error);
     if (!outcome.ok) return outcome;
     g_autoptr(GPtrArray) list = pk_results_get_package_array(results);
@@ -152,8 +165,8 @@ void packageProgress(PkProgress *state, PkProgressType change, gpointer data) {
 
 Result debianTransaction(const App &app, Action action, bool simulateOnly, InstallPlan *review,
                          ProgressCallback progress = {}, std::stop_token stop = {}) {
-    g_autoptr(GCancellable) cancel = g_cancellable_new();
-    std::stop_callback callbackOnStop(stop,[cancel] { g_cancellable_cancel(cancel); });
+    Cancellation cancellation(stop);
+    auto cancel = cancellation.get();
     if (review && !simulateOnly) return {false,"An installation preview must be simulated."};
     if (!validId(app.id) || (app.source != Source::Apt && app.source != Source::File) ||
         (app.source == Source::File && action != Action::Install) ||
@@ -163,11 +176,12 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
     pk_client_set_interactive(client, !simulateOnly);
     if (progress) progress({"Checking dependencies…"});
     const bool local = app.source == Source::File;
-    auto target = local ? Result{true, app.ref} : resolve(client, app, action);
+    auto target = local ? Result{true, app.ref} : resolve(client, app, action,cancel);
     if (!target.ok) return target;
     auto utf8 = target.text.toUtf8();
     char *items[] = {utf8.data(), nullptr};
     auto execute = [&](bool preview) -> Result {
+        if (stop.stop_requested()) return canceled();
         PkBitfield flags = local ? 0 : pk_bitfield_value(PK_TRANSACTION_FLAG_ENUM_ONLY_TRUSTED);
         if (preview) pk_bitfield_add(flags, PK_TRANSACTION_FLAG_ENUM_SIMULATE);
         g_autoptr(GError) error = nullptr;
@@ -187,7 +201,7 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
         auto outcome = status(result, error);
         if (!outcome.ok && stop.stop_requested() && ((error && g_error_matches(error,G_IO_ERROR,G_IO_ERROR_CANCELLED)) ||
             (result && pk_results_get_exit_code(result) == PK_EXIT_ENUM_CANCELLED)))
-            return {false,"Canceled.",false,true};
+            return canceled();
         if (outcome.ok && !preview) {
             const auto restart = pk_results_get_require_restart_worst(result);
             outcome.restart = restart == PK_RESTART_ENUM_SYSTEM || restart == PK_RESTART_ENUM_SECURITY_SYSTEM;
@@ -374,8 +388,8 @@ gboolean verifyTarget(FlatpakTransaction *transaction, gpointer data) {
 }
 
 Result managedFlatpak(const App &app, Action action, ProgressCallback progress, std::stop_token stop) {
-    g_autoptr(GCancellable) cancel = g_cancellable_new();
-    std::stop_callback callback(stop,[cancel] { g_cancellable_cancel(cancel); });
+    Cancellation cancellation(stop);
+    auto cancel = cancellation.get();
     // Keep GLib callbacks on this job's worker, including progress delivery.
     g_autoptr(GMainContext) context = g_main_context_new();
     g_autoptr(GMainContextPusher) pushed = g_main_context_pusher_new(context);
@@ -412,7 +426,7 @@ Result managedFlatpak(const App &app, Action action, ProgressCallback progress, 
 }
 
 Result transact(const App &app, Action action, const QString &brew, const ProgressCallback &progress, std::stop_token stop) {
-    if (stop.stop_requested()) return {false,"Canceled.",false,true};
+    if (stop.stop_requested()) return canceled();
     if (!validId(app.id) || (action == Action::Install) == app.installed ||
         (action == Action::Update && app.next.isEmpty()))
         return {false, "The selection is no longer valid."};
@@ -435,7 +449,12 @@ Result transact(const App &app, Action action, const QString &brew, const Progre
     case Source::File: return debianTransaction(app,action,false,nullptr,progress,stop);
     case Source::Brew: {
         if (action == Action::Update) {
+            // Only the read-only requirements check can be interrupted safely.
+            if (progress) progress({Koi::tr("Checking dependencies…"),-1,{},true});
+            if (stop.stop_requested()) return canceled();
             const auto current = preview(app,brew);
+            if (progress) progress({Koi::tr("Preparing upgrade…")});
+            if (stop.stop_requested()) return canceled();
             if (!current.canInstall() || !app.approvedPlan.matches(current.plan.operations))
                 return {false,Koi::tr("Homebrew requirements changed or could not be verified. Review the update again.")};
         }

@@ -438,7 +438,11 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         if (!updates.ok) catalog.warnings << "Flatpak updates — " + updates.text;
         else for (const auto &line : updates.text.split('\n', Qt::SkipEmptyParts)) {
             auto f = line.split('\t');
-            if (f.size() < 2) continue;
+            if (f.size() < 5 || f[0].isEmpty() || !validId(f[1]) || f[4].trimmed().isEmpty()) {
+                if (!catalog.warnings.contains("Flatpak returned an incomplete update list."))
+                    catalog.warnings << "Flatpak returned an incomplete update list.";
+                continue;
+            }
             for (auto &app : catalog.apps) {
                 if (!app.installed || app.scope != scope || app.origin != f[1] || app.flatpakRef() != f[0]) continue;
                 app.next = f.value(2);
@@ -488,7 +492,14 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
             if (!entries.isArray()) catalog.warnings << "Homebrew returned an invalid update list.";
             for (auto entry : entries.toArray()) {
                 auto item = entry.toObject();
-                outdated.insert(item["name"].toString(),item["current_version"].toString("New version"));
+                const auto name = item["name"].toString();
+                const auto version = item["current_version"].toString().trimmed();
+                if (!validId(name) || version.isEmpty() || version.contains('\n') || !versions.contains(name)) {
+                    if (!catalog.warnings.contains("Homebrew returned an invalid update list."))
+                        catalog.warnings << "Homebrew returned an invalid update list.";
+                    continue;
+                }
+                outdated.insert(name,version);
             }
         }
     }
