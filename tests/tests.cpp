@@ -1112,8 +1112,8 @@ esac
     qunsetenv("KOI_TEST_MANIFEST");
     put(home + "/flatpak",R"sh(#!/bin/sh
 case "$*" in
- list*--app*) printf 'app/org.example.Player/x86_64/stable\tPlayer\tSample\t1.0\t\tfixture\n' ;;
- list*--runtime*) exit 0 ;;
+ list*--app*) printf '%s\n' "$KOI_INSTALLED_APPS" ;;
+ list*--runtime*) printf '%s\n' "$KOI_INSTALLED_RUNTIMES" ;;
  remotes*) printf 'fixture\thttps://example.org/repo\t\n' ;;
  remote-ls*--updates*) printf '%s\n' "$KOI_UPDATE_LIST" ;;
  remote-ls*) echo cached ;;
@@ -1126,8 +1126,37 @@ esac
         return readSources([](Catalog &c) { addFlatpaks(c,false,true,{"user"}); },empty,empty);
     };
     const QByteArray valid = "app/org.example.Player/x86_64/stable\tfixture\t2.0\t1 MB\tabcd01237890";
+    const QByteArray player = "app/org.example.Player/x86_64/stable\tPlayer\tSample\t1.0\t\tfixture";
+    qputenv("KOI_INSTALLED_APPS",player);
+    qunsetenv("KOI_INSTALLED_RUNTIMES");
     auto baseline = listed(valid);
     CHECK(baseline.checkedSource(Source::Flatpak) && baseline.pendingUpdates().size() == 1);
+    auto verifyLostInventory = [](const Catalog &before, Catalog broken, Source source) {
+        CHECK(!broken.checkedSource(source) && broken.incomplete.contains(source) && !broken.warnings.isEmpty());
+        broken.retainUpdates(before,true,{},{});
+        const auto pending = broken.pendingUpdates();
+        CHECK(pending.size() == 1 && pending.first().lastKnownOnly);
+        CHECK(pending.first().updateId() == before.pendingUpdates().first().updateId());
+        CHECK(pending.first().next == before.pendingUpdates().first().next);
+        CHECK(broken.search(Filter::Installed,{}).isEmpty());
+        CHECK(scheduleUpdates(broken,true,false).automatic.isEmpty());
+        return broken;
+    };
+    for (const auto &inventory : QList<QByteArray>{
+             "app/org.example.Player/x86_64/stable\tPlayer", player + "\ntruncated",
+             player + "\n" + QByteArray(player).replace("1.0","2.0"),
+             player + "\n" + QByteArray(player).replace("fixture","other"),
+             player + "\textra", QByteArray(player).replace("x86_64",""), player + "\r"}) {
+        qputenv("KOI_INSTALLED_APPS",inventory);
+        verifyLostInventory(baseline,listed(""),Source::Flatpak);
+    }
+    qputenv("KOI_INSTALLED_APPS",player);
+    qputenv("KOI_INSTALLED_RUNTIMES","runtime/org.example.Platform");
+    const auto staleFlatpak = verifyLostInventory(baseline,listed(""),Source::Flatpak);
+    qunsetenv("KOI_INSTALLED_RUNTIMES");
+    auto confirmedFlatpak = listed("");
+    confirmedFlatpak.retainUpdates(staleFlatpak,true,{},{});
+    CHECK(confirmedFlatpak.checkedSource(Source::Flatpak) && confirmedFlatpak.pendingUpdates().isEmpty());
     for (const auto &reply : QList<QByteArray>{
             "bad-ref\tfixture\t2.0\t1 MB\tabcd01237890", valid.left(valid.size()-12) + "invalid",
             valid + "\textra", valid + "\n" + valid, valid + "\ntruncated",
@@ -1139,18 +1168,20 @@ esac
         CHECK(broken.pendingUpdates().size() == 1 && broken.pendingUpdates().first().next == "2.0");
     }
     CHECK(listed("").checkedSource(Source::Flatpak));
+    qunsetenv("KOI_INSTALLED_APPS");
     qunsetenv("KOI_UPDATE_LIST");
     CHECK(qputenv("PATH",pathBefore));
     const auto malformed = home + "/bad-brew";
     put(malformed,R"sh(#!/bin/sh
 case "$1" in
-  list) echo 'fish 1.0' ;;
+  list) printf '%s\n' "$KOI_BREW_INVENTORY" ;;
   formulae) echo fish ;;
   outdated) printf '%s\n' "$KOI_BAD_REPLY" ;;
   *) exit 1 ;;
 esac
 )sh");
     CHECK(QFile::setPermissions(malformed,QFile::ReadOwner | QFile::ExeOwner));
+    qputenv("KOI_BREW_INVENTORY","fish 1.0");
     for (auto reply : {"invalid","{}",R"({"formulae":[{"name":"fish"}]})",R"({"formulae":[null]})",
                        R"({"formulae":[{"name":"fish","current_version":"1.0"}]})",
                        R"({"formulae":[{"name":"fish","current_version":"1.2","installed_versions":["0.9"]}]})",
@@ -1166,6 +1197,24 @@ esac
     Catalog catalog;
     addBrew(catalog, true, fake);
     CHECK(catalog.brew == fake && catalog.warnings.isEmpty() && catalog.checkedSource(Source::Brew));
+    auto brewInventory = [&](const QByteArray &rows, bool monitor) {
+        qputenv("KOI_BREW_INVENTORY",rows);
+        qputenv("KOI_BAD_REPLY",R"({"formulae":[]})");
+        auto empty = [](Catalog &) {};
+        return readSources(empty,empty,[&](Catalog &c) { addBrew(c,true,malformed); },{},monitor);
+    };
+    for (bool monitor : {false,true}) {
+        for (auto rows : {"fish", "fish ", "fish 1.0\ntruncated", "fish 1.5\nfish 1.0",
+                          "fish 1.0\nfish 1.0","fish 1.0\r","fish 1.0 1.0"}) {
+            const auto stale = verifyLostInventory(catalog,brewInventory(rows,monitor),Source::Brew);
+            auto confirmed = brewInventory("fish 1.0 1.2",monitor);
+            confirmed.retainUpdates(stale,true,{},{});
+            CHECK(confirmed.checkedSource(Source::Brew) && confirmed.pendingUpdates().isEmpty());
+        }
+        CHECK(brewInventory("",monitor).checkedSource(Source::Brew));
+    }
+    qunsetenv("KOI_BREW_INVENTORY");
+    qunsetenv("KOI_BAD_REPLY");
     Catalog inventory;
     addBrew(inventory,false,fake);
     CHECK(!inventory.checkedSource(Source::Brew) && inventory.incomplete.isEmpty());

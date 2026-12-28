@@ -340,10 +340,13 @@ QSet<QString> flathubRemotes(const QString &output) {
     return names;
 }
 
-static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QString &scope,
+static bool mergeFlatpak(Catalog &catalog, QSet<QString> &refs, const QString &scope,
                          const QString &output, bool installed, const QSet<QString> &flathub, bool runtime = false) {
+    QSet<QString> installations;
+    static const QRegularExpression invalid(R"([\x00-\x08\x0b-\x1f\x7f\x{fffd}])");
     for (const auto &line : output.split('\n', Qt::SkipEmptyParts)) {
         const auto f = line.split('\t');
+        if (installed && (f.size() != 6 || !validId(f[5]) || invalid.match(line).hasMatch())) return false;
         if (f.size() < 6) continue;
         App app;
         app.source = Source::Flatpak;
@@ -355,7 +358,15 @@ static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QStr
         app.id = app.ref.section('/', 0, 0);
         app.arch = app.ref.section('/', 1, 1);
         if (app.ref.count('/') != 2 || !validId(app.id) || !validId(app.arch) ||
-            !validId(app.ref.section('/', 2))) continue;
+            !validId(app.ref.section('/', 2))) {
+            if (installed) return false;
+            continue;
+        }
+        // Within a scope an installed ref has exactly one origin and version.
+        if (installed) {
+            if (installations.contains(app.ref)) return false;
+            installations.insert(app.ref);
+        }
         app.name = f[1].isEmpty() ? app.id.section('.', -1) : f[1];
         if (app.name.isEmpty()) app.name = app.id;
         app.name[0] = app.name[0].toUpper();
@@ -375,10 +386,11 @@ static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QStr
             app.listing->downloadSize = f.value(7).simplified();
             app.catalogCommit = f.value(8).trimmed();
         }
-        refs.insert(app.key(), catalog.apps.size());
+        refs.insert(app.key());
         catalog.apps.append(app);
         if (!runtime) ++catalog.flatpaks;
     }
+    return true;
 }
 
 // Validate the whole reply for a scope before publishing any revision.
@@ -415,7 +427,6 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         return;
     }
     bool failed = false, configured = false, disabled = false;
-    QHash<QString, int> refs;
     const QString columns = "--columns=ref,name,description,version,runtime,origin";
     for (const QString &scope : scopes) {
         const QString flag = "--" + scope;
@@ -436,10 +447,20 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         }
         configured |= enabled;
         const auto flathub = flathubRemotes(remotes.ok ? remotes.text : QString());
-        mergeFlatpak(catalog, refs, scope, local.text, true, flathub);
         const auto platforms = run("flatpak", {"list",flag,"--runtime","--all",columns});
-        if (platforms.ok) mergeFlatpak(catalog,refs,scope,platforms.text,true,flathub,true);
-        else catalog.warnings << "Flatpak runtimes — " + platforms.text;
+        // Stage both lists together. A partial scope cannot establish a removal
+        // or safely distinguish an installed app from a remote-only listing.
+        Catalog inventory;
+        QSet<QString> refs;
+        if (!platforms.ok || !mergeFlatpak(inventory,refs,scope,local.text,true,flathub) ||
+            !mergeFlatpak(inventory,refs,scope,platforms.text,true,flathub,true)) {
+            failed = true;
+            catalog.warnings << (platforms.ok ? Koi::tr("Flatpak returned an incomplete inventory for %1.").arg(scope)
+                                              : "Flatpak runtimes — " + platforms.text);
+            continue;
+        }
+        catalog.apps += std::move(inventory.apps);
+        catalog.flatpaks += inventory.flatpaks;
         if (!catalog.monitorOnly) {
             QStringList args{"remote-ls", flag, "--app", columns + ",installed-size,download-size,commit"};
             if (!refresh) args << "--cached";
@@ -498,13 +519,24 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
     auto installed = run(catalog.brew, {"list", "--formula", "--versions"});
     QHash<QString, QString> versions, descriptions;
     QSet<QString> ids; QHash<QString,QString> outdated;
-    if (installed.ok) {
-        for (auto line : installed.text.split('\n', Qt::SkipEmptyParts)) {
-            const auto id = line.section(' ', 0, 0);
-            ids << id;
-            versions[id] = line.section(' ', 1);
+    if (!installed.ok) {
+        catalog.warnings << "Homebrew — " + installed.text;
+        return;
+    }
+    static const QRegularExpression invalid(R"([\s\x00-\x1f\x7f\x{fffd}])");
+    for (const auto &line : installed.text.split('\n', Qt::SkipEmptyParts)) {
+        auto fields = line.split(' ');
+        const auto id = fields.takeFirst();
+        if (!validId(id) || versions.contains(id) || fields.isEmpty() || fields.removeDuplicates() ||
+            std::any_of(fields.cbegin(),fields.cend(),[](const QString &version) {
+                return version.isEmpty() || invalid.match(version).hasMatch();
+            })) {
+            catalog.warnings << Koi::tr("Homebrew returned an incomplete inventory.");
+            return;
         }
-    } else catalog.warnings << "Homebrew — " + installed.text;
+        ids << id;
+        versions.insert(id,fields.join(' '));
+    }
     if (!catalog.monitorOnly) {
         auto available = run(catalog.brew, {"formulae"}, 60000);
         if (available.ok) {
@@ -527,7 +559,6 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
                 for (const auto &value : reported.toArray()) expected.append(value.toString());
                 local.sort();
                 expected.sort();
-                static const QRegularExpression invalid(R"([\s\x00-\x1f\x7f\x{fffd}])");
                 if (!validId(name) || version.isEmpty() || invalid.match(version).hasMatch() ||
                     outdated.contains(name) || local.isEmpty() || local.contains(version) ||
                     (!reported.isUndefined() && expected != local)) {
