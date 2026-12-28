@@ -312,7 +312,7 @@ bool applyFlathub(Preview &p, const QString &id, const QByteArray &json) {
 namespace {
 using AccessFields = QMap<QString,QMap<QString,QStringList>>;
 
-bool supportedContext(const QString &key, const QStringList &values) {
+bool normalizeContext(const QString &key, QStringList &values) {
     static const QHash<QString,QSet<QString>> known{
         {"shared",{"network","ipc"}},
         {"sockets",{"x11","wayland","fallback-x11","pulseaudio","session-bus","system-bus",
@@ -320,27 +320,35 @@ bool supportedContext(const QString &key, const QStringList &values) {
         {"devices",{"dri","input","usb","kvm","all","shm"}},
         {"features",{"devel","multiarch","bluetooth","canbus","per-app-dev-shm"}}
     };
-    if (key == "persistent" || key == "unset-environment") return true;
-    // A map-based comparison cannot resolve conflicting grants by order.
-    QSet<QString> seen;
-    for (auto value : values) {
-        if (value == "!host:reset") continue;
-        if (value.startsWith('!')) value.remove(0,1);
-        if (key == "filesystems") value = value.section(':',0,0);
-        if (seen.contains(value)) return false;
-        seen.insert(value);
-    }
-    if (key == "filesystems") {
-        static const QRegularExpression path(
-            R"(\A!?(?:host(?:-os|-etc)?|(?:home|~|xdg-(?:desktop|documents|download|music|pictures|public-share|videos|templates|cache|config|data))(?:/[^:]*)?|(?:xdg-run)?/[^:]+)(?::(?:ro|rw|create))?\z)");
-        return std::all_of(values.cbegin(),values.cend(),[](const QString &value) {
-            return value == "!host:reset" || path.match(value).hasMatch();
+    if (key == "persistent") return true;
+    if (key == "unset-environment")
+        return std::none_of(values.cbegin(),values.cend(),[](const QString &value) {
+            return value.contains('=');
         });
-    }
+    static const QRegularExpression path(
+        R"(\A(?:host(?:-os|-etc)?|(?:home|~|xdg-(?:desktop|documents|download|music|pictures|public-share|videos|templates|cache|config|data))(?:/[^:]*)?|(?:xdg-run)?/[^:]+)(?::(?:ro|rw|create))?\z)");
     const auto allowed = known.constFind(key);
-    if (allowed == known.cend()) return false;
-    for (const auto &value : values)
-        if (!allowed->contains(value.startsWith('!') ? value.mid(1) : value)) return false;
+    if (key != "filesystems" && allowed == known.cend()) return false;
+    QSet<QString> seen;
+    for (auto &value : values) {
+        const bool denied = value.startsWith('!');
+        auto target = denied ? value.mid(1) : value;
+        if (key == "filesystems") {
+            if (value == "!host:reset") continue;
+            if (!path.match(target).hasMatch()) return false;
+            const auto location = target.section(':',0,0);
+            const auto mode = target.mid(location.size());
+            if (location.split('/').contains("..")) return false;
+            target = QDir::cleanPath(location);
+            if (target == "/" || target == "xdg-run") return false;
+            // Flatpak applies the last rule for the same location, including aliases.
+            if (target == "~") target = "home";
+            if (target.startsWith("home/")) target.replace(0,4,"~");
+            value = (denied ? "!" + target : target) + mode;
+        } else if (!allowed->contains(target)) return false;
+        if (seen.contains(target)) return false;
+        seen.insert(target);
+    }
     return true;
 }
 
@@ -396,7 +404,7 @@ std::optional<AccessFields> parseAccess(const QString &id, const QString &text) 
                     if (item.trimmed().isEmpty() || item.contains('\n') || item.contains('\r')) return {};
                     values << item;
                 }
-                if (section == "Context" && !supportedContext(key,values)) return {};
+                if (section == "Context" && !normalizeContext(key,values)) return {};
                 if (section == "USB Devices") {
                     if (key != "enumerable-devices" && key != "hidden-devices") return {};
                     if (!std::all_of(values.cbegin(),values.cend(),supportedUsbQuery)) return {};
@@ -698,11 +706,11 @@ static QString grantLabel(const QString &grant) {
 }
 
 PermissionComparison comparePermissions(const QString &id, const QString &installed, const QString &candidate) {
-    auto grants = [&](const QString &text) -> std::optional<QMap<QString,QString>> {
-        const auto fields = parseAccess(id,text);
-        if (!fields) return {};
+    const auto installedFields = parseAccess(id,installed), candidateFields = parseAccess(id,candidate);
+    if (!installedFields || !candidateFields) return {Koi::tr("Permission comparison unavailable.")};
+    auto grants = [](const AccessFields &fields) {
         QMap<QString,QString> result;
-        for (const auto &[group,entries] : fields->asKeyValueRange()) {
+        for (const auto &[group,entries] : fields.asKeyValueRange()) {
             for (const auto &[key,values] : entries.asKeyValueRange()) {
                 if (group == "Environment") {
                     result.insert(Koi::tr("Environment variable · %1").arg(key),values.first());
@@ -714,19 +722,21 @@ PermissionComparison comparePermissions(const QString &id, const QString &instal
         }
         return result;
     };
-    auto before = grants(installed), after = grants(candidate);
-    if (!before || !after) return {Koi::tr("Permission comparison unavailable.")};
+    const auto before = grants(*installedFields), after = grants(*candidateFields);
     QStringList changes;
-    for (auto it = after->cbegin(); it != after->cend(); ++it) {
-        if (!before->contains(it.key())) {
+    for (auto it = after.cbegin(); it != after.cend(); ++it) {
+        if (!before.contains(it.key())) {
             changes << (it.key() == "Context · filesystems · home" ? Koi::tr("Added access to your home folder.")
                 : Koi::tr("Added  ·  %1").arg(grantLabel(it.key())));
-        } else if (before->value(it.key()) != it.value()) {
+        } else if (before.value(it.key()) != it.value()) {
             changes << Koi::tr("Changed  ·  %1").arg(it.key());
         }
     }
-    for (const auto &key : before->keys())
-        if (!after->contains(key)) changes << Koi::tr("Removed  ·  %1").arg(grantLabel(key));
+    for (const auto &key : before.keys())
+        if (!after.contains(key)) changes << Koi::tr("Removed  ·  %1").arg(grantLabel(key));
+    // Flattening the lists for display loses ordering. Never infer unchanged access from that alone.
+    if (changes.isEmpty() && *installedFields != *candidateFields)
+        changes << Koi::tr("Permission rules changed. Review the new access individually.");
     changes.sort();
     return {changes.isEmpty() ? Koi::tr("No changes to the reviewed permissions.") : changes.join("\n"),
             true, !changes.isEmpty()};

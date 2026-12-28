@@ -288,7 +288,21 @@ static void verifyPreviews() {
     CHECK(permissionDiff("bad",metadata,metadata).contains("unavailable"));
     CHECK(permissionDiff("org.example.App",metadata,metadata).startsWith("No changes"));
     const QString header = "[Application]\nname=org.example.App\n";
+    const auto files = header + "[Context]\nfilesystems=";
+    for (const auto &pair : {QString("home;!~;"),QString("home/;!~/;"),
+                             QString("home/Documents;!~/Documents/;"),QString("/tmp/./a;!/tmp//a;")}) {
+        const auto reversed = pair.section(';',1,1) + ";" + pair.section(';',0,0) + ";";
+        CHECK(!comparePermissions("org.example.App",files + pair,files + reversed).verified);
+    }
+    const auto reordered = comparePermissions("org.example.App",files + "xdg-documents;~/work;",
+                                              files + "~/work;xdg-documents;");
+    CHECK(reordered.verified && reordered.changed);
+    Preview homeAccess;
+    readPermissions(homeAccess,"org.example.App",files + "~/:ro;");
+    CHECK(homeAccess.broadAccess && homeAccess.files.contains("Read your home folder"));
     for (auto field : {"[Context]\nfilesystems=home;\\q;\n", "[Context]\nsockets=wayland;\\q;\n",
+                       "[Context]\nfilesystems=/tmp/../;\n", "[Context]\nfilesystems=~/work/../;\n",
+                       "[Context]\nunset-environment=bad=name;\n",
                        "[Environment]\nLANG=\\q\n", "[USB Devices]\nenumerable-devices=\\q;\n",
                        "[System Bus Policy]\norg.example.Test=invalid\n",
                        "[Context]\nshared=network;\nshared=ipc;\n"}) {
@@ -1065,6 +1079,7 @@ esac
     for (const char *extra : {"[Extra Permissions]\nresource=all", "[Context]\nfuture=special;",
                               "[Context]\nfilesystems=home;\\q;", "[Context]\nshared=unknown;",
                               "[Context]\nfilesystems=home;!home;", "[Context]\nshared=ipc;!ipc;",
+                              "[Context]\nfilesystems=home;!~;", "[Context]\nfilesystems=/tmp/../;",
                               "[Session Bus Policy]\ninvalid=talk",
                               "[Application]\nname=org.example.Player"}) {
         qputenv("KOI_TEST_MANIFEST",QByteArray("[Application]\nname=org.example.Player\n") + extra);

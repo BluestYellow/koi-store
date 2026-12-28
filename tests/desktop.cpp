@@ -428,6 +428,16 @@ void Window::verifyBatch(const QString &name) {
     });
     const auto safe = reviewUpdates({one,two});
     UI_CHECK(safe.size() == 1 && safe.first().id == one.id);
+    const auto paths = "[Application]\nname=" + two.id + "\n[Context]\nfilesystems=";
+    two.accessChanges = comparePermissions(two.id,paths + "home;!~;",paths + "!~;home;");
+    QTimer::singleShot(0,this,[&] {
+        auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!modal) { UI_CHECK(false); return; }
+        auto choice = modal->findChild<QCheckBox *>("updateChoice");
+        UI_CHECK(choice && !choice->isEnabled() && !choice->isChecked());
+        modal->accept();
+    });
+    UI_CHECK(reviewUpdates({two}).isEmpty());
     const QString installed = "[Application]\nname=" + two.id + "\n[Context]\nshared=network;\n";
     const auto candidate = installed + "filesystems=home;\nsockets=pulseaudio;\n";
     two.accessChanges = comparePermissions(two.id,installed,candidate);

@@ -327,6 +327,23 @@ int main(int argc, char **argv) {
         auto updated = fixture(true,true);
         require(updated.next.isEmpty(),"The update is still pending");
         require(updated.key() == installed.key(),"Application identity changed unexpectedly");
+        // The same two rules in reverse order change the effective home grant.
+        const auto rules = "[Application]\nname=org.example.StoreFixture\nruntime=" + platform +
+            "\nsdk=" + platform + "\ncommand=fixture\n[Context]\nfilesystems=";
+        writeFile(app + "/metadata",rules + "home;!~;\n");
+        command({"build-export",repo,app,"stable"});
+        command({"update","--user","--noninteractive","--assumeyes",updated.flatpakRef()});
+        require(!command({"info","--user","--show-permissions",updated.flatpakRef()}).contains("filesystems=home;"),
+                "Expected the final denial to remove home access");
+        writeFile(app + "/metadata",rules + "!~;home;\n");
+        command({"build-export",repo,app,"stable"});
+        auto ambiguous = fixture(true,true);
+        reviewFlatpakAccess(ambiguous);
+        require(!ambiguous.revision.isEmpty() && !ambiguous.accessChanges.verified && !ambiguous.unchangedAccess,
+                "Reordered home aliases must not qualify for bulk review");
+        command({"update","--user","--noninteractive","--assumeyes",updated.flatpakRef()});
+        require(command({"info","--user","--show-permissions",updated.flatpakRef()}).contains("filesystems=home;"),
+                "Expected the final grant to enable home access");
         auto dirs = folders(updated);
         require(!dirs.isEmpty() && dirs.first().path.startsWith(root + "/"),"Expected an isolated installation path");
         command({"build-export",repo,app,"beta"});
