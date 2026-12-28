@@ -1,0 +1,398 @@
+#include "i18n.h"
+#include "window.h"
+#include "controls.h"
+#include "widgets.h"
+#include <QApplication>
+#include "chrome.h"
+#include <QComboBox>
+#include <QGridLayout>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QSettings>
+
+using namespace Widgets;
+using namespace Store;
+
+void Window::loadVisibleListings() {
+    if (!isVisible()) return;
+    auto request = [this](const App &app) {
+        if (!app.flathub || fetching.contains(app.id) || Design::listings().contains(app.id) ||
+            fetching.size() >= listingWorkers.maxThreadCount()) return;
+        const auto id = app.id;
+        fetching.insert(id);
+        const bool offline = !onlineExtras() || (smoke && !qEnvironmentVariableIsSet("STORE_TEST_LIVE"));
+        async([id,offline] { return Store::loadFlathubListing(id,offline); },
+              [this,id](Store::FlathubListing data) {
+            fetching.remove(id);
+            Design::listings().insert(id,std::move(data));
+            if (selected && selected->flathub && selected->id == id) {
+                if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
+                render();
+            }
+            // Recheck the current viewport instead of queuing rows scrolled out of view.
+            if (!listingDelay.isActive()) loadVisibleListings();
+        }, &listingWorkers);
+    };
+    if (selected) request(*selected);
+    else if (list && model) {
+        const int offset = list->verticalScrollBar()->value();
+        const int last = (offset + list->viewport()->height() - 1) / Design::rowHeight();
+        for (int i = offset / Design::rowHeight(); i <= last && i < model->rowCount(); ++i)
+            request(model->app(i));
+    } else if (section == Filter::Discover && query.trimmed().isEmpty() && ratings) {
+        for (const auto &pick : std::as_const(picks.local)) request(catalog.apps.at(pick.index));
+        for (const auto &pick : std::as_const(picks.top)) request(catalog.apps.at(pick.index));
+        for (const auto &pick : std::as_const(picks.creative)) request(catalog.apps.at(pick.index));
+        for (const auto &pick : std::as_const(picks.work)) request(catalog.apps.at(pick.index));
+        for (const auto &pick : std::as_const(picks.daily)) request(catalog.apps.at(pick.index));
+    }
+}
+
+// A layout does not own its widgets. Retire controls in nested filter
+// and update rows too, so they cannot cover the next page's header.
+static void clearPageLayout(QLayout *layout) {
+    while (auto item = layout->takeAt(0)) {
+        if (auto child = item->layout()) clearPageLayout(child);
+        if (auto widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+}
+
+void Window::render() {
+    changeButton = nullptr;
+    dailyRotation.stop();
+    picks = {};
+    listingDelay.start();
+    scrollArea = nullptr;
+    const bool showTabs = !selected && installedSection(section) && !catalog.apps.isEmpty();
+    if (installedTabs) {
+        layout->removeWidget(installedTabs);
+        installedTabs->setVisible(showTabs);
+    }
+    if (container->isAncestorOf(focusWidget()) &&
+        !(showTabs && installedTabs && installedTabs->isAncestorOf(focusWidget())))
+        container->setFocus();
+    list = nullptr;
+    model = nullptr;
+    clearPageLayout(layout);
+    for (auto &[filter,b] : navigation)
+        b->setChecked(section == filter || (section == Filter::AllApps && filter == Filter::Discover) || (filter == Filter::Installed && installedSection(section)));
+    auto header = Chrome::titleRegion(integrated);
+    header->setObjectName("pageHeader");
+    auto bar = new QHBoxLayout(header);
+    const bool updates = !selected && section == Filter::Updates;
+    bar->setContentsMargins(0,0,updates ? 6 : 0,0);
+    // Keep a 12 px inset above the 32 px action. Center both groups on
+    // the same axis without moving the search field or the sidebar rows.
+    header->setFixedHeight(updates ? 56 : 40);
+    if (integrated) {
+        const int offset = updates ? 8 : 0;
+        auto caption = centralWidget()->findChild<QWidget *>("caption");
+        caption->layout()->setContentsMargins(3,offset,0,0);
+        auto side = centralWidget()->findChild<QVBoxLayout *>("sidebarContent");
+        side->setContentsMargins(9,10-offset,10,12);
+    }
+    layout->addWidget(header);
+    const bool home = section == Filter::Discover && query.trimmed().isEmpty();
+    bar->setSpacing(13);
+    auto history = Controls::arrows(Koi::tr("Back"),Koi::tr("Forward"),!past.isEmpty(),!future.isEmpty(),
+                                    [this] { back(); },[this] { forward(); });
+    history->setObjectName("history");
+    bar->addWidget(history);
+    auto title = label(section == Filter::Discover && !home ? Koi::tr("Search") : titleFor(section),12);
+    bar->addWidget(title);
+    bar->addStretch();
+    if (updates) {
+        const auto pending = catalog.pendingUpdates();
+        if (!pending.isEmpty()) {
+            auto review = button(Koi::tr("Update All…"),"secondary");
+            whenIdle(review);
+            review->setAccessibleName(Koi::tr("Review and select updates"));
+            connect(review,&QPushButton::clicked,this,[this,pending] {
+                if (loading || smoke) return;
+                busy(Koi::tr("Comparing update permissions…"));
+                async([pending] {
+                    auto items = pending;
+                    for (auto &item : items) {
+                        if (item.source == Source::Apt) item.approvedPlan = debianPlan(item);
+                        else reviewFlatpakAccess(item);
+                    }
+                    return items;
+                },[this](QList<App> items) {
+                    busy({});
+                    QList<Job> jobs;
+                    for (const auto &app : reviewUpdates(items)) jobs.emplaceBack(app,Action::Update);
+                    if (!jobs.isEmpty()) enqueue(jobs);
+                });
+            });
+            bar->addWidget(review);
+        }
+        auto check = button(Koi::tr("Check for Updates"),"action");
+        whenIdle(check);
+        check->setAccessibleName(Koi::tr("Check for Updates"));
+        connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
+        bar->addWidget(check);
+    } else if (!selected) {
+        if (section == Filter::Brew && !catalog.brew.isEmpty()) {
+            auto update = button(Koi::tr("Update Homebrew…"),"secondary");
+            whenIdle(update);
+            connect(update,&QPushButton::clicked,this,[this] {
+                if (loading || smoke || !messageDialog(this,Koi::tr("Update Homebrew?"),
+                    Koi::tr("This updates Homebrew itself and its formula catalog. Installed formulae are reviewed separately."),
+                    Koi::tr("Update")) || loading) return;
+                App tool;
+                tool.source = Source::Brew;
+                tool.id = tool.name = "Homebrew";
+                perform(tool,"Update Homebrew",Koi::tr("Updating Homebrew…"),
+                        [brew=catalog.brew] { return run(brew,{"update"},-1); },[this](Result result) {
+                    if (result.ok) reload(false,false,Koi::tr("Homebrew updated. Check for formula updates in Updates."));
+                    else notice(Koi::tr("Homebrew update failed."),result.text);
+                });
+            });
+            bar->addWidget(update);
+        }
+        auto refresh = Controls::headerButton(Controls::HeaderAction::Refresh);
+        whenIdle(refresh);
+        connect(refresh,&QPushButton::clicked,this,[this] { reload(true); });
+        bar->addWidget(refresh);
+    }
+    const bool setup = catalogLoaded && ((section == Filter::Brew &&
+                       (catalog.brew.isEmpty() || std::none_of(catalog.apps.cbegin(),catalog.apps.cend(),
+                        [](const App &app) { return app.source == Source::Brew; }))) ||
+                       (section == Filter::Flatpak && !catalog.flatpaks));
+    if (!selected && ((!catalogLoaded && catalog.apps.isEmpty()) || (catalog.apps.isEmpty() && !home && !setup))) {
+        auto empty = paragraph(loading || catalog.warnings.isEmpty() ? Koi::tr("Reading local catalogs…") : Koi::tr("No catalog is available. Refresh to retry."));
+        empty->setAlignment(Qt::AlignCenter);
+        layout->addWidget(empty,1);
+        return;
+    }
+    if (selected || home || setup) {
+        auto area = new QScrollArea;
+        area->setWidgetResizable(true);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto sheet = new QWidget;
+        sheet->setObjectName("sheet");
+        auto body = new QVBoxLayout(sheet);
+        body->setContentsMargins(0,5,8,22);
+        body->setSpacing(12);
+        if (selected) detail(body,*selected);
+        else if (setup) sourceSetup(body);
+        else discover(body);
+        body->addStretch();
+        area->setWidget(sheet);
+        layout->addWidget(area,1);
+        restoreScroll(area);
+        return;
+    }
+    if (updates) {
+        auto options = row(layout);
+        options->addWidget(paragraph(lastCheck.isValid() ? Koi::tr("Last checked  ·  ") + lastCheck.toString("MMM d, yyyy h:mm AP")
+                                                      : "No complete check yet"),1);
+        auto settings = button(autoMode ? Koi::tr("Automatic Updates…") : Koi::tr("Update Preferences…"),"text");
+        connect(settings,&QPushButton::clicked,this,&Window::updateOptions);
+        options->addWidget(settings);
+        if (restartNeeded) layout->addWidget(paragraph(Koi::tr("Restart your computer to finish applying updates."),false));
+    }
+    if (installedSection(section)) {
+        constexpr std::array filters{Filter::Installed,Filter::System,Filter::Packages};
+        const int current = std::find(filters.begin(),filters.end(),section) - filters.begin();
+        if (!installedTabs) {
+            installedTabs = Controls::tabs({Koi::tr("Apps"),Koi::tr("System Apps"),Koi::tr("All Packages")},
+                                           [this,filters](int i) { navigate(filters[i]); });
+        }
+        Controls::selectTab(installedTabs,current);
+        layout->addWidget(installedTabs,0,Qt::AlignHCenter);
+    }
+    if (section == Filter::AllApps) {
+        auto filters = row(layout);
+        auto picker = Controls::picker();
+        picker->setObjectName("catalogFilter");
+        picker->addItem(Koi::tr("All Apps"));
+        for (const auto &key : Store::collections())
+            picker->addItem(Koi::tr(key.toUtf8().constData()),key);
+        picker->setCurrentIndex(collection.isEmpty() ? 0 : picker->findData(collection));
+        picker->setAccessibleName(Koi::tr("Browse by category or collection"));
+        connect(picker,&QComboBox::activated,this,[this,picker](int i) {
+            rememberPage();
+            order = Store::Order::Default;
+            collection = i ? picker->itemData(i).toString() : QString();
+            scrollPosition = 0;
+            render();
+        });
+        filters->addWidget(picker);
+        if (order == Store::Order::Default && collection == "Popular Apps") filters->addWidget(paragraph(Koi::tr("Ranked by number of ratings")));
+        if (order == Store::Order::Default && collection == "Recently Updated") filters->addWidget(paragraph(Koi::tr("By latest known update")));
+        if (order == Store::Order::Default && collection == "New Releases") filters->addWidget(paragraph(Koi::tr("Published in the last 90 days")));
+        filters->addStretch();
+        auto sort = Controls::picker();
+        sort->setObjectName("sortOrder");
+        sort->setAccessibleName(Koi::tr("Sort apps"));
+        sort->addItems({collection.isEmpty() ? Koi::tr("Qt 6 first") : Koi::tr("Collection order"),Koi::tr("Name A–Z"),Koi::tr("Most ratings"),Koi::tr("Latest release")});
+        sort->setCurrentIndex(int(order));
+        connect(sort,&QComboBox::activated,this,[this](int index) {
+            rememberPage();
+            order = Store::Order(index);
+            scrollPosition = 0;
+            render();
+        });
+        filters->addWidget(sort);
+    }
+    const static Ratings emptyRatings;
+    auto indices = section == Filter::AllApps
+        ? Store::browse(catalog,ratings ? *ratings : emptyRatings,collection,query,QDate::currentDate())
+        : catalog.search(section,query);
+    if (section == Filter::AllApps) orderApps(indices,catalog,ratings ? *ratings : emptyRatings,order);
+    if (!query.trimmed().isEmpty() && (section == Filter::Discover || section == Filter::Debian)) {
+        auto [apps,tools] = catalog.groupResults(indices);
+        if (!apps.isEmpty() && !tools.isEmpty()) {
+            const auto &first = catalog.apps.at(indices.first());
+            const bool exactTool = !first.graphical && !first.id.compare(query.trimmed(),Qt::CaseInsensitive);
+            const int group = searchGroup < 0 ? int(exactTool) : searchGroup;
+            auto tabs = Controls::tabs({Koi::tr("Apps (%1)").arg(apps.size()),
+                                        Koi::tr("Tools and libraries (%1)").arg(tools.size())},[this](int i) {
+                searchGroup = i;
+                scrollPosition = 0;
+                render();
+            });
+            Controls::selectTab(tabs,group);
+            layout->addWidget(tabs,0,Qt::AlignHCenter);
+            indices = group ? std::move(tools) : std::move(apps);
+        }
+    }
+    if (indices.isEmpty()) {
+        auto empty = new QWidget;
+        auto center = new QVBoxLayout(empty);
+        center->addStretch();
+        QString heading = "No matches", info = "Try another name or search in Discover.";
+        if (section == Filter::Brew && query.trimmed().isEmpty()) {
+            heading = Koi::tr("No Homebrew formulae available");
+            info = Koi::tr("Koi found Homebrew but couldn’t load any formulae. Check your internet connection and refresh the catalog.");
+        } else if (section == Filter::Updates) {
+            heading = checked ? "No updates available" : "Check for updates";
+            info = checked ? "Your package managers reported no available updates." :
+                             "Refresh Flatpak, APT, and available Homebrew sources to check installed software.";
+        }
+        center->addWidget(label(heading,17,QFont::DemiBold),0,Qt::AlignCenter);
+        auto msg = paragraph(info);
+        msg->setAlignment(Qt::AlignCenter);
+        center->addWidget(msg);
+        center->addStretch();
+        layout->addWidget(empty,1);
+        return;
+    }
+    const auto count = QLocale().toString(indices.size());
+    const auto sortHint = installedSection(section) ? Koi::tr("  ·  Name A–Z") : QString();
+    layout->addWidget(label(count + (indices.size()==1 ? " result" : " results") + sortHint,12,QFont::Normal,true));
+    list = new QListView;
+    list->setAccessibleName(titleFor(section));
+    model = new Design::Model(list);
+    model->reset(&catalog,std::move(indices));
+    list->setModel(model);
+    Controls::useList(list);
+    list->setUniformItemSizes(true);
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setMouseTracking(true);
+    layout->addWidget(list,1);
+    connect(list,&QListView::clicked,this,[this](QModelIndex i) { if (model) showApp(model->app(i.row())); });
+    new QShortcut(QKeySequence(Qt::Key_Return), list, [this] {
+        if (list && list->currentIndex().isValid()) showApp(model->app(list->currentIndex().row()));
+    },Qt::WidgetShortcut);
+    auto scroll = list->verticalScrollBar();
+    connect(scroll,&QScrollBar::valueChanged,&listingDelay,qOverload<>(&QTimer::start));
+    connect(scroll,&QScrollBar::rangeChanged,&listingDelay,qOverload<>(&QTimer::start));
+    restoreScroll(list);
+}
+
+void Window::requestRatings(bool refresh) {
+    if (loadingRatings || !isVisible()) return;
+    loadingRatings = true;
+    async([refresh,offline=smoke || !onlineExtras()] { return Store::loadRatings(refresh,offline); },
+          [this](Store::Ratings data) {
+        loadingRatings = false;
+        if (!data.isEmpty() || !ratings) ratings = std::move(data);
+        if (selected && !selected->componentId().isEmpty() && !inspecting) {
+            if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
+            render();
+        } else if (!selected && ((section == Filter::Discover && query.trimmed().isEmpty()) ||
+            (section == Filter::AllApps && (collection == "Popular Apps" || order == Store::Order::Ratings)))) {
+            if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
+            render();
+        }
+    });
+}
+
+void Window::discover(QVBoxLayout *body) {
+    using Store::DiscoverPicks;
+    const auto now = QDateTime::currentDateTime();
+    dailyRotation.start(now.msecsTo(now.date().addDays(1).startOfDay()));
+    if (!ratings) requestRatings(false);
+    static const Ratings empty;
+    picks = Store::discoverApps(catalog,ratings ? *ratings : empty,now.date());
+    sourceSuggestions(body);
+    auto browseRow = row(body,8);
+    auto categories = Controls::picker();
+    categories->setObjectName("categories");
+    categories->setAccessibleName(Koi::tr("Browse apps"));
+    categories->addItem(Koi::tr("Browse Categories"));
+    for (const auto &key : Store::collections().mid(4))
+        categories->addItem(Koi::tr(key.toUtf8().constData()),key);
+    connect(categories,&QComboBox::activated,this,[this,categories](int i) {
+        if (i) navigate(Filter::AllApps,categories->itemData(i).toString());
+    });
+    browseRow->addWidget(categories);
+    browseRow->addStretch();
+    auto featured = new QGridLayout;
+    featured->setSpacing(8);
+    panel(body)->addLayout(featured);
+    const QStringList captions{Koi::tr("Apps for this desktop"),Koi::tr("Most community ratings"),
+                               Koi::tr("Latest known updates"),Koi::tr("Releases in the last 90 days")};
+    const auto names = Store::collections();
+    for (int i = 0; i < 4; ++i) {
+        const auto title = names.at(i);
+        auto choice = Controls::collectionRow(Koi::tr(title.toUtf8().constData()),captions.at(i),i);
+        connect(choice,&QPushButton::clicked,this,[this,title] { navigate(Filter::AllApps,title); });
+        featured->addWidget(choice,i/2,i%2);
+    }
+    if (picks.local.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty() &&
+        picks.creative.isEmpty() && picks.work.isEmpty())
+        body->addWidget(paragraph(Koi::tr("No apps to display yet. Check Software Sources or refresh the catalog.")));
+    auto collection = [&](const QString &title, int votesNeeded, const QList<Store::RatedApp> &apps) {
+        if (apps.isEmpty()) return;
+        auto heading = row(body);
+        auto sectionTitle = label(title,14,QFont::DemiBold);
+        sectionTitle->setObjectName("collectionTitle");
+        heading->addWidget(sectionTitle);
+        heading->addStretch();
+        const auto criteria = !votesNeeded ? Koi::tr("A daily selection from available categories") : QString("%1+ ratings  ·  %2+ stars").arg(votesNeeded).arg(DiscoverPicks::minStars,0,'f',1);
+        sectionTitle->setToolTip(criteria);
+        sectionTitle->setAccessibleDescription(criteria);
+        auto group = panel(body);
+        group->setSpacing(0);
+        group->setContentsMargins(0,0,0,0);
+        for (const auto &[index,rating] : apps) {
+            const auto &app = catalog.apps.at(index);
+            const auto score = !votesNeeded ? app.provider() : QString("★ %1").arg(rating.average,0,'f',2);
+            const auto votes = !votesNeeded ? (app.installed ? Koi::tr("Installed") : app.toolkitEstimate()) : QLocale().toString(rating.count) + " ratings";
+            if (group->count()) group->addWidget(rule());
+            auto entry = Controls::ratedAppRow(app,score,votes,devicePixelRatioF());
+            connect(entry,&QPushButton::clicked,this,[this,app] {
+                const auto i = catalog.find(app.key());
+                if (i >= 0) showApp(catalog.apps.at(catalog.preferred(i)));
+            });
+            group->addWidget(entry);
+        }
+    };
+    collection(Koi::tr("Explore the Catalog"),0,picks.local);
+    collection(Koi::tr("Top-Rated Qt 6 Apps"),DiscoverPicks::topVotes,picks.top);
+    collection(Koi::tr("Create and Edit"),DiscoverPicks::dailyVotes,picks.creative);
+    collection(Koi::tr("Work and Learn"),DiscoverPicks::dailyVotes,picks.work);
+    collection(Koi::tr("Today’s Qt 6 Picks"),DiscoverPicks::dailyVotes,picks.daily);
+    auto all = button(Koi::tr("Show All Apps"));
+    all->setObjectName("showAllApps");
+    connect(all,&QPushButton::clicked,this,[this] { navigate(Filter::AllApps); });
+    browseRow->addWidget(all);
+}

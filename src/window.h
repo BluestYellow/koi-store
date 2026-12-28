@@ -46,6 +46,9 @@ private:
         });
     }
     void build();
+    static QString titleFor(Filter section);
+    static bool installedSection(Filter section);
+    static QString description(const App &app);
     void navigate(Filter next, const QString &topic = {});
     struct Page {
         Filter section;

@@ -23,9 +23,11 @@ target_link_libraries(store PRIVATE ${FLATPAK_LIBRARY})
 target_link_libraries(store PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::Network PkgConfig::DESKTOP)
 target_compile_definitions(store PUBLIC QT_NO_KEYWORDS)
 target_include_directories(store PUBLIC src)
-add_executable(koi-store src/main.cpp src/about.cpp src/controls.cpp src/pickers.cpp src/glass.cpp src/content.cpp src/chrome.cpp src/window.h src/window.cpp src/activity.cpp src/sourcesdialog.cpp src/monitor.cpp src/installdialog.cpp src/previewpage.cpp src/design.cpp assets/resources.qrc)
+add_executable(koi-store src/main.cpp src/about.cpp src/controls.cpp src/pickers.cpp src/glass.cpp src/content.cpp src/chrome.cpp src/window.h src/window.cpp
+    src/widgets.cpp src/navigation.cpp src/catalogpage.cpp src/details.cpp src/status.cpp src/operations.cpp
+    tests/desktop.cpp src/activity.cpp src/sourcesdialog.cpp src/monitor.cpp src/installdialog.cpp src/previewpage.cpp src/design.cpp assets/resources.qrc)
 target_link_libraries(koi-store PRIVATE store Qt6::Widgets Qt6::DBus)
-set_source_files_properties(src/main.cpp src/window.cpp PROPERTIES COMPILE_DEFINITIONS STORE_VERSION="${PROJECT_VERSION}")
+set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS STORE_VERSION="${PROJECT_VERSION}")
 set(KOI_TRANSLATIONS "" CACHE STRING "Compiled koi-store_<locale>.qm files to embed")
 if(KOI_TRANSLATIONS)
     foreach(catalog IN LISTS KOI_TRANSLATIONS)
