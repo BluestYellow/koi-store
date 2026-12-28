@@ -56,22 +56,12 @@ public:
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
         case QEvent::MouseButtonRelease: {
-            auto mouse = static_cast<QMouseEvent *>(event);
-            window.pointerMove({mouse->position().x(),mouse->position().y()});
-            if (mouse->button() == Qt::LeftButton)
-                window.pointerButton(ui::MouseButton::Left,event->type() != QEvent::MouseButtonRelease);
+            forwardPointer(window,*static_cast<QMouseEvent *>(event));
             return true;
         }
         case QEvent::Wheel: {
             if (!scrollable) return false;
-            auto wheel = static_cast<QWheelEvent *>(event);
-            ui::ScrollEvent motion;
-            motion.precise = !wheel->pixelDelta().isNull() || wheel->phase() != Qt::NoScrollPhase;
-            motion.deltaY = motion.precise ? -wheel->pixelDelta().y() : -wheel->angleDelta().y()/3.0;
-            motion.value120Y = motion.precise ? 0 : -wheel->angleDelta().y();
-            motion.stop = wheel->phase() == Qt::ScrollEnd;
-            motion.time = wheel->timestamp();
-            window.scroll(motion);
+            window.scroll(scrollEvent(*static_cast<QWheelEvent *>(event)));
             return true;
         }
         case QEvent::KeyPress: {
@@ -135,11 +125,16 @@ protected:
     }
 };
 
-void attachEntry(QPushButton *host, std::unique_ptr<Entry> entry, bool highlightChecked = true) {
+void attachEntry(QPushButton *host, std::unique_ptr<Entry> entry, bool highlightChecked = true, ui::Label *caption = nullptr) {
     auto row = entry.get();
     auto surface = new Surface(host,std::move(entry),0,false);
     surface->bind(host,row);
-    surface->prepare = [host,row,highlightChecked] {
+    surface->prepare = [host,row,highlightChecked,caption,current=host->text()]() mutable {
+        if (caption && current != host->text()) {
+            current = host->text();
+            caption->setText(current.toStdString());
+            host->setAccessibleName(current);
+        }
         row->state((highlightChecked && host->isChecked()) || host->isDown(),host->underMouse(),host->hasFocus());
     };
     host->setAttribute(Qt::WA_Hover);
@@ -418,8 +413,9 @@ QPushButton *sidebar(const QString &title, const QString &icon) {
     else if (icon == "debian") entry->addChild<SidebarIcon>(red,"","package-x-generic-symbolic");
     else if (icon == "brew") entry->addChild<SidebarIcon>(orange,"","utilities-terminal");
     else entry->addChild<SidebarIcon>(grey,"","folder");
-    entry->addChild<ui::Label>(title.toStdString())->setLayoutHints({.fillWidth=true,.margins={}});
-    attachEntry(b,std::move(entry));
+    auto caption = entry->addChild<ui::Label>(title.toStdString());
+    caption->setLayoutHints({.fillWidth=true,.margins={}});
+    attachEntry(b,std::move(entry),true,caption);
 #else
     b->setIcon(b->style()->standardIcon(icon == "open" ? QStyle::SP_DirOpenIcon :
                                       icon == "about" ? QStyle::SP_MessageBoxInformation : QStyle::SP_FileIcon));

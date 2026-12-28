@@ -252,7 +252,10 @@ QLineEdit *search(QVBoxLayout *layout, const QString &query) {
     box->setFocusProxy(edit);
     row->setSpacing(0);
     row->setContentsMargins(34,3,6,3);
-    auto control = std::make_unique<ui::SearchField>();
+    // Exactly one placeholder is drawn, with the same contrast as secondary labels.
+    auto control = std::make_unique<ui::SearchField>(edit->placeholderText().toStdString());
+    edit->setPlaceholderText({});
+    control->setPlaceholderColor(ui::ColorId::DisabledText);
     auto field = control.get();
     if (ui::Theme::current().darkMode) field->setFill(ui::ColorId::AlternateBackground);
     // Leave editing, the caret, selection and input methods to QLineEdit.

@@ -1,5 +1,6 @@
 #include "i18n.h"
 #include "window.h"
+#include "surface.h"
 #include "chrome.h"
 #include "removal.h"
 #include "controls.h"
@@ -399,6 +400,14 @@ void Window::verifyUi() {
 #endif
     };
     verifyContrast();
+#ifdef STORE_CUTEFISH_CONTROLS
+    const QWheelEvent wheel({}, {}, {}, QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+    const auto motion = Controls::scrollEvent(wheel);
+    UI_CHECK(!motion.precise && motion.value120Y == -120 && motion.deltaY == -40);
+    const QWheelEvent touch({}, {}, QPoint(0,8),{},Qt::NoButton,Qt::NoModifier,Qt::ScrollEnd,false);
+    const auto precise = Controls::scrollEvent(touch);
+    UI_CHECK(precise.precise && precise.stop && precise.deltaY == -8);
+#endif
     const auto unavailable = catalog.incomplete;
     catalog.incomplete = {Source::Apt,Source::Brew};
     catalogWarning({},true);

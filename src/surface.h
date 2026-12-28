@@ -3,6 +3,7 @@
 #ifdef STORE_CUTEFISH_CONTROLS
 #include <QLabel>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
@@ -13,6 +14,29 @@
 
 namespace Controls {
 namespace ui = cutefish::ui;
+
+// The embedded API owns this buffer until its next render. Paint synchronously.
+inline void drawBuffer(QPainter &painter, const QRect &target, const auto &pixels) {
+    if (!pixels.pixels || pixels.width <= 0 || pixels.height <= 0) return;
+    const QImage image(pixels.pixels,pixels.width,pixels.height,pixels.stride,QImage::Format_RGBA8888_Premultiplied);
+    painter.drawImage(target,image);
+}
+
+inline ui::ScrollEvent scrollEvent(const QWheelEvent &event) {
+    ui::ScrollEvent motion;
+    motion.precise = !event.pixelDelta().isNull() || event.phase() != Qt::NoScrollPhase;
+    motion.deltaY = motion.precise ? -event.pixelDelta().y() : -event.angleDelta().y()/3.0;
+    motion.value120Y = motion.precise ? 0 : -event.angleDelta().y();
+    motion.stop = event.phase() == Qt::ScrollEnd;
+    motion.time = event.timestamp();
+    return motion;
+}
+
+inline void forwardPointer(ui::EmbeddedWindow &window,const QMouseEvent &event) {
+    window.pointerMove({event.position().x(),event.position().y()});
+    if (event.button() == Qt::LeftButton)
+        window.pointerButton(ui::MouseButton::Left,event.type() != QEvent::MouseButtonRelease);
+}
 
 // Qt owns input, focus, accessibility and the application event loop. The same
 // views as the desktop paint into a transparent buffer at the output scale.
@@ -95,17 +119,13 @@ public:
                 window.updateLayout();
                 prepare();
             }
-            const auto &pixels = window.render();
-            QImage image(pixels.pixels,pixels.width,pixels.height,pixels.stride,QImage::Format_RGBA8888_Premultiplied);
-            QPainter(host).drawImage(host->rect(),image);
+            QPainter painter(host);
+            drawBuffer(painter,host->rect(),window.render());
             return true;
         }
         if (scroll && (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonPress ||
                        event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseButtonDblClick)) {
-            auto mouse = static_cast<QMouseEvent *>(event);
-            window.pointerMove({mouse->position().x(),mouse->position().y()});
-            if (mouse->button() == Qt::LeftButton)
-                window.pointerButton(ui::MouseButton::Left,event->type() != QEvent::MouseButtonRelease);
+            forwardPointer(window,*static_cast<QMouseEvent *>(event));
             return true;
         }
         switch (event->type()) {

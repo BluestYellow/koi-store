@@ -100,34 +100,25 @@ protected:
             painter.setBrush(QColor::fromRgba(ui::color(ui::ColorId::SecondBackground).argb()));
             painter.drawRoundedRect(QRectF(body.x,body.y,body.width,body.height),radius,radius);
         }
-        QImage image(pixels.pixels,pixels.width,pixels.height,pixels.stride,QImage::Format_RGBA8888_Premultiplied);
-        painter.drawImage(rect(),image);
+        drawBuffer(painter,rect(),pixels);
     }
     void enterEvent(QEnterEvent *event) override {
         if (popup) popup->pointerEnter({event->position().x(),event->position().y()});
     }
     void leaveEvent(QEvent *) override { if (popup) popup->pointerLeave(); }
     void mouseMoveEvent(QMouseEvent *event) override {
-        if (popup) popup->pointerMove({event->position().x(),event->position().y()});
+        if (popup) forwardPointer(*popup,*event);
     }
     void mousePressEvent(QMouseEvent *event) override {
         if (!rect().contains(event->pos())) { close(); return; }
-        mouseMoveEvent(event);
-        if (popup && event->button() == Qt::LeftButton) popup->pointerButton(ui::MouseButton::Left,true);
+        if (popup) forwardPointer(*popup,*event);
     }
     void mouseReleaseEvent(QMouseEvent *event) override {
-        mouseMoveEvent(event);
-        if (popup && event->button() == Qt::LeftButton) popup->pointerButton(ui::MouseButton::Left,false);
+        if (popup) forwardPointer(*popup,*event);
     }
     void wheelEvent(QWheelEvent *event) override {
         if (!popup) return;
-        ui::ScrollEvent motion;
-        motion.precise = !event->pixelDelta().isNull() || event->phase() != Qt::NoScrollPhase;
-        motion.deltaY = motion.precise ? -event->pixelDelta().y() : -event->angleDelta().y()/3.0;
-        motion.value120Y = motion.precise ? 0 : -event->angleDelta().y();
-        motion.stop = event->phase() == Qt::ScrollEnd;
-        motion.time = event->timestamp();
-        popup->scroll(motion);
+        popup->scroll(scrollEvent(*event));
     }
     bool event(QEvent *event) override {
         if (popup && event->type() == QEvent::ShortcutOverride) {
