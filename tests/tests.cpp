@@ -126,7 +126,10 @@ static void verifyPreviews() {
         CHECK(suite.apps[first].updateId() == suite.apps[second].updateId());
     }
     {
-        auto read = [](Catalog &part) { part.apps.append(App{}); };
+        auto read = [](Catalog &part) {
+            part.apps.append(App{});
+            part.confirmedUpdates = {Source::Flatpak,Source::Apt,Source::Brew};
+        };
         QList<int> sizes;
         auto all = readSources(read,read,read,[&](Catalog partial) {
             CHECK(partial.indexedSize == partial.apps.size());
@@ -593,6 +596,7 @@ static void verifyUpdates() {
     Catalog schedule;
     trusted.unchangedAccess = true;
     schedule.apps = {trusted};
+    schedule.confirmedUpdates.insert(Source::Flatpak);
     CHECK(scheduleUpdates(schedule,true,false).automatic.isEmpty());
     schedule.apps.first().accessChanges.verified = true;
     CHECK(scheduleUpdates(schedule,true,false).automatic.size() == 1);
@@ -662,14 +666,45 @@ static void verifyUpdates() {
     previous.apps = {runtime,app,launcher,second};
     CHECK(previous.pendingUpdates().size() == 3);
     CHECK(updateSize(previous.pendingUpdates()).contains("1 unknown"));
+    Catalog offline;
+    offline.incomplete = {Source::Flatpak,Source::Apt};
+    offline.prepareIndex();
+    offline.retainUpdates(previous,true,{},{});
+    CHECK(offline.pendingUpdates().size() == 3);
+    CHECK(offline.search(Filter::Updates,{}).size() == 3);
+    CHECK(offline.search(Filter::Installed,{}).isEmpty() && offline.search(Filter::Packages,{}).isEmpty());
+    CHECK(offline.search(Filter::Discover,"sample").isEmpty());
+    CHECK(scheduleUpdates(offline,true,false).manual == 0);
+    Catalog again;
+    again.incomplete = offline.incomplete;
+    again.retainUpdates(offline,true,{},{launcher.updateId()});
+    CHECK(again.pendingUpdates().size() == 2);
+    Catalog recovered;
+    recovered.confirmedUpdates = {Source::Flatpak,Source::Apt};
+    recovered.retainUpdates(again,true,{},{});
+    CHECK(recovered.pendingUpdates().isEmpty());
     Catalog fresh = previous;
     fresh.apps[0].next.clear();
     fresh.apps[1].next.clear();
     fresh.retainUpdates(previous,false,{},{app.updateId()});
     CHECK(fresh.apps[0].next == "2" && fresh.apps[1].next.isEmpty());
     fresh.apps[0].next.clear();
+    fresh.confirmedUpdates.insert(Source::Flatpak);
     fresh.retainUpdates(previous,true,Source::Flatpak,{});
     CHECK(fresh.apps[0].next.isEmpty());
+    Catalog failed;
+    failed.incomplete.insert(Source::Flatpak);
+    failed.apps = {app};
+    failed.apps.first().next.clear();
+    failed.retainUpdates(previous,true,{},{});
+    Catalog unrelated;
+    unrelated.apps = {app};
+    unrelated.apps.first().next.clear();
+    unrelated.retainUpdates(failed,true,Source::Brew,{});
+    CHECK(!unrelated.checkedSource(Source::Flatpak));
+    CHECK(unrelated.incomplete.isEmpty() && unrelated.pendingUpdates().size() == 1);
+    CHECK(scheduleUpdates(unrelated,true,false).manual == 0);
+    CHECK(!Catalog{}.checkedSource(Source::Brew));
     Catalog partial = previous;
     partial.incomplete = {Source::Flatpak,Source::Apt};
     for (auto &item : partial.apps) item.next.clear();
@@ -1030,11 +1065,42 @@ esac
         Catalog check;
         check.apps << candidate;
         checkAutomaticAccess(check);
+        check.confirmedUpdates.insert(Source::Flatpak);
         CHECK(scheduleUpdates(check,true,false).automatic.isEmpty());
         CHECK(!check.apps.first().accessChanges.verified);
         CHECK(check.apps.first().revision.isEmpty());
     }
     qunsetenv("KOI_TEST_MANIFEST");
+    put(home + "/flatpak",R"sh(#!/bin/sh
+case "$*" in
+ list*--app*) printf 'app/org.example.Player/x86_64/stable\tPlayer\tSample\t1.0\t\tfixture\n' ;;
+ list*--runtime*) exit 0 ;;
+ remotes*) printf 'fixture\thttps://example.org/repo\t\n' ;;
+ remote-ls*--updates*) printf '%s\n' "$KOI_UPDATE_LIST" ;;
+ remote-ls*) echo cached ;;
+ *) exit 1 ;;
+esac
+)sh");
+    auto listed = [](const QByteArray &reply) {
+        qputenv("KOI_UPDATE_LIST",reply);
+        auto empty = [](Catalog &) {};
+        return readSources([](Catalog &c) { addFlatpaks(c,false,true,{"user"}); },empty,empty);
+    };
+    const QByteArray valid = "app/org.example.Player/x86_64/stable\tfixture\t2.0\t1 MB\tabcd01237890";
+    auto baseline = listed(valid);
+    CHECK(baseline.checkedSource(Source::Flatpak) && baseline.pendingUpdates().size() == 1);
+    for (const auto &reply : QList<QByteArray>{
+            "bad-ref\tfixture\t2.0\t1 MB\tabcd01237890", valid.left(valid.size()-12) + "invalid",
+            valid + "\textra", valid + "\n" + valid, valid + "\ntruncated",
+            QByteArray(valid).replace("fixture","different")}) {
+        auto broken = listed(reply);
+        CHECK(!broken.checkedSource(Source::Flatpak) && !broken.warnings.isEmpty());
+        CHECK(broken.pendingUpdates().isEmpty());
+        broken.retainUpdates(baseline,true,{},{});
+        CHECK(broken.pendingUpdates().size() == 1 && broken.pendingUpdates().first().next == "2.0");
+    }
+    CHECK(listed("").checkedSource(Source::Flatpak));
+    qunsetenv("KOI_UPDATE_LIST");
     CHECK(qputenv("PATH",pathBefore));
     const auto malformed = home + "/bad-brew";
     put(malformed,R"sh(#!/bin/sh
@@ -1046,7 +1112,11 @@ case "$1" in
 esac
 )sh");
     CHECK(QFile::setPermissions(malformed,QFile::ReadOwner | QFile::ExeOwner));
-    for (auto reply : {"invalid","{}",R"({"formulae":[{"name":"fish"}]})",R"({"formulae":[null]})"}) {
+    for (auto reply : {"invalid","{}",R"({"formulae":[{"name":"fish"}]})",R"({"formulae":[null]})",
+                       R"({"formulae":[{"name":"fish","current_version":"1.0"}]})",
+                       R"({"formulae":[{"name":"fish","current_version":"1.2","installed_versions":["0.9"]}]})",
+                       R"({"formulae":[{"name":"fish","current_version":"1.2"},{"name":"fish","current_version":"1.3"}]})",
+                       R"({"formulae":[{"name":"fish","current_version":"1.2"},{}]})"}) {
         qputenv("KOI_BAD_REPLY",reply);
         auto empty = [](Catalog &) {};
         auto result = readSources(empty,empty,[&](Catalog &c) { addBrew(c,true,malformed); });
@@ -1056,7 +1126,10 @@ esac
     qunsetenv("KOI_BAD_REPLY");
     Catalog catalog;
     addBrew(catalog, true, fake);
-    CHECK(catalog.brew == fake && catalog.warnings.isEmpty());
+    CHECK(catalog.brew == fake && catalog.warnings.isEmpty() && catalog.checkedSource(Source::Brew));
+    Catalog inventory;
+    addBrew(inventory,false,fake);
+    CHECK(!inventory.checkedSource(Source::Brew) && inventory.incomplete.isEmpty());
     CHECK(!run(fake,{"update"},-1).ok);
     CHECK(catalog.apps.size() == 2 && catalog.search(Filter::Updates, {}).size() == 1);
     const auto tool = catalog.apps.at(catalog.search(Filter::Brew,"new-tool").first());

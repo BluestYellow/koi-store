@@ -74,7 +74,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
             if (app.accessChanges.text.isEmpty())
                 rows->addWidget(paragraph(Koi::tr("Could not verify permissions. Refresh this source.")));
         }
-        if (!catalog.checkedSource(app.source)) {
+        if (app.lastKnownOnly || !catalog.checkedSource(app.source)) {
             choice->setEnabled(false);
             rows->addWidget(paragraph(Koi::tr("Last known update. Check this source again before installing.")));
         }

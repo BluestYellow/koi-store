@@ -37,8 +37,11 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
             render();
         },Qt::QueuedConnection);
     };
-    async([refresh,updates,scope,automatic,mode=autoMode,progress] {
+    Catalog previous;
+    if (!startup) previous.apps = catalog.pendingUpdates();
+    async([refresh,updates,scope,automatic,mode=autoMode,progress,previous,completed=completedUpdates] {
         auto data = Store::load(refresh,updates,scope,automatic,progress);
+        if (!previous.apps.isEmpty()) data.retainUpdates(previous,updates,scope,completed);
         if (automatic && mode == 2 && data.checkedSource(Source::Flatpak)) checkAutomaticAccess(data);
         return data;
     },[this,updates,completion,checking,scope,automatic,serial,startup](Store::Catalog data) {
@@ -48,10 +51,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         if (resultView) static_cast<Design::Model *>(resultView->model())->reset(nullptr,{});
         const bool recheckBrew = catalogLoaded && section == Filter::Brew && catalog.brew.isEmpty();
         catalogLoaded = true;
-        if (!startup) {
-            data.retainUpdates(catalog,updates,scope,completedUpdates);
-            completedUpdates.clear();
-        }
+        if (!startup) completedUpdates.clear();
         catalog = std::move(data);
         if (!smoke) catalog.preferredChannel = QSettings().value("preferredChannel").toString();
         if (updates && !scope) {

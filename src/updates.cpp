@@ -57,7 +57,7 @@ QString App::updateCategory() const {
 }
 
 bool automaticCandidate(const App &app) {
-    return app.installed && !app.next.isEmpty() && app.source == Source::Flatpak && !app.isRuntime &&
+    return !app.lastKnownOnly && app.installed && !app.next.isEmpty() && app.source == Source::Flatpak && !app.isRuntime &&
         app.scope == "user" && app.flathub && validId(app.origin) && app.ref.endsWith("/stable") &&
         !flatpakArgs(app,Action::Update).isEmpty();
 }
@@ -131,9 +131,13 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
         pending.insert(app.updateId(),app);
     }
     if (pending.isEmpty()) return;
+    QSet<QString> observed;
     for (auto &app : apps) {
-        if (!app.installed || !app.next.isEmpty()) continue;
-        auto old = pending.constFind(app.updateId());
+        if (!app.installed) continue;
+        const auto key = app.updateId();
+        observed.insert(key);
+        if (!app.next.isEmpty()) continue;
+        auto old = pending.constFind(key);
         if (old != pending.cend() && app.version == old->version) {
             app.next = old->next;
             app.catalogCommit = old->catalogCommit;
@@ -141,6 +145,20 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
             app.securityArchive = old->securityArchive;
         }
     }
+    // Preserve a display-only record when a failed reader lost the entire
+    // installation. A later complete inventory can retire it normally.
+    const bool indexed = indexedSize == apps.size();
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+        if (observed.contains(it.key()) || !incomplete.contains(it->source)) continue;
+        auto missing = it.value();
+        missing.lastKnownOnly = true;
+        missing.approvedPlan = {};
+        missing.revision.clear();
+        missing.unchangedAccess = false;
+        missing.accessChanges = {};
+        apps.append(std::move(missing));
+    }
+    if (indexed && indexedSize != apps.size()) return prepareIndex();
     inventories.remove(Filter::Updates);
     if (indexedSize == apps.size()) inventories.insert(Filter::Updates,search(Filter::Updates,{}));
 }

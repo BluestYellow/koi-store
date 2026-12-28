@@ -48,6 +48,7 @@ void Catalog::prepareIndex() {
     byKey.reserve(apps.size());
     for (int i = 0; i < apps.size(); ++i) {
         const auto &app = apps.at(i);
+        if (app.lastKnownOnly) continue;
         byKey.insert(app.key(),i);
         const auto id = app.componentId();
         if (!id.isEmpty()) components[id].append(i);
@@ -191,6 +192,7 @@ QList<int> Catalog::search(Filter filter, QString query) const {
     QSet<QString> seenUpdates;
     for (int i = 0; i < apps.size(); ++i) {
         const auto &a = apps[i];
+        if (a.lastKnownOnly && filter != Filter::Updates) continue;
         if (a.isRuntime && filter != Filter::Updates && filter != Filter::Packages) continue;
         if (filter == Filter::Updates && !a.next.isEmpty()) {
             if (seenUpdates.contains(a.updateId())) continue;
@@ -268,7 +270,7 @@ QList<int> Catalog::groupComponents(const QList<int> &matches, const QString &re
 int Catalog::find(const QString &key) const {
     if (indexedSize == apps.size()) return byKey.value(key,-1);
     for (int i = 0; i < apps.size(); ++i)
-        if (apps[i].key() == key) return i;
+        if (!apps[i].lastKnownOnly && apps[i].key() == key) return i;
     return -1;
 }
 
@@ -376,6 +378,33 @@ static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QStr
     }
 }
 
+// Validate the whole reply for a scope before publishing any revision.
+static bool applyFlatpakUpdates(Catalog &catalog, const QString &scope, const QString &reply) {
+    static const QRegularExpression commit(R"(\A(?:[0-9a-f]{12}|[0-9a-f]{64})\z)");
+    QHash<QString,int> installed;
+    for (int i = 0; i < catalog.apps.size(); ++i) {
+        const auto &app = catalog.apps.at(i);
+        if (app.installed && app.scope == scope) installed.insert(app.flatpakRef(),i);
+    }
+    QHash<int,QStringList> rows;
+    for (const auto &line : reply.split('\n',Qt::SkipEmptyParts)) {
+        const auto fields = line.split('\t');
+        const int index = installed.value(fields.first(),-1);
+        if (fields.size() != 5 || index < 0 || rows.contains(index) || !validId(fields[1]) ||
+            catalog.apps.at(index).origin != fields[1] || !commit.match(fields[4]).hasMatch() ||
+            line.contains(QChar::Null) || line.contains(QChar::ReplacementCharacter)) return false;
+        rows.insert(index,fields);
+    }
+    for (const auto &[index,fields] : std::as_const(rows).asKeyValueRange()) {
+        auto &app = catalog.apps[index];
+        app.catalogCommit = fields[4];
+        app.next = fields[2].trimmed();
+        if (app.next.isEmpty() || app.next == app.version) app.next = "Revision " + app.catalogCommit;
+        app.updateBytes = downloadBytes(fields[3]);
+    }
+    return true;
+}
+
 void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStringList &scopes) {
     if (QStandardPaths::findExecutable("flatpak").isEmpty()) {
         catalog.flatpakState = FlatpakState::Missing;
@@ -439,23 +468,11 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         auto updates = run("flatpak", {"remote-ls", flag, "--updates","--all",
                                       "--columns=ref,origin,version,download-size,commit"}, 60000);
         if (!updates.ok) catalog.warnings << "Flatpak updates — " + updates.text;
-        else for (const auto &line : updates.text.split('\n', Qt::SkipEmptyParts)) {
-            auto f = line.split('\t');
-            if (f.size() < 5 || f[0].isEmpty() || !validId(f[1]) || f[4].trimmed().isEmpty()) {
-                if (!catalog.warnings.contains(Koi::tr("Flatpak returned an incomplete update list.")))
-                    catalog.warnings << Koi::tr("Flatpak returned an incomplete update list.");
-                continue;
-            }
-            for (auto &app : catalog.apps) {
-                if (!app.installed || app.scope != scope || app.origin != f[1] || app.flatpakRef() != f[0]) continue;
-                app.next = f.value(2);
-                app.catalogCommit = f.value(4).trimmed();
-                if (app.next.isEmpty() || app.next == app.version)
-                    app.next = ("Revision " + f.value(4)).trimmed();
-                app.updateBytes = downloadBytes(f.value(3));
-            }
-        }
+        else if (!applyFlatpakUpdates(catalog,scope,updates.text))
+            catalog.warnings << Koi::tr("Flatpak returned an incomplete update list.");
     }
+    if (checkUpdates && !scopes.isEmpty() && catalog.warnings.isEmpty())
+        catalog.confirmedUpdates.insert(Source::Flatpak);
     catalog.flatpakState = configured ? FlatpakState::Configured :
                            failed ? FlatpakState::Unavailable :
                            disabled ? FlatpakState::Disabled : FlatpakState::NoSources;
@@ -491,21 +508,31 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
         auto updates = run(catalog.brew, {"outdated", "--formula", "--json=v2"}, 60000);
         if (!updates.ok) catalog.warnings << "Homebrew — " + updates.text;
         else {
-            auto entries = QJsonDocument::fromJson(updates.text.toUtf8()).object().value("formulae");
+            const auto entries = QJsonDocument::fromJson(updates.text.toUtf8()).object().value("formulae");
             if (!entries.isArray()) catalog.warnings << Koi::tr("Homebrew returned an invalid update list.");
-            for (auto entry : entries.toArray()) {
-                auto item = entry.toObject();
+            for (const auto &entry : entries.toArray()) {
+                const auto item = entry.toObject();
                 const auto name = item["name"].toString();
-                const auto version = item["current_version"].toString().trimmed();
-                if (!validId(name) || version.isEmpty() || version.contains('\n') || !versions.contains(name)) {
-                    if (!catalog.warnings.contains(Koi::tr("Homebrew returned an invalid update list.")))
-                        catalog.warnings << Koi::tr("Homebrew returned an invalid update list.");
-                    continue;
+                const auto version = item["current_version"].toString();
+                auto local = versions.value(name).split(' ',Qt::SkipEmptyParts);
+                const auto reported = item.value("installed_versions");
+                QStringList expected;
+                for (const auto &value : reported.toArray()) expected.append(value.toString());
+                local.sort();
+                expected.sort();
+                static const QRegularExpression invalid(R"([\s\x00-\x1f\x7f\x{fffd}])");
+                if (!validId(name) || version.isEmpty() || invalid.match(version).hasMatch() ||
+                    outdated.contains(name) || local.isEmpty() || local.contains(version) ||
+                    (!reported.isUndefined() && expected != local)) {
+                    catalog.warnings << Koi::tr("Homebrew returned an invalid update list.");
+                    outdated.clear();
+                    break;
                 }
                 outdated.insert(name,version);
             }
         }
     }
+    if (checkUpdates && catalog.warnings.isEmpty()) catalog.confirmedUpdates.insert(Source::Brew);
     // One bulk lookup for search and list rows. Only the inventory above
     // decides which names can become transaction targets.
     if (!ids.isEmpty()) {
@@ -551,8 +578,9 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
                 catalog.flatpaks = result.flatpaks;
                 catalog.flatpakState = result.flatpakState;
             } else if (job == &brew) catalog.brew = result.brew;
-            if (!result.warnings.isEmpty())
-                catalog.incomplete.insert(job == &fp ? Source::Flatpak : job == &apt ? Source::Apt : Source::Brew);
+            const auto source = job == &fp ? Source::Flatpak : job == &apt ? Source::Apt : Source::Brew;
+            if (!result.warnings.isEmpty()) catalog.incomplete.insert(source);
+            else if (result.checkedSource(source)) catalog.confirmedUpdates.insert(source);
             catalog.warnings += result.warnings;
             const bool publish = --pending && progress && !result.apps.isEmpty();
             catalog.apps += std::move(result.apps);

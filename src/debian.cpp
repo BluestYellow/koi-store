@@ -321,6 +321,8 @@ void addDebian(Catalog &catalog) {
     Index launchers;
     metadata(catalog,packages,launchers);
     desktops(catalog,packages,launchers);
+    // The APT policy pass always compares installed and candidate versions.
+    if (catalog.warnings.isEmpty()) catalog.confirmedUpdates.insert(Source::Apt);
 }
 
 bool App::matchesArchive() const {

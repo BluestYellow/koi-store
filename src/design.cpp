@@ -230,6 +230,7 @@ void Listings::insert(const QString &id, Store::FlathubListing data) {
 }
 
 QString summary(const Store::App &app) {
+    if (app.lastKnownOnly) return Koi::tr("Last known update. Check this source again before installing.");
     if (app.installed && !app.next.isEmpty()) {
         const auto installed = app.version.isEmpty() ? Koi::tr("Unknown") : app.version;
         return Koi::tr("%1 → %2  ·  %3").arg(installed,app.next,Store::updateSize({app}));

@@ -388,6 +388,8 @@ void Window::verifySetup(const QString &suffix) {
 
 void Window::verifyBatch(const QString &name) {
     const auto incomplete = catalog.incomplete;
+    const auto confirmed = catalog.confirmedUpdates;
+    catalog.confirmedUpdates = {Source::Apt,Source::Flatpak};
     catalog.incomplete.clear();
     App one, two;
     one.id = one.name = "Editor";
@@ -471,6 +473,7 @@ void Window::verifyBatch(const QString &name) {
     });
     UI_CHECK(reviewUpdates({one}).isEmpty());
     catalog.incomplete = incomplete;
+    catalog.confirmedUpdates = confirmed;
 }
 
 void Window::verifyContrast() {

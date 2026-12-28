@@ -27,6 +27,7 @@ struct App {
     bool flathub = false, isRuntime = false;
     QStringList extends;
     qint64 updateBytes = -1;
+    bool lastKnownOnly = false;
     bool unchangedAccess = false, securityArchive = false, library = false;
     int updatePriority() const;
     QString updateCategory() const;
@@ -58,8 +59,11 @@ struct Catalog {
     QHash<Filter,QList<int>> inventories;
     qsizetype indexedSize = -1;
     QStringList warnings;
-    QSet<Source> incomplete;
-    bool checkedSource(Source source) const { return !incomplete.contains(source); }
+    // No warning can also mean that this snapshot only read the inventory.
+    QSet<Source> incomplete, confirmedUpdates;
+    bool checkedSource(Source source) const {
+        return confirmedUpdates.contains(source) && !incomplete.contains(source);
+    }
     QString brew;
     FlatpakState flatpakState = FlatpakState::Unavailable;
     int flatpaks = 0;

@@ -427,7 +427,7 @@ Result managedFlatpak(const App &app, Action action, ProgressCallback progress, 
 
 Result transact(const App &app, Action action, const QString &brew, const ProgressCallback &progress, std::stop_token stop) {
     if (stop.stop_requested()) return canceled();
-    if (!validId(app.id) || (action == Action::Install) == app.installed ||
+    if (app.lastKnownOnly || !validId(app.id) || (action == Action::Install) == app.installed ||
         (action == Action::Update && app.next.isEmpty()))
         return {false, Koi::tr("The selection is no longer valid.")};
     switch (app.source) {

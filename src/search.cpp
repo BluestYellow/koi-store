@@ -189,7 +189,7 @@ QList<int> Catalog::discoverMatches(const QString &query) const {
     std::array<QList<int>,NoMatch> buckets;
     for (int i = 0; i < apps.size(); ++i) {
         const auto &app = apps.at(i);
-        if (app.isRuntime) continue;
+        if (app.isRuntime || app.lastKnownOnly) continue;
         const auto score = indexed ? relevance(searchIndex->documents.at(i),normalized,tokens)
                                    : relevance(Document(app),normalized,tokens);
         if (score != NoMatch) buckets[score].append(i);

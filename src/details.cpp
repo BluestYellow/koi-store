@@ -34,6 +34,10 @@ void Window::clearSelection() {
 }
 
 void Window::showApp(App app, Store::Deb local, bool remember) {
+    if (app.lastKnownOnly) {
+        notice(Koi::tr("Last known update. Check this source again before installing."));
+        return;
+    }
     if (remember) {
         rememberPage();
         scrollPosition = 0;
