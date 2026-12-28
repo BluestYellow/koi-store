@@ -170,6 +170,8 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
         g_autoptr(PkResults) result = nullptr;
         // Simulation can reach 100% before the real operation even starts.
         const auto callback = !preview && progress ? packageProgress : nullptr;
+        if (local && !app.matchesArchive())
+            return {false,"The staged Debian file changed. Open the original package again."};
         if (local)
             result = pk_client_install_files(client, flags, items, cancel, callback, &progress, &error);
         else if (action == Action::Remove)

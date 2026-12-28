@@ -577,6 +577,10 @@ static void verify() {
     CHECK(deb.preview.about == "More information." && deb.preview.dependencies == "example-data");
     CHECK(!deb.preview.downloadSize.isEmpty() && !deb.preview.installedSize.isEmpty());
     CHECK(QFile::remove(path) && QFile::exists(deb.app.ref));
+    CHECK(deb.app.matchesArchive());
+    put(deb.app.ref,"changed");
+    CHECK(!deb.app.matchesArchive());
+    CHECK(!changeDebian(deb.app,Action::Install,true).ok);
     const auto fake = home + "/.linuxbrew/bin/brew";
     CHECK(QDir().mkpath(QFileInfo(fake).absolutePath()));
     put(fake, "#!/bin/sh\ncase \"$1\" in\nlist) echo 'fish 1.0';;\nformulae) printf 'fish\\nnew-tool\\n';;\n"

@@ -295,6 +295,15 @@ void addDebian(Catalog &catalog) {
     desktops(catalog, packages);
 }
 
+bool App::matchesArchive() const {
+    if (source != Source::File || archiveDigest.isEmpty()) return false;
+    const QFileInfo file(ref);
+    QFile input(ref);
+    QCryptographicHash sha(QCryptographicHash::Sha256);
+    return file.isFile() && !file.isSymLink() && input.open(QIODevice::ReadOnly) &&
+           sha.addData(&input) && sha.result().toHex() == archiveDigest.toLatin1();
+}
+
 Deb inspectDeb(const QString &path) {
     Deb deb;
     QFileInfo info(path);
@@ -323,6 +332,7 @@ Deb inspectDeb(const QString &path) {
     }
     deb.digest = sha.result().toHex();
     deb.app.source = Source::File;
+    deb.app.archiveDigest = deb.digest;
     deb.app.id = deb.app.name = fields["Package"];
     deb.app.arch = fields["Architecture"];
     deb.app.version = fields["Version"];

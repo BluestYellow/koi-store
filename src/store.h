@@ -29,6 +29,8 @@ struct App {
     qint64 updateBytes = -1;
     bool unchangedAccess = false;
     InstallPlan approvedPlan;
+    QString archiveDigest;
+    bool matchesArchive() const;
     QString revision, accessChanges, catalogCommit;
     QString reviewedCommit(bool offline = false) const;
     QString updateId() const;
