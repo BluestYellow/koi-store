@@ -1,4 +1,5 @@
 #include "activity.h"
+#include "i18n.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -12,6 +13,25 @@ QString Job::verb() const {
     case Action::Install: return "Install";
     case Action::Update: return "Update";
     case Action::Remove: return "Remove";
+    }
+    return {};
+}
+
+QString Job::installedVersion(const QString &brew) const {
+    if (action == Action::Remove || !validId(app.id)) return {};
+    if (app.source == Source::Flatpak) {
+        const auto result = run("flatpak",{"info","--"+app.scope,"--show-commit",app.flatpakRef()},3000);
+        const auto commit = result.text.trimmed();
+        if (result.ok && commit.size() == 64 && QByteArray::fromHex(commit.toLatin1()).toHex() == commit.toLatin1())
+            return commit;
+    } else if (app.source == Source::Brew) {
+        const auto result = run(brew,{"list","--formula","--versions",app.id},5000);
+        const auto value = result.text.trimmed();
+        if (result.ok && !value.contains('\n') && value.startsWith(app.id+" ")) return value.section(' ',1).trimmed();
+    } else if (app.source == Source::Apt || app.source == Source::File) {
+        const auto id = app.arch.isEmpty() || app.arch == "all" ? app.id : app.id + ":" + app.arch;
+        const auto result = run("dpkg-query",{"-W","-f=${db:Status-Status}\t${Version}",id},3000);
+        if (result.ok && result.text.startsWith("installed\t")) return result.text.section('\t',1).trimmed();
     }
     return {};
 }
@@ -37,6 +57,20 @@ bool JobQueue::cancel(const QString &key) {
     return pending.removeIf([&](const Job &job) { return job.app.updateId() == key; }) > 0;
 }
 
+// Persist a closed set of reasons. Diagnostics may contain local paths or tokens.
+QString failureReason(const Result &result) {
+    if (result.ok || result.canceled) return {};
+    const auto text = result.text.toLower();
+    if (text.contains("timed out") || text.contains("timeout")) return Koi::tr("Timed out. Refresh before retrying.");
+    if (text.contains("changed") || text.contains("revision")) return Koi::tr("Package changed. Review the latest version.");
+    if (text.contains("no space")) return Koi::tr("Insufficient disk space. Free space before retrying.");
+    if (text.contains("permission denied") || text.contains("authorized")) return Koi::tr("Access denied. Check account permissions.");
+    if (text.contains("network") || text.contains("resolve host") || text.contains("connection"))
+        return Koi::tr("Connection failed. Check your network and software sources.");
+    if (text.contains("dependenc")) return Koi::tr("Dependency problem. Review the package plan.");
+    return Koi::tr("Provider failed. Refresh the source and review the package.");
+}
+
 void ActivityLog::append(const Job &job, const Result &result) {
     const auto &app = job.app;
     // No local file paths, remote URLs, permissions, or command output in the log.
@@ -45,7 +79,9 @@ void ActivityLog::append(const Job &job, const Result &result) {
         {"source",app.provider()},{"scope",app.scope},{"origin",app.origin.left(128)},
         {"branch",app.source == Source::Flatpak ? app.ref.section('/',2) : QString()},
         {"arch",app.arch.left(40)},{"version",app.version.left(80)},{"next",app.next.left(80)},
-        {"success",result.ok},{"canceled",result.canceled},{"restart",result.restart}});
+        {"installedVersion",result.observedVersion.left(100)},
+        {"cleanup",result.cleanup == Cleanup::Skipped ? "skipped" : result.cleanup == Cleanup::Trashed ? "trashed" : ""},
+        {"reason",failureReason(result)},{"success",result.ok},{"canceled",result.canceled},{"restart",result.restart}});
     while (records.size() > 100) records.removeLast();
 }
 

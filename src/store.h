@@ -61,10 +61,13 @@ struct Catalog {
     int find(const QString &key) const;
 };
 
+enum class Cleanup { None, Skipped, Trashed };
 struct Result {
     bool ok;
     QString text;
     bool restart = false, canceled = false;
+    Cleanup cleanup = Cleanup::None;
+    QString observedVersion = {};
 };
 
 struct Folder {

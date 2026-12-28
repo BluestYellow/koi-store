@@ -163,7 +163,7 @@ void verifyRemoval(const App &app) {
     reviewed = reviewRemoval(blocked);
     require(reviewed.available() && QFile::link(sibling,trash),"Set up redirected Trash");
     const auto skipped = removeApp(blocked,{},reviewed);
-    require(skipped.ok && skipped.text.contains("skipped") && QFile::exists(saved)
+    require(skipped.ok && skipped.cleanup == Cleanup::Skipped && skipped.text.contains("skipped") && QFile::exists(saved)
             && !QFile::exists(sibling+"/files"),"Unsafe Trash redirect or deletion fallback");
     require(QFile::remove(trash),"Clear test redirect");
     change(fixture(false),Action::Install);
@@ -171,7 +171,7 @@ void verifyRemoval(const App &app) {
     reviewed = reviewRemoval(fresh);
     require(reviewed.available(),reviewed.reason);
     const auto outcome = removeApp(fresh,{},reviewed);
-    require(outcome.ok && !QFile::exists(folder),outcome.text);
+    require(outcome.ok && outcome.cleanup == Cleanup::Trashed && !QFile::exists(folder),outcome.text);
     auto files = QDir(trash+"/files").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     require(files.size() == 1 && files.first().startsWith(app.id + "-"),"Unexpected Trash contents");
     QFile info(trash + "/info/" + files.first() + ".trashinfo");

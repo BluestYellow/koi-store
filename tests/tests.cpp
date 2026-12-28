@@ -411,9 +411,12 @@ static void verifyUpdates() {
     CHECK(isolated.isValid());
     const auto path = isolated.filePath("log.json");
     for (int i = 0; i < 110; ++i) log.append(*queue.current,{false,"private text"});
+    log.append(*queue.current,{false,"timed out at /private/path?token=private"});
     CHECK(log.save(path));
     auto loaded = ActivityLog::load(path);
     CHECK(loaded.records.size() == 100);
+    CHECK(loaded.records.first().toObject()["reason"].toString().contains("Timed out"));
+    CHECK(!QJsonDocument(loaded.records).toJson().contains("/private"));
     CHECK(!QJsonDocument(loaded.records).toJson().contains("private text"));
     CHECK(loaded.records.first().toObject()["scope"].toString() == app.scope);
     App launcher;
@@ -657,6 +660,9 @@ esac;;)brew"
     CHECK(stages == QStringList({"Downloading packages…","Setting up libb…",
                                  "Unpacking libb…","Installing formula…"}));
     auto fish = catalog.apps.at(catalog.search(Filter::Updates, {}).first());
+    CHECK(Job(fish,Action::Update).installedVersion(fake) == "1.0");
+    CHECK(Job(tool,Action::Install).installedVersion(fake).isEmpty());
+    CHECK(Job(fish,Action::Remove).installedVersion(fake).isEmpty());
     const auto installedInfo = preview(fish,fake);
     CHECK(installedInfo.version == "1.2" && installedInfo.warning.contains("deprecated"));
     CHECK(fish.version == "1.0" && transact(fish, Action::Update, fake).ok);

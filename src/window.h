@@ -90,6 +90,7 @@ private:
     void notice(const QString &message, const QString &details = {});
     void installFile(const QString &path);
     void launch(const App &app);
+    void watchLaunch(const QString &program, const QStringList &args, const QString &name);
     void change(App app, Action action, Store::Deb deb = {});
     void cleanup(const App &app);
     QList<App> reviewUpdates(const QList<App> &updates);
@@ -111,7 +112,7 @@ private:
     Store::ActivityLog log;
     QList<QPair<Store::Job,QString>> failures;
     QString logFile;
-    int successes = 0, errors = 0, cancellations = 0;
+    int skippedCleanups = 0, successes = 0, errors = 0, cancellations = 0;
     std::function<Store::Result(const Store::Job &)> simulateJob;
     bool historySaved = true;
     QStringList outcomes;

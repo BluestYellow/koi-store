@@ -354,9 +354,9 @@ Result removeApp(const App &app, const QString &brew, const std::optional<Remova
         return {false,"The app or its data changed. Nothing was removed. Review the app again."};
     const auto removed = transact(app,Action::Remove,brew);
     if (!removed.ok) return removed;
-    if (!cleanup) return {true,app.name + " removed."};
+    if (!cleanup) return {true,app.name + " removed.",removed.restart};
     if (!trash(app,*cleanup))
-        return {true,app.name + " removed. Data cleanup skipped. Check the app folder and Trash."};
-    return {true,app.name + " removed. Private data moved to Trash."};
+        return {true,app.name + " removed. Data cleanup skipped. Check the app folder and Trash.",removed.restart,false,Cleanup::Skipped};
+    return {true,app.name + " removed. Private data moved to Trash.",removed.restart,false,Cleanup::Trashed};
 }
 }

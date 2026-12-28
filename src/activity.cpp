@@ -147,6 +147,8 @@ void Window::runNext() {
         QString summary = QString("%1 completed, %2 failed").arg(successes).arg(errors);
         if (cancellations) summary += QString(", %1 canceled").arg(cancellations);
         if (outcomes.size() == 1) summary = outcomes.first();
+        else if (skippedCleanups) summary += Koi::tr(" · Data cleanup skipped for %1. Check Activity.").arg(skippedCleanups);
+        skippedCleanups = 0;
         if (!historySaved) summary += " · Could not save history";
         historySaved = true;
         if (restartNeeded) summary += " · Restart required";
@@ -169,6 +171,7 @@ void Window::runNext() {
         };
         auto result = job.action == Action::Remove ? Store::removeApp(job.app,brew,job.cleanup)
             : Store::transact(job.app,job.action,brew,report,stop);
+        if (result.ok) result.observedVersion = job.installedVersion(brew);
         auto saved = history;
         saved.append(job,result);
         return std::make_pair(result,saved.save(path));
@@ -178,6 +181,7 @@ void Window::runNext() {
         queue.current.reset();
         if (result.ok) {
             ++successes;
+            if (result.cleanup == Store::Cleanup::Skipped) ++skippedCleanups;
             completedUpdates.insert(job.app.updateId());
             restartNeeded |= result.restart;
             outcomes << (job.action == Action::Remove ? result.text : job.app.name +
@@ -263,7 +267,14 @@ void Window::activityDialog() {
             fields << QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime().toString("MMM d, yyyy h:mm AP");
             for (auto key : {"source","scope","origin","arch","branch","version"})
                 if (!o[key].toString().isEmpty()) fields << o[key].toString();
-            if (o["action"] == "Update") fields << "→ " + o["next"].toString();
+            if (o["success"].toBool() && o["action"] != "Remove") {
+                const auto version = o["installedVersion"].toString();
+                fields << (version.isEmpty() ? Koi::tr("Installed version unconfirmed")
+                                            : Koi::tr("Installed %1").arg(version.size() == 64 ? version.left(12) : version));
+            } else if (!o["next"].toString().isEmpty()) fields << Koi::tr("Requested %1").arg(o["next"].toString());
+            if (o["cleanup"] == "skipped") fields << Koi::tr("Data cleanup skipped. Check the app folder and Trash.");
+            if (o["cleanup"] == "trashed") fields << Koi::tr("Private data moved to Trash");
+            if (!o["reason"].toString().isEmpty()) fields << o["reason"].toString();
             if (o["restart"].toBool()) fields << "Restart required";
             entry(o["name"].toString() + "  ·  " + o["action"].toString() +
                   (o["canceled"].toBool() ? " canceled" : o["success"].toBool() ? " completed" : " failed"),fields.join("  ·  "));

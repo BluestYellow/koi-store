@@ -8,6 +8,7 @@
 #include <QAccessible>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QElapsedTimer>
 #include <QComboBox>
 #include <QSettings>
 #include <QDBusConnection>
@@ -1175,10 +1176,36 @@ void Window::installFile(const QString &path) {
 
 void Window::launch(const App &app) {
     if (smoke) return;
-    const bool ok = app.source == Source::Flatpak
-        ? QProcess::startDetached("flatpak",{"run","--" + app.scope,app.ref})
-        : QProcess::startDetached("gio",{"launch",app.desktop});
-    if (!ok) notice(Koi::tr("Could not start ") + app.name + ".");
+    if (app.source == Source::Flatpak)
+        watchLaunch("flatpak",{"run","--"+app.scope,app.ref},app.name);
+    else watchLaunch("gio",{"launch",app.desktop},app.name);
+}
+
+void Window::watchLaunch(const QString &program, const QStringList &args, const QString &name) {
+    // The launched app must outlive this window. Do not retain its output pipes.
+    auto process = new QProcess;
+    process->setStandardInputFile(QProcess::nullDevice());
+    process->setStandardOutputFile(QProcess::nullDevice());
+    process->setStandardErrorFile(QProcess::nullDevice());
+    process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+    auto report = [this,name] {
+        const auto message = Koi::tr("Could not start %1. Check that it is still installed.").arg(name);
+        if (loading || !isVisible()) notifyDesktop(Koi::tr("Launch failed"),message);
+        else notice(message);
+    };
+    connect(process,&QProcess::errorOccurred,this,[report](auto error) {
+        if (error == QProcess::FailedToStart) report();
+    });
+    connect(process,&QProcess::errorOccurred,process,[process](auto error) {
+        if (error == QProcess::FailedToStart) process->deleteLater();
+    });
+    QElapsedTimer elapsed;
+    elapsed.start();
+    connect(process,&QProcess::finished,this,[report,elapsed](int code,auto status) {
+        if (elapsed.elapsed() < 15000 && (code || status != QProcess::NormalExit)) report();
+    });
+    connect(process,&QProcess::finished,process,&QObject::deleteLater);
+    process->start(program,args);
 }
 
 void Window::cleanup(const App &app) {
@@ -1230,6 +1257,16 @@ void Window::verifyUi() {
         return !image.isNull();
     };
     bool ok = capture(integrated ? "controls-hover" : "discover");
+    const auto priorStatus = statusMessage;
+    for (const auto &program : {"/usr/bin/false","/nonexistent/koi-launcher"}) {
+        watchLaunch(program,{},"Launch fixture");
+        QElapsedTimer deadline;
+        deadline.start();
+        while (!statusMessage.contains("Launch fixture") && deadline.elapsed() < 2000)
+            QApplication::processEvents(QEventLoop::AllEvents,10);
+        ok &= statusMessage.contains("Launch fixture");
+        notice(priorStatus);
+    }
     const auto saveDir = qEnvironmentVariable("STORE_TEST_OUTPUT");
     if (!saveDir.isEmpty()) ok &= windowIcon().pixmap(128,128).save(saveDir + "/icon.png");
     if (integrated) {
