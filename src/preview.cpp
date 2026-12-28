@@ -549,7 +549,12 @@ QString permissionDiff(const QString &id, const QString &installed, const QStrin
 Preview preview(const App &app, const QString &brew, bool offline) {
     Preview p;
     if (!validId(app.id)) return p;
-    if (app.source == Source::Brew) return brewPreview(app,brew);
+    if (app.source == Source::Brew) {
+        p = brewPreview(app,brew);
+        if (!app.installed && (p.version.isEmpty() || !p.plan.checked))
+            p.plan.blocked = "Homebrew could not confirm the version and dependencies. Update Homebrew and try again.";
+        return p;
+    }
     if (app.source == Source::Flatpak && (!app.installed || !app.next.isEmpty())) {
         p.revision = app.reviewedCommit(offline);
         if (p.revision.isEmpty())

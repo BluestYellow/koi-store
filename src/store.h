@@ -53,6 +53,7 @@ struct Catalog {
     FlatpakState flatpakState = FlatpakState::Unavailable;
     int flatpaks = 0;
     void retainUpdates(const Catalog &before, bool checking, std::optional<Source> only, const QSet<QString> &completed);
+    int addComponent(int package, const QString &component);
     QList<App> pendingUpdates() const;
     QList<int> addons(const App &app) const;
     QString preferredChannel;

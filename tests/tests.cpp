@@ -27,6 +27,20 @@ static void put(const QString &path, const QByteArray &content) {
 }
 
 static void verifyPreviews() {
+    CHECK(!debianPlan(App{}).blocked.isEmpty());
+    {
+        Catalog suite;
+        App package;
+        package.id = "office-suite";
+        suite.apps << package;
+        const int first = suite.addComponent(0,"org.example.Writer.desktop");
+        suite.apps[first].summary = "Writer";
+        const int second = suite.addComponent(0,"org.example.Calc");
+        CHECK(first != second && suite.apps[second].summary.isEmpty());
+        CHECK(suite.apps[first].componentId() == "org.example.Writer");
+        CHECK(suite.apps[first].key() != suite.apps[second].key());
+        CHECK(suite.apps[first].updateId() == suite.apps[second].updateId());
+    }
     {
         auto read = [](Catalog &part) { part.apps.append(App{}); };
         int firstCount = 0;
@@ -658,6 +672,9 @@ esac;;)brew"
     sample.id = "partial";
     auto partial = preview(sample,fake);
     CHECK(!partial.plan.checked && partial.dependencies == "one");
+    CHECK(!partial.canInstall() && !partial.plan.blocked.isEmpty());
+    CHECK(formula.canInstall());
+    CHECK(!preview(sample,{}).canInstall());
     CHECK(formula.dependencies == "liba, libb");
     QStringList stages;
     const auto result = transact(tool,Action::Install,fake,[&](const Progress &event) { CHECK(event.percent == -1); stages << event.stage; });

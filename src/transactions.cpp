@@ -257,7 +257,10 @@ Result changeDebian(const App &app, Action action, bool simulateOnly) {
 
 InstallPlan debianPlan(const App &app) {
     InstallPlan plan;
-    if ((app.installed && app.next.isEmpty()) || !validId(app.id) || !validId(app.arch)) return plan;
+    if ((app.installed && app.next.isEmpty()) || !validId(app.id) || !validId(app.arch)) {
+        plan.blocked = "No valid APT target is available. Refresh and review this package again.";
+        return plan;
+    }
     if (app.source == Source::File) {
         const auto id = app.arch == "all" ? app.id : app.id + ":" + app.arch;
         const auto installed = run("dpkg-query",{"-W","-f=${db:Status-Status}\t${Version}",id},3000);
@@ -267,6 +270,8 @@ InstallPlan debianPlan(const App &app) {
     const auto result = debianTransaction(app,app.installed ? Action::Update : Action::Install,true,&plan);
     if (result.ok && !plan.checked && !app.version.isEmpty() && app.version == plan.currentVersion)
         plan.blocked = "This version is already installed. APT reported no changes.";
+    if (plan.blocked.isEmpty() && (!result.ok || !plan.checked || plan.operations.isEmpty()))
+        plan.blocked = "APT could not verify the changes. Refresh the catalog and review the package again.";
     return plan;
 }
 

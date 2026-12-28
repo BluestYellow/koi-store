@@ -770,7 +770,11 @@ void Window::showApp(App app, Store::Deb local, bool remember) {
     else if (inspecting) {
         async([app,brew=catalog.brew,offline=smoke && !qEnvironmentVariableIsSet("STORE_TEST_LIVE")] {
             auto info = Store::preview(app,brew,offline);
-            if (app.source == Source::Apt) info.plan = Store::debianPlan(app);
+            if (app.source == Source::Apt) {
+                info.plan = Store::debianPlan(app);
+                if (!info.warning.isEmpty() && info.plan.blocked.isEmpty())
+                    info.plan.blocked = Koi::tr("Refresh APT to confirm package details before installing.");
+            }
             return info;
         },
               [this,serial=generation](Store::Preview info) {

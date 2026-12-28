@@ -17,6 +17,23 @@
 #include <apt-pkg/version.h>
 
 namespace Store {
+int Catalog::addComponent(int package, const QString &component) {
+    if (apps.at(package).listing && !apps.at(package).listing->component.isEmpty()) {
+        auto extra = apps.at(package);
+        extra.desktop.clear();
+        extra.name = extra.id;
+        extra.summary.clear();
+        extra.icon.clear();
+        package = apps.size();
+        apps.append(std::move(extra));
+    }
+    auto &item = apps[package];
+    item.listing = std::make_shared<Listing>();
+    item.listing->component = component;
+    item.graphical = true;
+    return package;
+}
+
 namespace {
 using Index = QHash<QString, int>;
 
@@ -52,18 +69,19 @@ void metadata(Catalog &catalog, const Index &packages) {
         return;
     }
     g_autoptr(AsComponentBox) box = as_pool_get_components_by_kind(pool, AS_COMPONENT_KIND_DESKTOP_APP);
+    QSet<QString> seen;
     for (uint i = 0; i < as_component_box_len(box); ++i) {
         auto component = as_component_box_index(box, i);
         const QString package = QString::fromUtf8(as_component_get_pkgname(component));
         QString id = QString::fromUtf8(as_component_get_id(component));
         if (id.endsWith(".desktop")) id.chop(8);
         const int index = packages.value(package, -1);
-        if (index < 0) continue;
-        App &app = catalog.apps[index];
-        app.listing = std::make_shared<Listing>();
+        const auto key = package + "/" + id;
+        if (index < 0 || id.isEmpty() || seen.contains(key)) continue;
+        seen.insert(key);
+        const auto slot = catalog.addComponent(index,QString::fromUtf8(as_component_get_id(component)));
+        App &app = catalog.apps[slot];
         describe(*app.listing,component);
-        app.listing->component = QString::fromUtf8(as_component_get_id(component));
-        app.graphical = true;
         const auto name = QString::fromUtf8(as_component_get_name(component));
         if (!name.isEmpty()) app.name = name;
         app.summary = QString::fromUtf8(as_component_get_summary(component));
@@ -112,6 +130,11 @@ void desktops(Catalog &catalog, const Index &packages) {
             }
         }
     }
+    Index launchers;
+    for (int i = 0; i < catalog.apps.size(); ++i) {
+        const auto &app = catalog.apps.at(i);
+        if (app.installed && app.graphical) launchers.insert(app.id + "/" + app.componentId(),i);
+    }
     for (const auto &path : files) {
         g_autoptr(GKeyFile) file = g_key_file_new();
         if (!g_key_file_load_from_file(file, QFile::encodeName(path), G_KEY_FILE_NONE, nullptr)) continue;
@@ -121,7 +144,9 @@ void desktops(Catalog &catalog, const Index &packages) {
         };
         if (value("Type") != "Application" || value("Name").isEmpty() ||
             !value("X-Flatpak").isEmpty() || value("Hidden") == "true" || value("NoDisplay") == "true") continue;
-        int idx = packages.value(owners.value(path), -1);
+        const auto owner = owners.value(path);
+        const auto component = QFileInfo(path).completeBaseName();
+        int idx = launchers.value(owner + "/" + component,packages.value(owner,-1));
         if (idx < 0 || !catalog.apps[idx].installed) {
             App app;
             app.source = Source::Desktop;
@@ -130,9 +155,12 @@ void desktops(Catalog &catalog, const Index &packages) {
             idx = catalog.apps.size();
             catalog.apps << app;
         }
-        if (!catalog.apps.at(idx).desktop.isEmpty()) {
+        if (!catalog.apps.at(idx).desktop.isEmpty() ||
+            (catalog.apps.at(idx).listing && !catalog.apps.at(idx).listing->component.isEmpty() &&
+             catalog.apps.at(idx).componentId() != component)) {
             // One package can ship multiple independently launchable applications.
             App extra = catalog.apps.at(idx);
+            extra.listing.reset();
             extra.summary.clear();
             extra.icon.clear();
             catalog.apps.append(extra);

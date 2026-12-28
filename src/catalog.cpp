@@ -13,7 +13,8 @@
 
 namespace Store {
 QString App::key() const {
-    return QString::number(int(source)) + "|" + scope + "|" + origin + (isRuntime ? "|runtime/" : "|") + ref + "|" + id + "|" + arch + "|" + desktop;
+    return QString::number(int(source)) + "|" + scope + "|" + origin + (isRuntime ? "|runtime/" : "|") + ref + "|" + id + "|" + arch + "|" + desktop +
+           (source == Source::Apt && desktop.isEmpty() && listing ? "|" + listing->component : QString());
 }
 
 // A component is a presentation identity only. Never infer it from a display
