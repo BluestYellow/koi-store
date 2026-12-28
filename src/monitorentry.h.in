@@ -1,0 +1,4 @@
+#pragma once
+namespace Store {
+inline constexpr char monitorEntry[] = R"desktop(@MONITOR_ENTRY@)desktop";
+}

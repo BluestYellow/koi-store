@@ -94,14 +94,20 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
         body->addWidget(paragraph(app.installed ? Koi::tr("Reading package details…") : Koi::tr("Checking installation requirements…")));
         return;
     }
-    packageSummary(body,app,p,review);
-    if (!p.about.isEmpty() || !p.images.isEmpty() || !p.homepage.isEmpty()) {
+    if (!p.warning.isEmpty()) body->addWidget(paragraph(p.warning,false));
+    if (!p.plan.blocked.isEmpty()) body->addWidget(paragraph(p.plan.blocked,false));
+    const bool hasCopy = !p.about.trimmed().isEmpty() || !p.homepage.isEmpty();
+    if (hasCopy || !p.images.isEmpty()) {
         auto about = row(body,24);
-        auto copy = new QVBoxLayout;
-        copy->setSpacing(9);
-        about->addLayout(copy,3);
-        excerpt(copy,app.source == Source::Brew ? "Installation notes" : "About",p.about,360,p.homepage);
-        copy->addStretch();
+        about->setObjectName("productOverview");
+        if (hasCopy) {
+            auto copy = new QVBoxLayout;
+            copy->setSpacing(9);
+            copy->setAlignment(Qt::AlignTop);
+            about->addLayout(copy,3);
+            excerpt(copy,app.source == Source::Brew ? Koi::tr("Installation notes") : Koi::tr("About"),
+                    p.about.trimmed(),360,p.homepage);
+        }
         if (!p.images.isEmpty()) {
             auto gallery = new QWidget;
             auto stack = new QVBoxLayout(gallery);
@@ -133,10 +139,11 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
                     [step] { step(-1); },[step] { step(1); }));
                 controls->addStretch();
             }
-            about->addWidget(gallery,2,Qt::AlignTop);
+            about->addWidget(gallery,hasCopy ? 2 : 1,Qt::AlignTop);
             gallery->setVisible(!screenshot.isNull());
         }
     }
+    packageSummary(body,app,p,review);
     const auto extras = catalog.addons(app);
     if (!extras.isEmpty()) {
         auto addOns = panel(body);
@@ -149,7 +156,7 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
             line->addWidget(title,1);
             if (addon.installed) line->addWidget(label(Koi::tr("Installed"),12,QFont::Normal,true));
             auto view = button(Koi::tr("View"),"secondary");
-            view->setAccessibleName(Koi::tr("View ") + addon.name);
+            view->setAccessibleName(Koi::tr("View %1").arg(addon.name));
             line->addWidget(view);
             connect(view,&QPushButton::clicked,this,[this,key=addon.key()] {
                 const auto i = catalog.find(key);
@@ -165,6 +172,7 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
         heading->addWidget(label(Koi::tr("Ratings and reviews"),15,QFont::DemiBold));
         heading->addStretch();
         auto read = button(Koi::tr("Read Reviews"),"text");
+        read->setEnabled(Store::onlineExtras());
         heading->addWidget(read);
         const auto score = ratings ? Store::ratingFor(app,*ratings) : Store::Rating{};
         if (score.count > 0) {
@@ -187,7 +195,9 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
                 line->addWidget(votes);
             }
         } else scores->addWidget(paragraph(Koi::tr("No rating data available.")));
-        scores->addWidget(paragraph(Koi::tr("Reading reviews sends this app’s ID to GNOME’s Open Desktop Ratings Service.")));
+        scores->addWidget(paragraph(Store::onlineExtras()
+            ? Koi::tr("Reading reviews sends this app’s ID to GNOME’s Open Desktop Ratings Service.")
+            : Koi::tr("Online content is disabled in Software Sources.")));
         connect(read,&QPushButton::clicked,this,[this,component,serial=generation,guard=QPointer(read)] {
             if (smoke || !guard) return;
             guard->setEnabled(false);
@@ -199,7 +209,7 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
     }
     if (!p.notes.isEmpty()) {
         body->addWidget(rule());
-        excerpt(body,"What’s New in " + p.release,p.notes,280);
+        excerpt(body,Koi::tr("What’s New in %1").arg(p.release),p.notes,280);
     }
     body->addWidget(rule());
     body->addWidget(label(Koi::tr("Package information"),17,QFont::DemiBold));

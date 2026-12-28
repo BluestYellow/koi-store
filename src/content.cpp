@@ -56,22 +56,12 @@ public:
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
         case QEvent::MouseButtonRelease: {
-            auto mouse = static_cast<QMouseEvent *>(event);
-            window.pointerMove({mouse->position().x(),mouse->position().y()});
-            if (mouse->button() == Qt::LeftButton)
-                window.pointerButton(ui::MouseButton::Left,event->type() != QEvent::MouseButtonRelease);
+            forwardPointer(window,*static_cast<QMouseEvent *>(event));
             return true;
         }
         case QEvent::Wheel: {
             if (!scrollable) return false;
-            auto wheel = static_cast<QWheelEvent *>(event);
-            ui::ScrollEvent motion;
-            motion.precise = !wheel->pixelDelta().isNull() || wheel->phase() != Qt::NoScrollPhase;
-            motion.deltaY = motion.precise ? -wheel->pixelDelta().y() : -wheel->angleDelta().y()/3.0;
-            motion.value120Y = motion.precise ? 0 : -wheel->angleDelta().y();
-            motion.stop = wheel->phase() == Qt::ScrollEnd;
-            motion.time = wheel->timestamp();
-            window.scroll(motion);
+            window.scroll(scrollEvent(*static_cast<QWheelEvent *>(event)));
             return true;
         }
         case QEvent::KeyPress: {
@@ -135,11 +125,16 @@ protected:
     }
 };
 
-void attachEntry(QPushButton *host, std::unique_ptr<Entry> entry, bool highlightChecked = true) {
+void attachEntry(QPushButton *host, std::unique_ptr<Entry> entry, bool highlightChecked = true, ui::Label *caption = nullptr) {
     auto row = entry.get();
     auto surface = new Surface(host,std::move(entry),0,false);
     surface->bind(host,row);
-    surface->prepare = [host,row,highlightChecked] {
+    surface->prepare = [host,row,highlightChecked,caption,current=host->text()]() mutable {
+        if (caption && current != host->text()) {
+            current = host->text();
+            caption->setText(current.toStdString());
+            host->setAccessibleName(current);
+        }
         row->state((highlightChecked && host->isChecked()) || host->isDown(),host->underMouse(),host->hasFocus());
     };
     host->setAttribute(Qt::WA_Hover);
@@ -211,19 +206,30 @@ public:
         }
         addChild<ui::Icon>("chevron-right",16)->setColor(Id::DisabledText);
     }
-    void bind(const Store::App &app, qreal scale, const QString &score = {}, const QString &votes = {}) {
-        pixels(icon,Design::artwork(app,36,scale));
+    void bind(const Store::App &app, qreal scale, const QString &score = {}, const QString &votes = {},
+              const QPixmap &picture = {}) {
+        pixels(icon,picture.isNull() ? Design::artwork(app,36,scale) : picture);
         name->setText(app.name.toStdString());
         auto sub = Design::summary(app);
         if (sub.isEmpty()) sub = !score.isEmpty() ? app.provider() : app.runtime.isEmpty() ? app.version : app.id;
         summary->setText(sub.toStdString());
-        if (!score.isEmpty()) {
+        if (!app.next.isEmpty() && score.isEmpty()) {
+            metaTitle->setColor(Id::DisabledText);
+            metaDetail->setColor(Id::Highlight);
+            metaTitle->setText(app.updateCategory().toStdString());
+            metaDetail->setText((app.provider() + " · " + Koi::tr("Update")).toStdString());
+        } else if (app.source == Store::Source::Brew) {
+            metaTitle->setText(app.provider().toStdString());
+            const auto status = app.installed ? Koi::tr("Installed %1").arg(app.version) : Koi::tr("Available");
+            metaDetail->setText((app.next.isEmpty() ? status : app.version + " → " + app.next).toStdString());
+            metaDetail->setColor(app.next.isEmpty() ? Id::DisabledText : Id::Highlight);
+        } else if (!score.isEmpty()) {
             metaTitle->setText(score.toStdString());
             metaTitle->setColor(Id::Text);
             metaDetail->setText(votes.toStdString());
         } else {
             metaTitle->setText(app.provider().toStdString());
-            metaDetail->setText((!app.next.isEmpty() ? Koi::tr("Update") : app.installed ? Koi::tr("Installed") : app.technology()).toStdString());
+            metaDetail->setText((!app.next.isEmpty() ? Koi::tr("Update") : app.installed ? Koi::tr("Installed") : app.toolkitEstimate()).toStdString());
             metaDetail->setColor(app.next.isEmpty() ? Id::DisabledText : Id::Highlight);
         }
     }
@@ -404,7 +410,7 @@ QPushButton *sidebar(const QString &title, const QString &icon) {
     using namespace ui::accent;
     if (icon == "discover") entry->addChild<SidebarIcon>(blue,"globe","search");
     else if (icon == "installed") entry->addChild<SidebarIcon>(purple,"icontheme","grid");
-    else if (icon == "sources") entry->addChild<SidebarIcon>(purple,"","preferences-system");
+    else if (icon == "sources") entry->addChild<SidebarIcon>(purple,"general","grid");
     else if (icon == "about") entry->addChild<SidebarIcon>(grey,"about","dialog-information");
     else if (icon == "activity") entry->addChild<SidebarIcon>(orange,"","document-open-recent");
     else if (icon == "updates") entry->addChild<SidebarIcon>(green,"softwareupdate","refresh");
@@ -412,8 +418,9 @@ QPushButton *sidebar(const QString &title, const QString &icon) {
     else if (icon == "debian") entry->addChild<SidebarIcon>(red,"","package-x-generic-symbolic");
     else if (icon == "brew") entry->addChild<SidebarIcon>(orange,"","utilities-terminal");
     else entry->addChild<SidebarIcon>(grey,"","folder");
-    entry->addChild<ui::Label>(title.toStdString())->setLayoutHints({.fillWidth=true,.margins={}});
-    attachEntry(b,std::move(entry));
+    auto caption = entry->addChild<ui::Label>(title.toStdString());
+    caption->setLayoutHints({.fillWidth=true,.margins={}});
+    attachEntry(b,std::move(entry),true,caption);
 #else
     b->setIcon(b->style()->standardIcon(icon == "open" ? QStyle::SP_DirOpenIcon :
                                       icon == "about" ? QStyle::SP_MessageBoxInformation : QStyle::SP_FileIcon));
@@ -421,7 +428,54 @@ QPushButton *sidebar(const QString &title, const QString &icon) {
     return b;
 }
 
-QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QString &votes, qreal scale) {
+QPushButton *collectionRow(const QString &title, const QString &caption, int index) {
+    auto host = new QPushButton;
+    host->setObjectName("collectionRow");
+    host->setAccessibleName(title);
+    host->setAccessibleDescription(caption);
+    host->setFixedHeight(Design::rowHeight());
+    host->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+#ifdef STORE_CUTEFISH_CONTROLS
+    static const unsigned colors[] = {0x3478d5,0xde7735,0x318763,0x8753c5};
+    static const char *icons[] = {"grid","grid","refresh","folder"};
+    auto entry = std::make_unique<Entry>();
+    const auto inset = ui::Theme::current().mediumSpacing;
+    entry->setMargins({inset,0,inset,0});
+    entry->addChild<SidebarIcon>(ui::Color::rgb(colors[index]),index == 1 ? "accounts" : "",icons[index]);
+    auto lines = entry->addChild<ui::Column>();
+    lines->setLayoutHints({.fillWidth=true,.margins={}});
+    lines->setSpacing(2);
+    auto name = lines->addChild<ui::Label>(title.toStdString());
+    name->setWeight(500);
+    auto detail = lines->addChild<ui::Label>(caption.toStdString());
+    detail->setColor(Id::DisabledText);
+    for (auto line : {name,detail}) {
+        line->setLayoutHints({.fillWidth=true,.margins={}});
+        line->setSubpixelAntialiasing(false);
+    }
+    entry->addChild<ui::Icon>("chevron-right",16)->setColor(Id::DisabledText);
+    attachEntry(host,std::move(entry));
+#else
+    Q_UNUSED(index);
+    host->setText(title + "\n" + caption);
+    host->setIcon(host->style()->standardIcon(QStyle::SP_ArrowRight));
+#endif
+    return host;
+}
+
+QPushButton *ratedAppRow(const Store::App &source, const QString &score, const QString &votes, qreal scale,
+                         const QImage &image) {
+    // Keep the same artwork across partial catalog renders and late Flathub replies.
+    auto app = source;
+    app.flathub = false;
+    QPixmap picture;
+    if (!image.isNull()) {
+        const int size = qRound(36 * scale);
+        picture = QPixmap::fromImage(image.scaled(size,size,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+        picture.setDevicePixelRatio(scale);
+    } else if (!app.icon.isEmpty() && !app.icon.startsWith('/')) {
+        picture = QIcon::fromTheme(app.icon).pixmap(QSize(36,36),scale);
+    }
     auto b = new QPushButton;
     b->setObjectName("appRow");
     b->setFixedHeight(Design::rowHeight());
@@ -431,17 +485,17 @@ QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QStr
 #ifdef STORE_CUTEFISH_CONTROLS
     auto entry = std::make_unique<AppEntry>();
     auto row = entry.get();
-    const auto update = [=] { row->bind(app,scale,score,votes); };
+    const auto update = [=] { row->bind(app,scale,score,votes,picture); };
     attachEntry(b,std::move(entry));
 #else
     const auto update = [=] {
         b->setText(app.name + " — " + subtitle + "  " + Design::summary(app));
-        b->setIcon(Design::artwork(app,36,scale));
+        b->setIcon(picture.isNull() ? Design::artwork(app,36,scale) : picture);
     };
 #endif
     update();
-    if (app.flathub) QObject::connect(&Design::listings(),&Design::Listings::changed,b,[=](const QString &id) {
-        if (app.id == id) { update(); b->update(); }
+    if (picture.isNull()) QObject::connect(&Design::listings(),&Design::Listings::iconReady,b,[=](const QString &icon) {
+        if (app.icon == icon) { update(); b->update(); }
     });
     return b;
 }
@@ -466,7 +520,15 @@ void useList(QListView *list) {
         rows->reload();
         viewport->update();
     });
-    QObject::connect(model,&QAbstractItemModel::modelReset,surface,[rows,model] { rows->setRowCount(model->rowCount()); });
+    QObject::connect(&Design::listings(),&Design::Listings::iconReady,surface,[rows,viewport] {
+        rows->reload();
+        viewport->update();
+    });
+    QObject::connect(model,&QAbstractItemModel::modelReset,surface,[rows,model,viewport] {
+        rows->setRowCount(model->rowCount());
+        rows->reload();
+        viewport->update();
+    });
     // Keep Qt's accessible item model and keyboard selection. The toolkit
     // retains just the visible rows and follows the same pixel scroll offset.
     surface->prepare = [list,viewport,rows] {
@@ -481,6 +543,7 @@ void useList(QListView *list) {
     };
 #else
     list->setIconSize({36,36});
+    QObject::connect(&Design::listings(),&Design::Listings::iconReady,list->viewport(),qOverload<>(&QWidget::update));
     QObject::connect(&Design::listings(),&Design::Listings::changed,list->viewport(),qOverload<>(&QWidget::update));
 #endif
 }

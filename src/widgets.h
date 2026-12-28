@@ -10,13 +10,15 @@ namespace Store { struct App; struct Preview; struct PackageReview; struct Remov
 namespace Widgets {
 enum class RemovalChoice { Cancel, Remove, RemoveAndTrash };
 RemovalChoice removalDialog(QWidget *parent, const Store::App &app, const Store::RemovalReview &review);
-bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &folders);
+bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &folders, qint64 bytes);
 void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Preview &preview,
                     const Store::PackageReview &review);
 QWidget *technicalDetails(const Store::PackageReview &review, const Store::Preview &preview);
+void requireAccessConsent(QVBoxLayout *layout, QPushButton *confirm);
 bool installDialog(QWidget *parent, const Store::App &app, const Store::Preview &preview);
+int dialogWidth(const QWidget &parent, int base);
 QVBoxLayout *dialogBody(QDialog &dialog, const QString &title);
-bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action = {});
+bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action = {}, bool destructive = false);
 QLabel *label(const QString &text, int pixels, int weight = QFont::Normal, bool muted = false);
 QPushButton *button(const QString &text, const QString &kind = {});
 QFrame *rule();

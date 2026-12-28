@@ -14,7 +14,7 @@ void Window::aboutDialog() {
 
     QDialog dialog(this);
     auto body = dialogBody(dialog,Koi::tr("About %1").arg(name));
-    dialog.setFixedWidth(356);
+    dialog.setFixedWidth(dialogWidth(*this,356));
     auto identity = new QVBoxLayout;
     identity->setSpacing(4);
     body->addLayout(identity);
@@ -49,6 +49,7 @@ void Window::aboutDialog() {
     addFact(Koi::tr("Interface"),"Qt Widgets");
 #endif
     addFact(Koi::tr("Architecture"),QSysInfo::buildCpuArchitecture());
+    addFact(Koi::tr("License"),"BSD-3-Clause");
     addFact(Koi::tr("Application ID"),QApplication::desktopFileName());
 
     const QUrl repository(QStringLiteral("https://github.com/BluestYellow/koi-store"));

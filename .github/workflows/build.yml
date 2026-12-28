@@ -1,9 +1,13 @@
 name: Linux
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
+    name: Qt fallback on Debian 13
     runs-on: ubuntu-latest
     container: debian:trixie
     steps:
@@ -11,8 +15,8 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins libapt-pkg-dev libappstream-dev libpackagekit-glib2-dev libflatpak-dev flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          apt-get install -y --no-install-recommends g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins libapt-pkg-dev libappstream-dev libpackagekit-glib2-dev libflatpak-dev flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core appstream desktop-file-utils gzip dpkg-dev lintian
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_CutefishToolkit=ON
       - run: cmake --build build
       - name: Test as a desktop user
         run: |
@@ -20,7 +24,36 @@ jobs:
           chown -R tester:tester build
           runuser -u tester -- env HOME=/home/tester ctest --test-dir build --output-on-failure
       - run: cd build && cpack -G DEB
+      - run: runuser -u tester -- lintian --fail-on error build/*.deb
       - uses: actions/upload-artifact@v4
         with:
           name: koi-store-debian
           path: build/*.deb
+
+  native:
+    name: Cutefish controls and Wayland
+    # Only run trusted default-branch code on a dedicated desktop runner.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, linux, cutefish]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with native integration required
+        run: |
+          cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DKOI_REQUIRE_NATIVE=ON
+          cmake --build build/native --parallel 4
+      - name: Check the native interface in both color schemes
+        run: |
+          python3 tests/native.py build/native
+          mkdir -p build/native/screens
+          STORE_TEST_OUTPUT="$PWD/build/native/screens" ctest --test-dir build/native --output-on-failure
+          cd build/native && cpack -G DEB
+      - run: lintian --fail-on error build/native/*.deb
+      - name: Verify the package in a disposable Cutefish session
+        run: sh tests/cutefish.sh build/native/*.deb build/native/flatpak-tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: koi-store-cutefish-checks
+          path: |
+            build/native/screens/*.png
+            build/native/*.deb

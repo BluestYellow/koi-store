@@ -27,8 +27,13 @@ struct BrewDetails {
 
 struct InstallPlan {
     QStringList additional, upgrades;
+    QStringList operations = {};
+    bool matches(QStringList current) const {
+        current.sort();
+        return checked && blocked.isEmpty() && !operations.isEmpty() && operations == current;
+    }
     bool checked = false;
-    QString blocked, downloadTotal, currentVersion;
+    QString blocked, downloadTotal, currentVersion, formulaReview;
 };
 
 struct PackageReview {
@@ -45,6 +50,7 @@ struct Preview {
     QString summary, about, developer, license, section, maintainer;
     QString version, downloadSize, installedSize, dependencies;
     QString release, date, notes, permissions, warning;
+    QString revision;
     QString age, permissionChanges, effectiveAccess;
     QString accessLevel() const;
     RuntimeInfo runtime;
@@ -67,7 +73,16 @@ Fields controlFields(const QString &control);
 Preview debianPreview(const Fields &fields);
 bool applyFlathub(Preview &p, const QString &id, const QByteArray &json);
 void readPermissions(Preview &p, const QString &id, const QString &metadata);
-QString permissionDiff(const QString &id, const QString &installed, const QString &candidate);
+struct PermissionComparison {
+    QString text;
+    bool verified = false, changed = false;
+};
+PermissionComparison comparePermissions(const QString &id, const QString &installed, const QString &candidate);
+inline QString permissionDiff(const QString &id, const QString &installed, const QString &candidate) {
+    return comparePermissions(id,installed,candidate).text;
+}
 Preview preview(const App &app, const QString &brew, bool offline = false);
+bool onlineExtras();
+void setOnlineExtras(bool enabled);
 QByteArray fetchCatalogData(const QUrl &url);
 }

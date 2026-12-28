@@ -3,6 +3,7 @@
 #include "store.h"
 #include "flathub.h"
 #include <QCache>
+#include <QThreadPool>
 #include <QAbstractListModel>
 #include <QColor>
 #include <QFont>
@@ -14,7 +15,12 @@ class Listings final : public QObject {
     Q_OBJECT
     QCache<QString,Store::FlathubListing> entries{128};
 public:
-    void clear() { entries.clear(); }
+    QCache<QString,QImage> icons{192};
+    QSet<QString> pending;
+    QThreadPool iconWorkers;
+    Listings() { iconWorkers.setMaxThreadCount(2); }
+    void requestIcon(const QString &name, const QString &key, bool cutefish);
+    void clear() { entries.clear(); icons.clear(); }
     bool contains(const QString &id) const { return entries.contains(id); }
     void insert(const QString &id, Store::FlathubListing data);
     const Store::FlathubListing *get(const Store::App &app) const {
@@ -22,6 +28,7 @@ public:
     }
 Q_SIGNALS:
     void changed(const QString &id);
+    void iconReady(const QString &name);
 };
 Listings &listings();
 QString summary(const Store::App &app);
@@ -30,7 +37,8 @@ struct Theme {
     QColor background, rail, panel, ink, muted, line, accent, tint, danger;
     bool dark = false, coloredControls = true;
 };
-Theme appearance(bool forceDark = false, bool ignoreSession = false);
+double contrast(const QColor &first, const QColor &second);
+Theme appearance(bool forceDark = false, bool ignoreSession = false, const QVariantMap &properties = {});
 QString style(const Theme &t);
 QFont font(int size, int weight = QFont::Normal);
 QPixmap artwork(const Store::App &app, int size, qreal dpr = 1.0);

@@ -1,25 +1,31 @@
 # Koi Store
 
-Koi Store is an independent software store for the [Cutefish desktop](https://cutefish.org/) on Debian 13. Find an app once, compare its Flatpak and Debian versions, and choose where to install it. You can also manage Linux Homebrew formulae from the same window.
+Koi Store is an independent software store for the [Cutefish desktop](https://cutefish.org/) on Debian 13. Compare Flatpak and Debian versions of an app, review permissions and dependencies, and choose what to install or update. You can also manage Homebrew formulae on Linux.
+
+**[Download 0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2)** · [Install on Cutefish](#install-on-cutefish) · [Build from source](#build-and-run)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/discover-dark.png">
-  <img src="screenshots/discover-light.png" alt="Koi Store Discover showing category filters, top-rated Qt apps, and today's picks" width="960">
+  <img src="screenshots/discover-light.png" alt="Koi Store Discover showing collections and suggestions from the local catalog" width="960">
 </picture>
 
 [Light theme](screenshots/discover-light.png) · [Dark theme](screenshots/discover-dark.png) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md)
 
 ## Install on Cutefish
 
-Download the [Debian package and SHA256SUMS](https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0) into the same folder. The prebuilt package targets Debian 13 on amd64 and requires Cutefish Toolkit. Run these commands in the download folder. APT installs the package only if the checksum matches.
+The **0.26.2** package requires Debian 13 on amd64 and Cutefish Toolkit. Download `koi-store_0.26.2-1_amd64.deb` and `SHA256SUMS` from the [release page](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2) into the same folder. Run this command there to verify the download before installing.
 
 ```sh
-sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.18.0-1_amd64.deb
+sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.26.2-1_amd64.deb
 ```
 
-Open **Koi Store** from the launcher or run `koi-store` as your regular user.
+Open **Koi Store** from the launcher or run `koi-store` as your regular user. APT installs Flatpak with Koi Store. Flathub and Homebrew are optional.
 
-APT installs Flatpak with Koi Store. To add Flathub for your account, open **Flatpak** and choose **Add Flathub…**. To install Homebrew without opening a terminal, choose **Homebrew → Install Homebrew…** and review any required Debian packages. Both sources are optional. See [Set up software sources](docs/user-guide.md#set-up-software-sources).
+## What's new in 0.26.2
+
+- **Discover** starts searching as you type. Try `photo editor`, `screen recorder`, or an exact package name. Results are grouped into apps, tools, and libraries.
+- **Software Sources** now contains [Flatpak and Homebrew setup](docs/user-guide.md#set-up-software-sources). Under **Online content and privacy**, turn off **Load optional online content** to keep using cached listings without fetching new ratings, reviews, icons, or screenshots. Package checks and downloads can still use the network.
+- **Updates** lists packages from the Debian security archive first. Review Flatpak permission changes individually. Open **Activity** to follow queued operations or retry a failed one.
 
 ## Review changes before installing
 
@@ -33,12 +39,12 @@ These examples use simulated transactions. Actual sizes depend on your system.
 
 ## Dependencies
 
-Koi uses C++20, Qt 6, AppStream, APT, PackageKit, and Flatpak. On Debian 13, install the build and test dependencies with APT.
+Building from source requires CMake 3.22+, a C++20 compiler, Qt 6.8+, AppStream 1.0+, APT, PackageKit 1.3+, and Flatpak 1.14+. On Debian 13, install the build and test dependencies with APT.
 
 ```sh
 sudo apt install git g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins \
     libappstream-dev libapt-pkg-dev libpackagekit-glib2-dev libflatpak-dev \
-    packagekit flatpak libglib2.0-bin dbus-daemon
+    packagekit flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core appstream desktop-file-utils gzip dpkg-dev
 ```
 
 For the interface shown above, install [Cutefish Toolkit](https://github.com/cutefishos/cutefish-toolkit) before configuring CMake. On a Cutefish system with its package sources enabled, the following packages also enable translucent menus on Wayland.
@@ -51,6 +57,8 @@ CMake reports `Using native Cutefish window controls` and `Using Cutefish Waylan
 
 ## Build and run
 
+Cloning the repository checks out `main`. To build the revision you already have, start with `cmake --preset release` in the project directory. Run these commands as your regular user.
+
 ```sh
 git clone https://github.com/BluestYellow/koi-store.git
 cd koi-store
@@ -60,18 +68,15 @@ ctest --preset release
 ./build/release/koi-store
 ```
 
-Run Koi as your regular desktop user. The desktop authorization agent handles operations that need administrator access. Koi uses your configured package sources.
+Koi uses your configured package sources. The desktop authorization agent handles operations that need administrator access. For separate native Cutefish and Qt fallback builds, see the [verification guide](docs/verification.md#how-to-reproduce-the-checks).
 
 ### Build a Debian package
 
-To add Koi to your launcher, build and install a local package from the project directory. The example uses an amd64 build.
+After building and testing 0.26.2 on amd64, run the following from the project directory to add Koi to your launcher.
 
 ```sh
-cpack --config build/release/CPackConfig.cmake -G DEB -B build/packages
-cd build/packages
-sha256sum *.deb > SHA256SUMS
-sha256sum -c SHA256SUMS
-sudo apt install ./koi-store_0.18.0-1_amd64.deb
+cpack --config build/release/CPackConfig.cmake -G DEB -B build/packages && \
+    sudo apt install ./build/packages/koi-store_0.26.2-1_amd64.deb
 ```
 
 ## Feedback and contributions
@@ -86,4 +91,4 @@ I used Codex to assist in the development of Koi Store.
 
 ## License
 
-Koi Store is licensed under the [BSD 3-Clause License](LICENSE). The bundled [Cutefish surface blur protocol](src/protocols/cutefish-surface-blur-v1.xml) retains its [BSD 3-Clause license](src/protocols/LICENSE.cutefish-toolkit).
+Koi Store is licensed under the [BSD 3-Clause License](LICENSE). The [AppStream metadata](packaging/org.koi.Store.metainfo.xml) uses CC0-1.0. The bundled [Cutefish surface blur protocol](src/protocols/cutefish-surface-blur-v1.xml) retains its [BSD 3-Clause license](src/protocols/LICENSE.cutefish-toolkit).

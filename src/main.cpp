@@ -54,13 +54,19 @@ int main(int argc, char **argv) {
     parser.setApplicationDescription(Koi::tr("Koi Store helps you find and manage applications on Cutefish."));
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addPositionalArgument("package", "Review a local package, Flatpak source, or AppStream link.", "[file or link]");
-    parser.addOption({"background","Monitor updates only when enabled in preferences."});
+    parser.addPositionalArgument("package", Koi::tr("Review a local package, Flatpak source, or AppStream link."), "[file or link]");
+    parser.addOption({"background",Koi::tr("Monitor updates only when enabled in preferences.")});
+#ifdef STORE_UI_TESTS
     parser.addOption({"smoke-test", "Render the interface offscreen and exit without installing software."});
-    parser.addOption({"show-app", "Open a catalog entry by package ID.", "id"});
+#endif
+    parser.addOption({"show-app", Koi::tr("Open a catalog entry by package ID."), "id"});
     parser.process(app);
     const auto path = parser.positionalArguments().value(0);
+#ifdef STORE_UI_TESTS
     const bool smoke = parser.isSet("smoke-test");
+#else
+    constexpr bool smoke = false;
+#endif
     const bool background = !smoke && parser.isSet("background");
     const int mode = QSettings().value("updates/mode",0).toInt();
     if (background && (mode < 1 || mode > 2)) return 0;
@@ -89,7 +95,7 @@ int main(int argc, char **argv) {
         qWarning("Unable to open the running Koi Store window.");
         return 1;
     }
-    Window window(smoke,file,component);
+    Window window(smoke,file,component,background);
     if (!smoke && bus.isConnected()) {
         new Activation(&window);
         if (!bus.registerObject("/org/koi/Store",&window,QDBusConnection::ExportAdaptors)) {

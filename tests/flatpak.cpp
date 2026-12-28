@@ -38,7 +38,8 @@ App fixture(bool installed, bool updates = false) {
     }
     throw std::runtime_error("Missing fixture in the isolated catalog");
 }
-void change(const App &app, Action action) {
+void change(App app, Action action) {
+    if (action == Action::Install) app.revision = app.reviewedCommit();
     require(app.scope == "user" && app.origin == "fixture" && app.id == "org.example.StoreFixture",
             "Refusing to act on anything outside the fixture");
     bool sawProgress = false;
@@ -61,6 +62,29 @@ void verifyRemoval(const App &app) {
     require(QDir().mkpath(folder + "/data") && QDir().mkpath(sibling),"Private test folders");
     writeFile(saved,"my saved file");
     writeFile(other,"unrelated");
+    const auto temp = folder + "/cache";
+    require(QDir().mkpath(temp+"/nested") && QDir().mkpath(folder+"/tmp"),"Create private cache");
+    writeFile(temp+"/nested/blob","old");
+    writeFile(folder+"/tmp/.hidden","temp");
+    const auto approved = folders(app);
+    qint64 bytes = 0;
+    for (const auto &entry : approved) {
+        if (entry.disposable) {
+            require(entry.reclaimable >= 0,"Missing cache estimate");
+            bytes += entry.reclaimable;
+        } else require(entry.reclaimable == -1,"Private data counted as cache");
+    }
+    require(bytes > 0,"Empty estimate for allocated cache files");
+    writeFile(temp+"/nested/blob","changed");
+    require(!clearCache(app,approved).ok,"Cache changed after review");
+    require(QFile::link(saved,temp+"/link") && cacheFingerprint(app,temp).isEmpty() &&
+            QFile::remove(temp+"/link"),"Unsafe cache link");
+    require(!::link(QFile::encodeName(saved),QFile::encodeName(temp+"/hard")) &&
+            cacheFingerprint(app,temp).isEmpty() && QFile::remove(temp+"/hard"),"Shared file");
+    require(clearCache(app,folders(app)).ok && !QFile::exists(temp+"/nested") &&
+            !QFile::exists(folder+"/tmp/.hidden") && QFile::exists(saved),"Clear verified cache only");
+    require(QFile::rename(temp,temp+".old") && QFile::link(folder+"/data",temp) &&
+            cacheFingerprint(app,temp).isEmpty() && QFile::remove(temp),"Reject replaced cache root");
     const auto cache = folder + "/.ld.so";
     const auto active = cache + "/active";
     const auto first = QString(64,'a');
@@ -147,7 +171,7 @@ void verifyRemoval(const App &app) {
     reviewed = reviewRemoval(blocked);
     require(reviewed.available() && QFile::link(sibling,trash),"Set up redirected Trash");
     const auto skipped = removeApp(blocked,{},reviewed);
-    require(skipped.ok && skipped.text.contains("skipped") && QFile::exists(saved)
+    require(skipped.ok && skipped.cleanup == Cleanup::Skipped && skipped.text.contains("skipped") && QFile::exists(saved)
             && !QFile::exists(sibling+"/files"),"Unsafe Trash redirect or deletion fallback");
     require(QFile::remove(trash),"Clear test redirect");
     change(fixture(false),Action::Install);
@@ -155,7 +179,7 @@ void verifyRemoval(const App &app) {
     reviewed = reviewRemoval(fresh);
     require(reviewed.available(),reviewed.reason);
     const auto outcome = removeApp(fresh,{},reviewed);
-    require(outcome.ok && !QFile::exists(folder),outcome.text);
+    require(outcome.ok && outcome.cleanup == Cleanup::Trashed && !QFile::exists(folder),outcome.text);
     auto files = QDir(trash+"/files").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     require(files.size() == 1 && files.first().startsWith(app.id + "-"),"Unexpected Trash contents");
     QFile info(trash + "/info/" + files.first() + ".trashinfo");
@@ -228,6 +252,12 @@ int main(int argc, char **argv) {
         require(!applyFlatpakFile(selected,"user").ok,"Changed package was accepted");
         auto item = fixture(false);
         const auto info = preview(item,{});
+        item.revision = info.revision;
+        require(item.revision.size() == 64,"Missing install commit");
+        auto stale = item;
+        stale.revision = QString(64,'0');
+        require(!transact(stale,Action::Install,{}).ok,"Unexpected revision accepted");
+        fixture(false);
         require(!info.downloadSize.isEmpty() && !info.installedSize.isEmpty(),"Missing package sizes");
         require(info.access.contains("Network"),"Missing Flatpak permission");
         require(!info.runtime.installed && info.runtime.name == "org.example.Platform 1",
@@ -259,9 +289,10 @@ int main(int argc, char **argv) {
         Catalog platforms;
         addFlatpaks(platforms,true,true,{"user"});
         bool foundPlatform = false;
-        for (const auto &update : platforms.pendingUpdates()) {
+        for (auto update : platforms.pendingUpdates()) {
             if (update.isRuntime && update.ref == platform && update.scope == "user" && update.origin == "fixture") {
                 foundPlatform = true;
+                reviewFlatpakAccess(update);
                 auto outcome = transact(update,Action::Update,{});
                 require(outcome.ok,outcome.text);
             }
@@ -290,14 +321,34 @@ int main(int argc, char **argv) {
                 "The automatic update did not keep the reviewed revision");
         auto manual = fixture(true,true);
         require(!manual.next.isEmpty(),"The revision with new access needs manual review");
+        reviewFlatpakAccess(manual);
+        require(manual.accessChanges.verified && manual.accessChanges.changed && manual.accessChanges.text.contains("home"),"Missing manual access change");
         change(manual,Action::Update);
         auto updated = fixture(true,true);
         require(updated.next.isEmpty(),"The update is still pending");
         require(updated.key() == installed.key(),"Application identity changed unexpectedly");
+        // The same two rules in reverse order change the effective home grant.
+        const auto rules = "[Application]\nname=org.example.StoreFixture\nruntime=" + platform +
+            "\nsdk=" + platform + "\ncommand=fixture\n[Context]\nfilesystems=";
+        writeFile(app + "/metadata",rules + "home;!~;\n");
+        command({"build-export",repo,app,"stable"});
+        command({"update","--user","--noninteractive","--assumeyes",updated.flatpakRef()});
+        require(!command({"info","--user","--show-permissions",updated.flatpakRef()}).contains("filesystems=home;"),
+                "Expected the final denial to remove home access");
+        writeFile(app + "/metadata",rules + "!~;home;\n");
+        command({"build-export",repo,app,"stable"});
+        auto ambiguous = fixture(true,true);
+        reviewFlatpakAccess(ambiguous);
+        require(!ambiguous.revision.isEmpty() && !ambiguous.accessChanges.verified && !ambiguous.unchangedAccess,
+                "Reordered home aliases must not qualify for bulk review");
+        command({"update","--user","--noninteractive","--assumeyes",updated.flatpakRef()});
+        require(command({"info","--user","--show-permissions",updated.flatpakRef()}).contains("filesystems=home;"),
+                "Expected the final grant to enable home access");
         auto dirs = folders(updated);
         require(!dirs.isEmpty() && dirs.first().path.startsWith(root + "/"),"Expected an isolated installation path");
         command({"build-export",repo,app,"beta"});
         command({"install","--user","--noninteractive","--assumeyes","fixture","app/"+updated.id+"/"+arch+"/beta"});
+        require(cacheFingerprint(updated,root+"/HOME/.var/app/"+updated.id+"/cache").isEmpty(),"Shared branch cache");
         require(reviewRemoval(updated).reason.contains("Another installation"),"Did not detect a second branch");
         command({"uninstall","--user","--noninteractive","--assumeyes","app/"+updated.id+"/"+arch+"/beta"});
         verifyRemoval(updated);

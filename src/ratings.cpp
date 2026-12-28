@@ -1,5 +1,6 @@
 #include "ratings.h"
 #include "store.h"
+#include "packagepolicy.h"
 #include <QDateTime>
 #include <QTimeZone>
 #include <QDir>
@@ -34,6 +35,22 @@ const QList<QPair<QString,QStringList>> topics{
 };
 }
 
+void orderApps(QList<int> &rows, const Catalog &catalog, const Ratings &ratings, Order order) {
+    if (order == Order::Default) return;
+    QHash<int,qint64> scores;
+    if (order != Order::Name) {
+        for (int row : std::as_const(rows)) {
+            const auto &app = catalog.apps.at(row);
+            if (order == Order::Recent) scores[row] = app.listing ? app.listing->latest : 0;
+            else scores[row] = ratingFor(app,ratings).count;
+        }
+    }
+    std::stable_sort(rows.begin(),rows.end(),[&](int i, int j) {
+        if (scores.value(i) != scores.value(j)) return scores.value(i) > scores.value(j);
+        return catalog.apps.at(i).name.compare(catalog.apps.at(j).name,Qt::CaseInsensitive) < 0;
+    });
+}
+
 QStringList collections() {
     QStringList titles{QT_TRANSLATE_NOOP("Koi","Made for Cutefish"),QT_TRANSLATE_NOOP("Koi","Popular Apps"),QT_TRANSLATE_NOOP("Koi","Recently Updated"),QT_TRANSLATE_NOOP("Koi","New Releases")};
     for (const auto &topic : topics) titles << topic.first;
@@ -51,7 +68,7 @@ QList<int> browse(const Catalog &catalog, const Ratings &ratings, const QString 
         const auto &app = catalog.apps.at(i);
         auto info = app.listing;
         switch (topic) {
-        case 0: return !app.id.startsWith("cutefish-") && !app.componentId().startsWith("org.cutefish.");
+        case 0: return !Policy::desktopPackage(app.id) && !app.componentId().startsWith("org.cutefish.");
         case 1: score[i] = ratingFor(app,ratings).count; return score[i] <= 0;
         case 2: case 3:
             if (!info || info->latest <= 0 || info->latest >= tomorrow) return true;
@@ -112,6 +129,57 @@ Ratings loadRatings(bool refresh, bool offline) {
     if (dir.mkpath(".") && output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size())
         output.commit();
     return ratings;
+}
+
+DiscoverPicks discoverApps(const Catalog &catalog, const Ratings &ratings, QDate day) {
+    auto picks = discoverQt6(catalog,ratings,day);
+    QSet<QString> seen;
+    for (const auto &pick : picks.top + picks.daily) seen.insert(catalog.apps.at(pick.index).componentId());
+    auto select = [&](QList<RatedApp> &out, const QStringList &tags) {
+        for (int i = 0; i < catalog.apps.size(); ++i) {
+            const auto &app = catalog.apps.at(i);
+            if (!app.graphical || !app.listing || app.componentId().isEmpty() ||
+                (app.source == Source::Flatpak && !app.ref.endsWith("/stable")) ||
+                seen.contains(app.componentId())) continue;
+            if (std::none_of(tags.begin(),tags.end(),[&](auto &tag) { return app.listing->categories.contains(tag); })) continue;
+            auto rating = ratingFor(app,ratings);
+            if (rating.count >= DiscoverPicks::dailyVotes && rating.average >= DiscoverPicks::minStars)
+                out.append({i,rating});
+        }
+        std::stable_sort(out.begin(),out.end(),[](const RatedApp &a,const RatedApp &b) {
+            return a.rating.count > b.rating.count;
+        });
+        int used = 0;
+        out.removeIf([&](const RatedApp &choice) {
+            if (used == DiscoverPicks::perList) return true;
+            const auto id = catalog.apps.at(choice.index).componentId();
+            if (seen.contains(id)) return true;
+            seen.insert(id);
+            ++used;
+            return false;
+        });
+    };
+    select(picks.creative,{"Graphics","Photography","Audio","Video","AudioVideoEditing"});
+    select(picks.work,{"Office","Productivity","Development","Education"});
+    if (picks.creative.isEmpty() && picks.work.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty()) {
+        auto apps = catalog.search(Filter::AllApps,{});
+        std::shuffle(apps.begin(),apps.end(),std::mt19937{static_cast<unsigned>(day.toJulianDay())});
+        QSet<QString> categories;
+        for (int pass = 0; pass < 2 && !apps.isEmpty(); ++pass) {
+            for (int n = 0; n < apps.size() && picks.local.size() < DiscoverPicks::perList; ++n) {
+                const int i = apps.at(n);
+                const auto &app = catalog.apps.at(i);
+                const auto category = app.listing ? app.listing->categories.value(0) : QString();
+                if ((!pass && (category.isEmpty() || categories.contains(category))) ||
+                    !app.managed() || seen.contains(app.key()) ||
+                    (app.source == Source::Flatpak && !app.ref.endsWith("/stable"))) continue;
+                picks.local.append(RatedApp{i,{}});
+                categories.insert(category);
+                seen.insert(app.key());
+            }
+        }
+    }
+    return picks;
 }
 
 DiscoverPicks discoverQt6(const Catalog &catalog, const Ratings &ratings, QDate day) {

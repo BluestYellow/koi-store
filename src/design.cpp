@@ -2,8 +2,8 @@
 #include "design.h"
 #include <QStyle>
 #include <array>
+#include <cmath>
 #include <QApplication>
-#include <QDBusInterface>
 #include <QImageReader>
 #include <QPluginLoader>
 #include <QLibraryInfo>
@@ -20,25 +20,36 @@
 #endif
 
 namespace Design {
-Theme appearance(bool forceDark, bool ignoreSession) {
+double contrast(const QColor &first, const QColor &second) {
+    const auto luminance = [](QColor color) {
+        auto linear = [](double c) { return c <= 0.04045 ? c/12.92 : std::pow((c+0.055)/1.055,2.4); };
+        return 0.2126*linear(color.redF()) + 0.7152*linear(color.greenF()) + 0.0722*linear(color.blueF());
+    };
+    const auto x = luminance(first), y = luminance(second);
+    return (qMax(x,y)+0.05)/(qMin(x,y)+0.05);
+}
+
+static QColor buttonFill(QColor accent) {
+    while (contrast(accent,Qt::white) < 4.55) accent = accent.darker(105);
+    return accent;
+}
+
+Theme appearance(bool forceDark, bool ignoreSession, const QVariantMap &properties) {
     bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
     int accent = 0;
     bool colored = true;
     double pointSize = 9;
     if (!ignoreSession) {
-        QDBusInterface service("org.cutefish.Services", "/org/cutefish/Services/Appearance",
-                               "org.cutefish.Services.Appearance");
-        service.setTimeout(1200);
-        if (service.isValid()) {
-            dark = service.property("isDarkMode").toBool();
-            accent = service.property("accentColor").toInt();
-            const auto preference = service.property("coloredWindowControls");
+        if (!properties.isEmpty()) {
+            dark = properties.value("isDarkMode").toBool();
+            accent = properties.value("accentColor").toInt();
+            const auto preference = properties.value("coloredWindowControls");
             if (preference.isValid()) colored = preference.toBool();
-            const auto icons = service.property("iconTheme").toString();
+            const auto icons = properties.value("iconTheme").toString();
             if (!icons.isEmpty()) QIcon::setThemeName(icons);
-            const double points = service.property("systemFontPointSize").toDouble();
+            const double points = properties.value("systemFontPointSize").toDouble();
             if (points > 0) pointSize = points;
-            auto family = service.property("systemFont").toString();
+            auto family = properties.value("systemFont").toString();
             if (!family.isEmpty()) {
                 auto f = qApp->font();
                 f.setFamily(family);
@@ -60,7 +71,20 @@ Theme appearance(bool forceDark, bool ignoreSession) {
     auto native = dark ? ui::Theme::dark() : ui::Theme::light();
     constexpr std::array accents{ui::accent::blue,ui::accent::red,ui::accent::green,ui::accent::purple,
                                  ui::accent::pink,ui::accent::orange,ui::accent::grey};
-    native.highlight = accents.at(qBound(0,accent,int(accents.size()-1)));
+    const auto chosen = accents.at(qBound(0,accent,int(accents.size()-1)));
+    native.highlight = ui::Color::rgb(buttonFill(QColor::fromRgba(chosen.argb())).rgb());
+    native.disabledText = ui::Color::rgb(dark ? 0xb4b6c0 : 0x575965);
+    static const bool adjusted = [] {
+        ui::ColorProvider::addMixer([](ui::ColorMixer &mixer,const ui::Theme &) {
+            using Id = ui::ColorId;
+            mixer[Id::TextFieldPlaceholder] = Id::DisabledText;
+            mixer[Id::DestructiveAction] = ui::Color::rgb(0xbd3530);
+            mixer[Id::DialogButtonDestructiveBackground] = Id::DestructiveAction;
+            mixer[Id::DialogButtonDestructiveText] = ui::Color::rgb(0xffffff);
+        });
+        return true;
+    }();
+    Q_UNUSED(adjusted);
     native.fontPointSize = pointSize;
     native.fontFamily = font.family().toStdString();
     native.iconTheme = QIcon::themeName().toStdString();
@@ -74,10 +98,10 @@ Theme appearance(bool forceDark, bool ignoreSession) {
 #else
     const QStringList colors = dark ? QStringList{"#79baff","#ff848c","#51d798","#c0a2ff","#ff96c5","#ffb368","#c0c4ce"}
                                     : QStringList{"#0866cf","#c42b40","#04734e","#7544d3","#bc2873","#ae4d05","#505869"};
-    QColor primary(colors.value(accent, colors.first()));
+    QColor primary = buttonFill(QColor(colors.value(accent, colors.first())));
     const auto tint = dark ? QColor(255,255,255,13) : QColor(50,50,56,26);
     if (dark) return {"#1c1c1f","#232429","#292a30","#f7f7fa","#b4b6c0","#393a43",primary,tint,"#ff8888",true,colored};
-    return {"#ffffff","#ececf1","#f5f6f9","#181a22","#636876","#e5e7ed",primary,tint,"#bd2938",false,colored};
+    return {"#ffffff","#ececf1","#f5f6f9","#181a22","#575965","#e5e7ed",primary,tint,"#bd2938",false,colored};
 #endif
 }
 
@@ -98,6 +122,7 @@ QString style(const Theme &t) {
         }
         QLabel, QPlainTextEdit, QLineEdit { background: transparent; border: 0; padding: 0; color: %2; selection-background-color: %6; selection-color: white; }
         QLabel#muted { color: %5; }
+        QLineEdit { placeholder-text-color: %5; }
         QFrame#rule { background: %4; border: 0; }
         QScrollBar:vertical { width: 8px; background: transparent; }
         QPushButton { border: 0; padding: 0; background: transparent; }
@@ -117,6 +142,7 @@ QString style(const Theme &t) {
         QWidget#rail { background: %3; border-right: 1px solid %4; }
         QLabel { color: %2; background: transparent; }
         QLabel#muted { color: %5; }
+        QLineEdit { placeholder-text-color: %5; }
         QFrame#rule { background: %4; border: 0; }
         QLineEdit { color: %2; %13 selection-background-color: %6; selection-color: white; }
         QPushButton { border: 1px solid transparent; padding: 4px 10px; border-radius: 10px; color: %2; background: %8; }
@@ -128,7 +154,7 @@ QString style(const Theme &t) {
         QPushButton#nav:hover { background: %10; }
         QPushButton#nav:checked, QPushButton#nav:pressed { background: %7; }
         QPushButton#action, QPushButton#tab:checked { background: %6; color: white; }
-        QPushButton#text { background: transparent; color: %6; padding: 4px 7px; }
+        QPushButton#text { background: transparent; color: %2; padding: 4px 7px; }
         QPushButton#text:disabled { color: %5; }
         QPushButton#remove { color: %9; }
         QFrame#panel { background: %8; border-radius: 12px; }
@@ -145,7 +171,7 @@ QString style(const Theme &t) {
 #endif
 }
 
-static QPixmap readDesktopIcon(const QString &path, int pixels) {
+static QImage readDesktopIcon(const QString &path, int pixels) {
     // Cutefish ships an SVG reader backed by librsvg. It supports the masks
     // and shadows used by the desktop theme, including embedded image layers.
     static QPluginLoader loader(QLibraryInfo::path(QLibraryInfo::PluginsPath)
@@ -153,23 +179,49 @@ static QPixmap readDesktopIcon(const QString &path, int pixels) {
     static auto plugin = qobject_cast<QImageIOPlugin *>(loader.instance());
     QFile source(path);
     const QSize size(pixels,pixels);
-    if (plugin && source.open(QIODevice::ReadOnly)) {
+    if (plugin && path.endsWith(".svg",Qt::CaseInsensitive) && source.open(QIODevice::ReadOnly)) {
         std::unique_ptr<QImageIOHandler> reader(plugin->create(&source,"svg"));
         if (reader) {
             QImage image;
             reader->setOption(QImageIOHandler::ScaledSize,size);
             if (reader->read(&image))
-                return QPixmap::fromImage(image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                return image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         }
     }
     QImageReader reader(path);
     reader.setScaledSize(size);
-    return QPixmap::fromImage(reader.read());
+    return reader.read();
 }
 
 Listings &listings() {
     static Listings cache;
     return cache;
+}
+
+void Listings::requestIcon(const QString &name, const QString &key, bool cutefish) {
+    if (pending.contains(key) || pending.size() >= 48) return;
+    pending.insert(key);
+    iconWorkers.start([this,name,key,cutefish] {
+        QString path;
+        if (name.startsWith('/')) path = name;
+        else if (Store::validId(name)) {
+            QStringList patterns{"icons/hicolor/scalable/apps/%1.svg"};
+            for (int size : {192,256,512,1024,128,96,64,48,32,24,16})
+                patterns << QString("icons/hicolor/%1x%1/apps/%2.png").arg(size);
+            patterns << "pixmaps/%1.png" << "pixmaps/%1.svg" << "pixmaps/%1.xpm";
+            if (cutefish) patterns.prepend("icons/Cutefish/apps/scalable/%1.svg");
+            for (const auto &pattern : patterns) {
+                path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,pattern.arg(name));
+                if (!path.isEmpty()) break;
+            }
+        }
+        auto image = path.isEmpty() ? QImage{} : readDesktopIcon(path,192);
+        QMetaObject::invokeMethod(this,[this,key,name,image=std::move(image)] {
+            pending.remove(key);
+            icons.insert(key,new QImage(image));
+            Q_EMIT iconReady(name);
+        },Qt::QueuedConnection);
+    });
 }
 
 void Listings::insert(const QString &id, Store::FlathubListing data) {
@@ -178,6 +230,11 @@ void Listings::insert(const QString &id, Store::FlathubListing data) {
 }
 
 QString summary(const Store::App &app) {
+    if (app.lastKnownOnly) return Koi::tr("Last known update. Check this source again before installing.");
+    if (app.installed && !app.next.isEmpty()) {
+        const auto installed = app.version.isEmpty() ? Koi::tr("Unknown") : app.version;
+        return Koi::tr("%1 → %2  ·  %3").arg(installed,app.next,Store::updateSize({app}));
+    }
     if (const auto info = listings().get(app); info && !info->summary.isEmpty()) return info->summary;
     return app.summary;
 }
@@ -190,33 +247,25 @@ QPixmap artwork(const Store::App &app, int size, qreal dpr) {
         return icon;
     }
     const auto suffix = "|" + QString::number(size) + "/" + QString::number(dpr);
-    const auto cacheKey = "icon:" + QString::number(int(app.source)) + "|" + app.icon + suffix;
+    const auto cacheKey = "icon:" + QIcon::themeName() + "|" + QString::number(int(app.source)) + "|" + app.icon + suffix;
     QPixmap image;
     if (QPixmapCache::find(cacheKey, &image)) return image;
-    // Some Cutefish icon themes have a user overlay without an index.theme.
-    // Resolve the system SVG explicitly when the overlay masks its parent.
-    if (Store::validId(app.icon) && app.installed) {
-        if (QIcon::themeName() == "Cutefish" || QIcon::themeName().isEmpty()) {
-            const auto path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                "icons/Cutefish/apps/scalable/" + app.icon + ".svg");
-            if (!path.isEmpty()) {
-                image = readDesktopIcon(path,qRound(size*dpr));
+    bool waiting = false;
+    if (!app.icon.isEmpty()) {
+        const auto key = QIcon::themeName() + "|" + app.icon;
+        auto &cache = listings();
+        if (auto local = cache.icons.object(key)) {
+            if (!local->isNull()) {
+                const int pixels = qRound(size*dpr);
+                image = QPixmap::fromImage(local->scaled(pixels,pixels,Qt::KeepAspectRatio,Qt::SmoothTransformation));
                 image.setDevicePixelRatio(dpr);
             }
+        } else {
+            waiting = true;
+            cache.requestIcon(app.icon,key,QIcon::themeName() == "Cutefish");
         }
-        const auto pixmap = QStandardPaths::locate(QStandardPaths::GenericDataLocation, "pixmaps/" + app.icon + ".png");
-        if (image.isNull() && !pixmap.isEmpty() && !QIcon::hasThemeIcon(app.icon)) image = QIcon(pixmap).pixmap(QSize(size,size),dpr);
-    }
-    if (image.isNull() && !app.icon.isEmpty()) {
-        auto icon = app.icon.startsWith('/') ? QIcon(app.icon) : QIcon::fromTheme(app.icon);
-        if (!icon.isNull()) image = icon.pixmap(QSize(size,size), dpr);
-    }
-    if (image.isNull() && app.installed && Store::validId(app.icon)) {
-        for (const auto &suffix : {"scalable/apps/%1.svg","128x128/apps/%1.png","64x64/apps/%1.png","48x48/apps/%1.png"}) {
-            const auto path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                "icons/hicolor/" + QString(suffix).arg(app.icon));
-            if (!path.isEmpty()) { image = QIcon(path).pixmap(QSize(size,size), dpr); break; }
-        }
+        if (image.isNull() && !app.icon.startsWith('/'))
+            image = QIcon::fromTheme(app.icon).pixmap(QSize(size,size),dpr);
     }
     if (image.isNull()) {
         using Store::Source;
@@ -225,20 +274,12 @@ QPixmap artwork(const Store::App &app, int size, qreal dpr) {
             app.source == Source::Desktop ? "application-x-executable" : "package-x-generic";
         const auto key = "mime:" + type + suffix;
         if (!QPixmapCache::find(key,&image)) {
-            if (QIcon::themeName() == "Cutefish") {
-                const auto path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                    "icons/Cutefish/mimetypes/scalable/" + type + ".svg");
-                if (!path.isEmpty()) {
-                    image = readDesktopIcon(path,qRound(size*dpr));
-                    image.setDevicePixelRatio(dpr);
-                }
-            }
             if (image.isNull()) image = QIcon::fromTheme(type,qApp->style()->standardIcon(QStyle::SP_FileIcon))
                                              .pixmap(QSize(size,size),dpr);
             QPixmapCache::insert(key,image);
         }
     }
-    QPixmapCache::insert(cacheKey, image);
+    if (!waiting) QPixmapCache::insert(cacheKey,image);
     return image;
 }
 
@@ -255,21 +296,27 @@ QVariant Model::data(const QModelIndex &index, int role) const {
     if (role == Qt::SizeHintRole) return QSize(200,rowHeight());
 #ifndef STORE_CUTEFISH_CONTROLS
     if (role == Qt::DecorationRole) return artwork(a,36);
+    if (role == Qt::DisplayRole && a.source == Store::Source::Brew)
+        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? Koi::tr("Installed") + " " + a.version : Koi::tr("Available")) +
+               (a.next.isEmpty() ? QString() : " → " + a.next) + "\n" + summary(a);
     if (role == Qt::DisplayRole)
-        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? "Installed" : a.technology()) + "\n" + summary(a);
+        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? Koi::tr("Installed") : a.toolkitEstimate()) + "\n" + summary(a);
 #endif
     if (role == Qt::DisplayRole || role == Qt::AccessibleTextRole)
-        return a.name + ", " + a.provider() + (a.installed ? ", installed" : "");
+        return a.name + ", " + a.provider() + (a.installed ? Koi::tr(", installed") : QString());
     if (role == Qt::AccessibleDescriptionRole) {
-        QStringList info{summary(a),a.version};
-        if (!a.next.isEmpty()) info << Koi::tr("Update available to %1").arg(a.next);
+        QStringList info{summary(a),a.version,a.toolkitEstimate()};
+        if (!a.next.isEmpty()) info << a.updateCategory() << Koi::tr("Update available to %1").arg(a.next);
         if (a.source == Store::Source::Flatpak)
             info << a.origin << (a.scope == "user" ? Koi::tr("Current user") : Koi::tr("All users"))
                  << a.ref.section('/',2) << a.arch;
         info.removeAll(QString());
         return info.join(". ");
     }
-    if (role == Qt::ToolTipRole) return a.name + " • " + a.id;
+    if (role == Qt::ToolTipRole && !a.next.isEmpty())
+        return a.name + " • " + a.provider() + " • " + a.updateCategory() + "\n" + summary(a);
+    if (role == Qt::ToolTipRole) return a.name + " • " + a.id + " • " + a.provider() +
+        (a.toolkitEstimate().isEmpty() ? QString() : "\n" + a.toolkitEstimate() + Koi::tr(" (estimated from runtime or dependencies)"));
     return {};
 }
 

@@ -2,7 +2,7 @@
 #include "design.h"
 #include "activity.h"
 #include "sources.h"
-#include "ratings.h"
+#include "discovercache.h"
 #include <QLineEdit>
 #include <QLabel>
 #include <QDateTime>
@@ -18,13 +18,17 @@
 #include <QVBoxLayout>
 #include <optional>
 
+class QComboBox;
+namespace Widgets { enum class RemovalChoice; }
+
 class Window final : public QMainWindow {
     Q_OBJECT
 public:
-    Window(bool smoke, const QString &localDeb, const QString &appId);
-    ~Window() override { listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
+    Window(bool smoke, const QString &localDeb, const QString &appId, bool background);
+    ~Window() override { Design::listings().iconWorkers.waitForDone(); searches.clear(); searches.waitForDone(); catalogs.waitForDone(); listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
     void activateStore(const QString &file,const QString &component);
 protected:
+    void keyPressEvent(QKeyEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
@@ -46,12 +50,18 @@ private:
         });
     }
     void build();
+    static QString titleFor(Filter section);
+    static bool installedSection(Filter section);
+    static QString description(const App &app);
     void navigate(Filter next, const QString &topic = {});
     struct Page {
         Filter section;
         QString query, key, collection;
         int scroll;
         Store::Deb local;
+        Store::Order order;
+        int searchGroup;
+        QString resultKey;
     };
     Page currentPage() const;
     void rememberPage();
@@ -61,8 +71,17 @@ private:
     void restoreScroll(QAbstractScrollArea *area);
     QList<Page> past, future;
     QString query, collection;
+    Store::Order order = Store::Order::Default;
+    int searchGroup = -1;
     QPointer<QAbstractScrollArea> scrollArea;
-    void render();
+    void render(std::optional<QList<int>> matches = {});
+    void searchAsYouType();
+    void showResults(QList<int> indices);
+    int searchSerial = 0, themeSerial = 0;
+    bool focusResults = false;
+    QThreadPool searches, catalogs;
+    int catalogSerial = 0;
+    void applyTheme(const QVariantMap &properties);
     void discover(QVBoxLayout *body);
     void requestRatings(bool refresh);
     void loadVisibleListings();
@@ -74,6 +93,7 @@ private:
     void clearSelection();
     void reload(bool refresh = false, bool updates = false, QString completion = {}, bool automatic = false);
     void configureMonitor();
+    void discardBrowseCatalog();
     void scheduledCheck();
     void finishScheduledCheck();
     void updateOptions();
@@ -85,15 +105,21 @@ private:
     void syncFooter();
     void updateProgress(const Store::Progress &event);
     void syncAction();
+    void whenIdle(QPushButton *button, bool available = true);
     void busy(QString message, bool changing = false, const App *app = nullptr);
     void notice(const QString &message, const QString &details = {});
+    void catalogWarning(const QString &completion, bool updates);
     void installFile(const QString &path);
     void launch(const App &app);
+    void watchLaunch(const QString &program, const QStringList &args, const QString &name);
     void change(App app, Action action, Store::Deb deb = {});
     void cleanup(const App &app);
     QList<App> reviewUpdates(const QList<App> &updates);
     void enqueue(const QList<Store::Job> &jobs);
     void runNext();
+    using Work = std::function<Store::Result()>;
+    void perform(App app, const QString &operation, const QString &message, Work work,
+                 std::function<void(Store::Result)> finish);
     void aboutDialog();
     void activityDialog();
     void manageSources();
@@ -110,11 +136,45 @@ private:
     Store::ActivityLog log;
     QList<QPair<Store::Job,QString>> failures;
     QString logFile;
-    int successes = 0, errors = 0, cancellations = 0;
+    int skippedCleanups = 0, successes = 0, errors = 0, cancellations = 0;
+#ifdef STORE_UI_TESTS
     std::function<Store::Result(const Store::Job &)> simulateJob;
+#endif
     bool historySaved = true;
     QStringList outcomes;
+#ifdef STORE_UI_TESTS
+    bool uiPassed = true;
+    QString saveDir;
+    bool capture(const QString &name);
+    void verifyAbout(const QString &name);
+    void verifySidebar();
+    void verifyDialog(const QString &name);
+    void verifyInstall(const QString &name, bool local = false);
+    void verifyRemoval(const QString &name, bool available, Widgets::RemovalChoice expected, Store::Source provider = Store::Source::Flatpak);
+    void verifySetup(const QString &suffix);
+    void verifyBatch(const QString &name);
+    void verifyContrast();
+    void historyButton(const QString &id, bool enabled, bool click = false);
+    void checkPicker(QComboBox *box,const QString &name,bool select);
+    void verifyListReturn(const QString &name);
+    void verifySources(const QString &name);
+    void verifyUpdates(int searchTop);
+    void previewCapture(const QString &name);
+    void verifyActions(const QString &name);
+    void verifyDebian(const QString &name, Store::Deb deb);
+    void verifyBrew(const QString &name);
+    bool verifyStartup();
+    bool verifyBrowsing();
+    void verifyInstalledNavigation();
+    void verifySearchFlow();
+    void verifyUpdatePreferences(int searchTop);
+    void verifyVariants();
+    void verifyDarkTheme(Store::Deb apt, int searchTop);
+    void verifyActivityQueue();
+    Store::Deb debianFixture();
+    void verifyPreviewFlow();
     void verifyUi();
+#endif
     Design::Theme theme;
     QThreadPool pool, previews, listingWorkers;
     QTimer listingDelay, dailyRotation;
@@ -130,6 +190,10 @@ private:
     bool restartNeeded = false;
     std::optional<Store::Ratings> ratings;
     Store::DiscoverPicks picks;
+    Store::DiscoverCache discoverCache;
+    QString pendingDiscoverKey;
+    bool cacheRequested = false;
+    int savedCatalog = -1;
     bool loadingRatings = false;
     Filter section = Filter::Discover;
     std::optional<App> selected;
@@ -138,7 +202,12 @@ private:
     bool smoke, darkPreview = false;
     const bool integrated;
     int generation = 0, scrollPosition = 0, sidebarWidth = 188;
-    QString pendingFile, pendingId;
+    QList<QPair<QString,QString>> requests;
+    QPushButton *nextRequest = nullptr;
+    QTimer requestTimer;
+    bool holdNextRequest = false;
+    void openNextRequest();
+    void syncRequests();
     QTimer debounce;
     QLineEdit *search = nullptr;
     QWidget *container = nullptr;
@@ -151,8 +220,10 @@ private:
     QWidget *footer = nullptr;
     QLabel *status = nullptr, *activityIcon = nullptr, *stage = nullptr, *percent = nullptr, *rate = nullptr;
     QProgressBar *progress = nullptr;
-    QPushButton *showDetails = nullptr, *dismiss = nullptr, *stopButton = nullptr;
-    QListView *list = nullptr;
+    QPushButton *retryCatalog = nullptr, *showDetails = nullptr, *dismiss = nullptr, *stopButton = nullptr;
+    QListView *list = nullptr, *resultView = nullptr;
+    QString resultKey;
+    bool restoreListFocus = false;
     Design::Model *model = nullptr;
     QList<QPair<Filter,QPushButton *>> navigation;
 };

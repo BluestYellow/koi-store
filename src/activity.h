@@ -3,11 +3,14 @@
 #include "removal.h"
 #include <QDateTime>
 #include <QJsonArray>
+#include <QUuid>
 
 namespace Store {
+bool setMonitorStartup(const QString &root,bool enable);
 bool automaticCandidate(const App &app);
 bool checkDue(QDateTime last,QDateTime now);
 bool canCheckAlongsideDesktop(const QString &state);
+void reviewFlatpakAccess(App &app);
 void checkAutomaticAccess(Catalog &catalog);
 struct Job {
     App app;
@@ -16,9 +19,13 @@ struct Job {
     std::optional<RemovalReview> cleanup{};
     Job(const App &item, Action operation, Deb local = {}, std::optional<RemovalReview> review = {})
         : app(item), action(operation), file(std::move(local)), cleanup(std::move(review)) {}
+    QString operation;
+    QString eventId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QString verb() const;
+    QString installedVersion(const QString &brew) const;
 };
 
+QString recoveryHint(const QJsonObject &record);
 struct ActivityLog {
     QJsonArray records;
     void append(const Job &job, const Result &result);

@@ -18,7 +18,7 @@ void installMenuHost();
 QComboBox *picker();
 QLineEdit *textField(QVBoxLayout *layout, const QString &label, const QString &value);
 void useTextMenu(QWidget *widget);
-bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action);
+bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action, bool destructive);
 QCheckBox *checkBox(const QString &title);
 QWidget *document(const QString &message);
 QWidget *detailValue(const QString &value);
@@ -28,7 +28,8 @@ void useLabel(QLabel *label, bool muted);
 void usePanel(QWidget *panel);
 void useList(QListView *list);
 QPushButton *sidebar(const QString &title, const QString &icon);
-QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QString &votes, qreal scale);
+QPushButton *collectionRow(const QString &title, const QString &caption, int index);
+QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QString &votes, qreal scale, const QImage &image = {});
 void setPicture(QWidget *widget, const QPixmap &pixmap);
 QPushButton *picture(const QPixmap &pixmap);
 

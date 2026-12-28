@@ -63,7 +63,7 @@ QCheckBox *checkBox(const QString &title) {
     return host;
 }
 
-bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action) {
+bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action, bool destructive) {
 #ifdef STORE_CUTEFISH_CONTROLS
     // Keep long manifests, paths and checksums in a scrollable review.
     if (message.size() > 600 || title.size() > 80) return false;
@@ -78,7 +78,7 @@ bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QStri
     alert->setText(message.toStdString());
     alert->cancel()->setText(Koi::tr("Cancel").toStdString());
     alert->confirm()->setText(action.toStdString());
-    alert->confirm()->setDestructive(action == "Remove" || action == "Clear Files");
+    alert->confirm()->setDestructive(destructive);
     const auto width = ui::AlertView::kWidth;
     const auto height = qCeil(alert->heightForWidth(width));
     if (height + 64 > dialog.screen()->availableGeometry().height()) return false;
@@ -90,7 +90,7 @@ bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QStri
     dialog.setFixedWidth(width);
     body->addWidget(host);
     auto surface = new Surface(host,std::move(control),0,false);
-    auto cancel = new Segment("Cancel");
+    auto cancel = new Segment(Koi::tr("Cancel"));
     auto accept = new Segment(action);
     for (auto b : {cancel,accept}) {
         b->setParent(host);
@@ -109,9 +109,11 @@ bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QStri
             b->setGeometry(qRound(r.x),qRound(r.y),qRound(r.width),qRound(r.height));
         }
     };
+    // Keyboard focus and accessibility can arrive before the first paint.
+    surface->layoutControl();
     return true;
 #else
-    Q_UNUSED(dialog); Q_UNUSED(body); Q_UNUSED(title); Q_UNUSED(message); Q_UNUSED(action);
+    Q_UNUSED(dialog); Q_UNUSED(body); Q_UNUSED(title); Q_UNUSED(message); Q_UNUSED(action); Q_UNUSED(destructive);
     return false;
 #endif
 }
@@ -252,7 +254,10 @@ QLineEdit *search(QVBoxLayout *layout, const QString &query) {
     box->setFocusProxy(edit);
     row->setSpacing(0);
     row->setContentsMargins(34,3,6,3);
-    auto control = std::make_unique<ui::SearchField>();
+    // Exactly one placeholder is drawn, with the same contrast as secondary labels.
+    auto control = std::make_unique<ui::SearchField>(edit->placeholderText().toStdString());
+    edit->setPlaceholderText({});
+    control->setPlaceholderColor(ui::ColorId::DisabledText);
     auto field = control.get();
     if (ui::Theme::current().darkMode) field->setFill(ui::ColorId::AlternateBackground);
     // Leave editing, the caret, selection and input methods to QLineEdit.

@@ -39,7 +39,7 @@ void changes(QVBoxLayout *box, const QStringList &names, bool upgrades) {
     auto line = row(box,10);
     if (names.size() <= 3) {
         auto caption = label(upgrades ? Koi::tr("Updates") : Koi::tr("Also installs"),13,QFont::DemiBold);
-        caption->setMinimumWidth(QFontMetrics(caption->font()).horizontalAdvance("Also installs") + 10);
+        caption->setMinimumWidth(QFontMetrics(caption->font()).horizontalAdvance(Koi::tr("Also installs")) + 10);
         line->addWidget(caption,0,Qt::AlignTop);
         line->addWidget(Controls::detailValue(names.join(", ")),1);
         return;
@@ -58,7 +58,7 @@ void changes(QVBoxLayout *box, const QStringList &names, bool upgrades) {
 void installImpact(QVBoxLayout *body, const InstallImpact &impact, const InstallPlan &plan, Source source) {
     if (!impact.caution.isEmpty()) body->addWidget(wrapped(impact.caution));
     if (!impact.replacement.isEmpty())
-        body->addWidget(wrapped("Replace installed version   " + impact.replacement,13,QFont::DemiBold));
+        body->addWidget(wrapped(Koi::tr("Replace installed version   ") + impact.replacement,13,QFont::DemiBold));
     if (!impact.download.isEmpty()) {
         auto box = panel(body);
         box->setContentsMargins(14,11,14,11);
@@ -74,7 +74,7 @@ void installImpact(QVBoxLayout *body, const InstallImpact &impact, const Install
     } else if (!impact.note.isEmpty()) body->addWidget(wrapped(impact.note));
     if (source == Source::Flatpak) return;
     if (!plan.checked) {
-        body->addWidget(wrapped("Additional package changes could not be confirmed.",12));
+        body->addWidget(wrapped(Koi::tr("Additional package changes could not be confirmed."),12));
         return;
     }
     if (plan.additional.isEmpty() && plan.upgrades.isEmpty()) return;
@@ -89,11 +89,11 @@ void permissions(QVBoxLayout *layout, const Preview &p) {
     layout->addLayout(list);
     list->addWidget(label(Koi::tr("Permissions"),13,QFont::DemiBold));
     if (p.permissions.isEmpty()) {
-        list->addWidget(wrapped("Permissions unavailable. Requested access is unknown."));
+        list->addWidget(wrapped(Koi::tr("Permissions unavailable. Requested access is unknown.")));
         return;
     }
     if (p.accessSummary().isEmpty()) {
-        list->addWidget(wrapped("Review the full Flatpak manifest for declared access."));
+        list->addWidget(wrapped(Koi::tr("Review the full Flatpak manifest for declared access.")));
         return;
     }
     auto entry = [list](const QString &name, const QString &icon) {
@@ -101,14 +101,14 @@ void permissions(QVBoxLayout *layout, const Preview &p) {
         line->addWidget(Controls::permissionIcon(icon),0,Qt::AlignTop);
         line->addWidget(wrapped(name),1);
     };
-    for (const auto &access : p.systemAccess) entry(access,"computer");
+    for (const auto &access : p.systemAccess) entry(Koi::tr(access.toUtf8().constData()),"computer");
     for (const auto &file : p.files) entry(file,"folder");
     for (const auto &access : p.access) {
         static const QHash<QString,QString> icons{
             {"Audio and microphone","audio-input-microphone"}, {"Network","network-wireless"},
             {"Printing","printer"}, {"X11 display","video-display"}, {"Graphics acceleration","video-display"}
         };
-        entry(access,icons.value(access,"computer"));
+        entry(Koi::tr(access.toUtf8().constData()),icons.value(access,"computer"));
     }
 }
 
@@ -123,29 +123,29 @@ QCheckBox *removalOptions(QVBoxLayout *layout, const App &app, const RemovalRevi
     }
     if (!review.available()) {
         options->addWidget(label(Koi::tr("Your data will be kept"),13,QFont::DemiBold));
-        options->addWidget(wrapped("Deep cleanup unavailable. " + review.reason,12,QFont::Normal,true));
+        options->addWidget(wrapped(Koi::tr("Deep cleanup unavailable. ") + review.reason,12,QFont::Normal,true));
         return nullptr;
     }
     options->addWidget(label(Koi::tr("Deep cleanup"),13,QFont::DemiBold));
-    auto cleanup = Controls::checkBox("Move my app data to Trash");
+    auto cleanup = Controls::checkBox(Koi::tr("Move my app data to Trash"));
     cleanup->setObjectName("deepCleanup");
     options->addWidget(cleanup);
     auto path = Controls::detailValue(QDir::home().relativeFilePath(review.folder).prepend("~/"));
-    cleanup->setAccessibleDescription("Move " + review.folder + " to Trash after removing " + app.name);
+    cleanup->setAccessibleDescription(Koi::tr("Move %1 to Trash after removing %2").arg(review.folder,app.name));
     options->addWidget(path);
-    options->addWidget(wrapped("This includes all files, settings, and cache in this folder. You can restore it from Trash.",12,QFont::Normal,true));
+    options->addWidget(wrapped(Koi::tr("This includes all files, settings, and cache in this folder. You can restore it from Trash."),12,QFont::Normal,true));
     return cleanup;
 }
 
 enum class Decision { Cancel, Confirm, ConfirmWithData };
 
 Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
-                       const RemovalReview *removal, const QStringList *cache = nullptr) {
-    const QString verb = cache ? "Clear Cache" : removal ? "Remove" : "Install";
-    const QString question = (cache ? "Clear cache for " : verb + " ") + app.name + "?";
+                       const RemovalReview *removal, const QStringList *cache = nullptr, qint64 bytes = -1) {
+    const QString verb = cache ? Koi::tr("Clear Cache") : removal ? Koi::tr("Remove") : Koi::tr("Install");
+    const QString question = cache ? Koi::tr("Clear cache for %1?").arg(app.name) : Koi::tr("%1 %2?").arg(verb,app.name);
     const bool installing = !cache && !removal;
     const auto impact = installing ? preview.installation(app) : InstallImpact{};
-    auto review = installing ? PackageReview{} : preview.review(app);
+    auto review = preview.review(app,app.archiveDigest);
     QDialog dialog(parent->window());
     auto body = dialogBody(dialog,QApplication::applicationDisplayName());
     body->setContentsMargins(20,8,20,16);
@@ -177,17 +177,21 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     auto title = new QVBoxLayout;
     title->setSpacing(2);
     title->addWidget(wrapped(question,17,QFont::DemiBold));
-    const auto subtitle = installing ? impact.scope : cache ? app.provider() + " · Your account" : review.source;
+    const auto subtitle = installing ? impact.scope : cache ? app.provider() + Koi::tr(" · Your account") : review.source;
     title->addWidget(wrapped(subtitle,12,QFont::Normal,true));
     header->addLayout(title,1);
 
     QCheckBox *cleanup = nullptr;
     if (cache) {
-        layout->addWidget(wrapped("Close the app first. Files inside these folders will be permanently deleted."));
+        layout->addWidget(wrapped(Koi::tr("Close the app first. Files inside these folders will be permanently deleted.")));
         auto box = panel(layout);
         box->addWidget(label(Koi::tr("Cache and temporary files"),13,QFont::DemiBold));
+        auto size = label(bytes < 0 ? Koi::tr("Space estimate unavailable") :
+            Koi::tr("Estimated space to free: %1").arg(QLocale().formattedDataSize(bytes,1,QLocale::DataSizeSIFormat)),13);
+        size->setObjectName("cacheEstimate");
+        box->addWidget(size);
         for (const auto &dir : *cache) box->addWidget(Controls::detailValue(dir));
-        layout->addWidget(wrapped("Your settings and saved app data will be kept.",12,QFont::Normal,true));
+        layout->addWidget(wrapped(Koi::tr("Your settings and saved app data will be kept."),12,QFont::Normal,true));
     } else if (removal) {
         if (removal->scope == RemovalReview::Scope::PackageOnly) {
             auto package = app.id;
@@ -202,17 +206,27 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
         }
         cleanup = removalOptions(layout,app,*removal);
     } else {
+        const auto version = preview.version.isEmpty() ? app.version : preview.version;
+        layout->addWidget(wrapped(version.isEmpty() ? Koi::tr("Version unavailable") :
+            Koi::tr("Version %1").arg(version),13,QFont::DemiBold));
+        if (!preview.warning.isEmpty()) layout->addWidget(wrapped(preview.warning));
         installImpact(layout,impact,preview.plan,app.source);
+        if (app.source == Source::Flatpak && !app.isRuntime) {
+            auto access = panel(layout);
+            access->addWidget(label(preview.accessLevel(),14,QFont::DemiBold));
+            permissions(access,preview);
+        }
+        review.technical = review.facts + review.technical;
     }
     QPushButton *toggle = nullptr;
     QWidget *details = nullptr;
-    if (!installing) {
-        if (!app.version.isEmpty()) review.technical.append({"Installed",app.version});
+    {
+        if (!installing && !app.version.isEmpty()) review.technical.append({Koi::tr("Installed"),app.version});
         auto disclosure = new QVBoxLayout;
         disclosure->setSpacing(4);
         layout->addLayout(disclosure);
         disclosure->addWidget(rule());
-        toggle = Controls::disclosure("Technical details");
+        toggle = Controls::disclosure(Koi::tr("Technical details"));
         toggle->setObjectName("technicalDetails");
         disclosure->addWidget(toggle);
         details = technicalDetails(review,preview);
@@ -222,6 +236,8 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     auto buttons = row(body,8);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     auto confirm = button(verb,removal || cache ? "remove" : "action");
+    if (installing && app.source == Source::Flatpak && !app.isRuntime && preview.permissions.isEmpty())
+        requireAccessConsent(layout,confirm);
     if (cleanup) QObject::connect(cleanup,&QCheckBox::toggled,confirm,[confirm](bool enabled) {
         confirm->setText(enabled ? Koi::tr("Remove and Clean Up") : Koi::tr("Remove"));
     });
@@ -258,9 +274,17 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     };
     fit(false);
     if (toggle) QObject::connect(toggle,&QPushButton::toggled,&dialog,fit);
-    if (dialog.exec() != QDialog::Accepted) return Decision::Cancel;
+    if (dialog.exec() != QDialog::Accepted || !confirm->isEnabled()) return Decision::Cancel;
     return cleanup && cleanup->isChecked() ? Decision::ConfirmWithData : Decision::Confirm;
 }
+}
+
+void requireAccessConsent(QVBoxLayout *layout, QPushButton *confirm) {
+    auto consent = Controls::checkBox(Koi::tr("Install with unknown permissions"));
+    consent->setObjectName("unknownPermissions");
+    layout->addWidget(consent);
+    confirm->setEnabled(false);
+    QObject::connect(consent,&QCheckBox::toggled,confirm,&QPushButton::setEnabled);
 }
 
 QWidget *technicalDetails(const Store::PackageReview &review, const Store::Preview &p) {
@@ -277,21 +301,23 @@ QWidget *technicalDetails(const Store::PackageReview &review, const Store::Previ
             messageDialog(content,caption,data);
         });
     };
-    document("View Current Permissions","Flatpak permissions including overrides",p.effectiveAccess);
-    document("View Flatpak Manifest","Declared Flatpak permissions",p.permissions);
-    document(p.brew.architecture.isEmpty() ? "View Dependencies" : "Direct Dependencies",
-             "Declared dependencies",p.dependencies.split(", ").join("\n"));
-    document("Build Dependencies","Build dependencies",p.brew.buildDependencies.split(", ").join("\n"));
+    document(Koi::tr("View Current Permissions"),Koi::tr("Flatpak permissions including overrides"),p.effectiveAccess);
+    document(Koi::tr("View Flatpak Manifest"),Koi::tr("Declared Flatpak permissions"),p.permissions);
+    document(p.brew.architecture.isEmpty() ? Koi::tr("View Dependencies") : Koi::tr("Direct Dependencies"),
+             Koi::tr("Declared dependencies"),p.dependencies.split(", ").join("\n"));
+    document(Koi::tr("Build Dependencies"),Koi::tr("Build dependencies"),p.brew.buildDependencies.split(", ").join("\n"));
     return content;
 }
 
 void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Preview &p,
                     const Store::PackageReview &review) {
-    if (!p.warning.isEmpty()) body->addWidget(wrapped(p.warning,13,QFont::Medium));
-    if (!review.facts.isEmpty()) fields(panel(body),review.facts);
+    if (!review.facts.isEmpty()) {
+        auto facts = panel(body);
+        facts->setObjectName("productFacts");
+        fields(facts,review.facts);
+    }
     if (p.brew.kegOnly)
-        body->addWidget(wrapped("Homebrew keeps this formula separate. Its commands may need to be added to PATH.",12));
-    if (!p.plan.blocked.isEmpty()) body->addWidget(wrapped(p.plan.blocked,13,QFont::DemiBold));
+        body->addWidget(wrapped(Koi::tr("Homebrew keeps this formula separate. Its commands may need to be added to PATH."),12));
     if (app.source == Store::Source::Flatpak && !app.isRuntime) {
         auto access = panel(body);
         access->addWidget(label(p.accessLevel(),14,QFont::DemiBold));
@@ -304,9 +330,9 @@ void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Previ
     }
 }
 
-bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &folders) {
+bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &folders, qint64 bytes) {
     return app.installed && !folders.isEmpty() &&
-           packageDialog(parent,app,{},nullptr,&folders) == Decision::Confirm;
+           packageDialog(parent,app,{},nullptr,&folders,bytes) == Decision::Confirm;
 }
 
 bool installDialog(QWidget *parent, const Store::App &app, const Store::Preview &preview) {

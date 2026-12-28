@@ -1,4 +1,6 @@
+#include "i18n.h"
 #include "store.h"
+#include "packagepolicy.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -17,6 +19,23 @@
 #include <apt-pkg/version.h>
 
 namespace Store {
+int Catalog::addComponent(int package, const QString &component) {
+    if (apps.at(package).listing && !apps.at(package).listing->component.isEmpty()) {
+        auto extra = apps.at(package);
+        extra.desktop.clear();
+        extra.name = extra.id;
+        extra.summary.clear();
+        extra.icon.clear();
+        package = apps.size();
+        apps.append(std::move(extra));
+    }
+    auto &item = apps[package];
+    item.listing = std::make_shared<Listing>();
+    item.listing->component = component;
+    item.graphical = true;
+    return package;
+}
+
 namespace {
 using Index = QHash<QString, int>;
 
@@ -43,8 +62,11 @@ void describe(Listing &listing, AsComponent *component) {
     }
 }
 
-void metadata(Catalog &catalog, const Index &packages) {
+void metadata(Catalog &catalog, const Index &packages, Index &launchers) {
     g_autoptr(AsPool) pool = as_pool_new();
+    // The scoped Flatpak reader already loads each remote. Loading it again
+    // here duplicates its XML tree and cannot provide APT package identities.
+    as_pool_remove_flags(pool,AS_POOL_FLAG_LOAD_FLATPAK);
     as_pool_set_locale(pool, "en_US");
     g_autoptr(GError) error = nullptr;
     if (!as_pool_load(pool, nullptr, &error)) {
@@ -52,26 +74,30 @@ void metadata(Catalog &catalog, const Index &packages) {
         return;
     }
     g_autoptr(AsComponentBox) box = as_pool_get_components_by_kind(pool, AS_COMPONENT_KIND_DESKTOP_APP);
-    Index ids;
+    QSet<QString> seen;
     for (uint i = 0; i < as_component_box_len(box); ++i) {
         auto component = as_component_box_index(box, i);
         const QString package = QString::fromUtf8(as_component_get_pkgname(component));
         QString id = QString::fromUtf8(as_component_get_id(component));
         if (id.endsWith(".desktop")) id.chop(8);
         const int index = packages.value(package, -1);
-        if (index < 0) continue;
-        App &app = catalog.apps[index];
-        app.listing = std::make_shared<Listing>();
+        const auto key = package + "/" + id;
+        if (index < 0 || id.isEmpty() || seen.contains(key)) continue;
+        seen.insert(key);
+        const auto slot = catalog.addComponent(index,QString::fromUtf8(as_component_get_id(component)));
+        App &app = catalog.apps[slot];
         describe(*app.listing,component);
-        app.listing->component = QString::fromUtf8(as_component_get_id(component));
-        app.graphical = true;
+        if (auto desktop = as_component_get_launchable(component,AS_LAUNCHABLE_KIND_DESKTOP_ID)) {
+            for (const auto &file : strings(as_launchable_get_entries(desktop)))
+                if (file.endsWith(".desktop") && !file.contains('/'))
+                    launchers.insert(package + "/" + file.chopped(8),slot);
+        }
         const auto name = QString::fromUtf8(as_component_get_name(component));
         if (!name.isEmpty()) app.name = name;
         app.summary = QString::fromUtf8(as_component_get_summary(component));
         if (auto icon = as_component_get_icon_by_size(component, 64, 64))
             app.icon = QString::fromUtf8(as_icon_get_filename(icon));
         if (app.icon.isEmpty()) app.icon = id;
-        ids[id.toLower()] = index;
     }
     g_autoptr(AsComponentBox) addons = as_pool_get_components_by_kind(pool,AS_COMPONENT_KIND_ADDON);
     for (uint i = 0; i < as_component_box_len(addons); ++i) {
@@ -86,24 +112,10 @@ void metadata(Catalog &catalog, const Index &packages) {
             if (!name.isEmpty()) addon.name = name;
         }
     }
-    // AppStream can fill in names and artwork missing from a cached Flatpak summary.
-    for (auto &app : catalog.apps) {
-        if (app.source != Source::Flatpak || app.isRuntime) continue;
-        auto index = ids.value(app.id.toLower(), -1);
-        if (index < 0) continue;
-        const auto &meta = catalog.apps.at(index);
-        if (!app.listing) app.listing = std::make_shared<Listing>();
-        if (app.listing->categories.isEmpty()) app.listing->categories = meta.listing->categories;
-        if (app.listing->keywords.isEmpty()) app.listing->keywords = meta.listing->keywords;
-        if (app.summary.isEmpty()) app.summary = meta.summary;
-        if (!app.installed) {
-            app.name = meta.name;
-            app.icon = meta.icon;
-        }
-    }
+
 }
 
-void desktops(Catalog &catalog, const Index &packages) {
+void desktops(Catalog &catalog, const Index &packages, Index &launchers) {
     QStringList files;
     QSet<QString> seen;
     for (const auto &root : QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
@@ -128,6 +140,13 @@ void desktops(Catalog &catalog, const Index &packages) {
             }
         }
     }
+    for (int i = 0; i < catalog.apps.size(); ++i) {
+        const auto &app = catalog.apps.at(i);
+        if (app.installed && app.graphical) {
+            const auto key = app.id + "/" + app.componentId();
+            if (!launchers.contains(key)) launchers.insert(key,i);
+        }
+    }
     for (const auto &path : files) {
         g_autoptr(GKeyFile) file = g_key_file_new();
         if (!g_key_file_load_from_file(file, QFile::encodeName(path), G_KEY_FILE_NONE, nullptr)) continue;
@@ -137,7 +156,9 @@ void desktops(Catalog &catalog, const Index &packages) {
         };
         if (value("Type") != "Application" || value("Name").isEmpty() ||
             !value("X-Flatpak").isEmpty() || value("Hidden") == "true" || value("NoDisplay") == "true") continue;
-        int idx = packages.value(owners.value(path), -1);
+        const auto owner = owners.value(path);
+        const auto component = QFileInfo(path).completeBaseName();
+        int idx = launchers.value(owner + "/" + component,packages.value(owner,-1));
         if (idx < 0 || !catalog.apps[idx].installed) {
             App app;
             app.source = Source::Desktop;
@@ -146,9 +167,12 @@ void desktops(Catalog &catalog, const Index &packages) {
             idx = catalog.apps.size();
             catalog.apps << app;
         }
-        if (!catalog.apps.at(idx).desktop.isEmpty()) {
+        if (!catalog.apps.at(idx).desktop.isEmpty() ||
+            (catalog.apps.at(idx).listing && !catalog.apps.at(idx).listing->component.isEmpty() &&
+             !launchers.contains(owner + "/" + component))) {
             // One package can ship multiple independently launchable applications.
             App extra = catalog.apps.at(idx);
+            extra.listing.reset();
             extra.summary.clear();
             extra.icon.clear();
             catalog.apps.append(extra);
@@ -160,7 +184,7 @@ void desktops(Catalog &catalog, const Index &packages) {
         app.listing = app.listing ? std::make_shared<Listing>(*app.listing) : std::make_shared<Listing>();
         app.listing->categories.append(value("Categories").split(';',Qt::SkipEmptyParts));
         app.listing->keywords += " " + value("Keywords");
-        app.system = app.id.startsWith("cutefish-") || (app.source == Source::Desktop && path.startsWith("/usr/")) || app.protectedPackage;
+        app.system = Policy::desktopPackage(app.id) || (app.source == Source::Desktop && path.startsWith("/usr/")) || app.protectedPackage;
         app.name = value("Name");
         if (!value("Icon").isEmpty()) app.icon = value("Icon");
         if (!value("Comment").isEmpty()) app.summary = value("Comment");
@@ -175,7 +199,7 @@ void readFlatpakMetadata(Catalog &catalog, const QString &path, const QString &s
     as_metadata_set_locale(data,"en_US");
     g_autoptr(GFile) file = g_file_new_for_path(QFile::encodeName(path));
     if (!as_metadata_parse_file(data,file,AS_FORMAT_KIND_XML,nullptr)) {
-        catalog.warnings << "Unable to read the AppStream catalog for " + origin;
+        catalog.warnings << Koi::tr("Unable to read the AppStream catalog for %1").arg(origin);
         return;
     }
     Index refs;
@@ -230,6 +254,18 @@ void readFlatpakMetadata(Catalog &catalog, const QString &path, const QString &s
         auto &app = catalog.apps[index];
         if (!app.listing) app.listing = std::make_shared<Listing>();
         describe(*app.listing,component);
+        if (!app.installed && !app.isRuntime) {
+            const auto name = QString::fromUtf8(as_component_get_name(component));
+            if (!name.isEmpty()) app.name = name;
+            app.summary = QString::fromUtf8(as_component_get_summary(component));
+            auto releases = as_component_get_releases_plain(component);
+            for (uint i = 0; releases && i < as_release_list_len(releases); ++i) {
+                auto release = as_release_list_index(releases,i);
+                if (as_release_get_kind(release) == AS_RELEASE_KIND_DEVELOPMENT) continue;
+                app.version = QString::fromUtf8(as_release_get_version(release));
+                break;
+            }
+        }
     }
 }
 
@@ -242,11 +278,12 @@ void addDebian(Catalog &catalog) {
         const auto policy = file.GetPolicy();
         using Description = std::pair<pkgCache::DescFileIterator,qsizetype>;
         std::vector<Description> descriptions;
-        catalog.apps.reserve(catalog.apps.size() + cache->Head().PackageCount);
+        if (!catalog.monitorOnly) catalog.apps.reserve(catalog.apps.size() + cache->Head().PackageCount);
         for (auto pkg = cache->PkgBegin(); !pkg.end(); ++pkg) {
             auto current = pkg.CurrentVer();
             auto candidate = policy->GetCandidateVer(pkg);
             const bool installed = !current.end();
+            if (catalog.monitorOnly && !installed) continue;
             if (!installed && (candidate.end() || qstrcmp(pkg.Arch(), cache->NativeArch()))) continue;
             const auto ver = installed ? current : candidate;
             App a;
@@ -254,17 +291,27 @@ void addDebian(Catalog &catalog) {
             a.arch = QString::fromUtf8(ver.Arch());
             a.installed = installed;
             a.version = QString::fromUtf8(ver.VerStr());
+            const auto section = QString::fromUtf8(ver.Section()).section('/',-1);
+            a.library = section == "libs" || section == "libdevel" || section == "oldlibs";
             if (installed && !candidate.end() && cache->VS->CmpVersion(candidate.VerStr(), current.VerStr()) > 0)
             {
                 a.next = QString::fromUtf8(candidate.VerStr());
+                for (auto f = candidate.FileList(); !f.end(); ++f) {
+                    const auto file = f.File();
+                    if (QString::fromUtf8(file.Origin()) == "Debian" &&
+                        QString::fromUtf8(file.Label()) == "Debian-Security" &&
+                        QString::fromUtf8(file.Archive()).endsWith("-security"))
+                        a.securityArchive = true;
+                }
                 if (candidate->Size > 0) a.updateBytes = candidate->Size;
             }
-            static const QSet<QString> protectedNames{"cutefish-desktop", "cutefish-compositor", "cutefish-core",
-                "cutefish-dm", "cutefish-framework", "cutefish-toolkit", "cutefish-filemanager",
-                "cutefish-settings", "apt", "dpkg", "packagekit", "koi-store"};
-            a.protectedPackage = (pkg->Flags & (pkgCache::Flag::Essential | pkgCache::Flag::Important)) ||
-                ver->Priority == pkgCache::State::Required || ver->Priority == pkgCache::State::Important ||
-                protectedNames.contains(a.id);
+            if (catalog.monitorOnly) {
+                catalog.apps.append(std::move(a));
+                continue;
+            }
+            a.protectedPackage = Policy::protectRemoval(a.id,
+                pkg->Flags & (pkgCache::Flag::Essential | pkgCache::Flag::Important),
+                ver->Priority == pkgCache::State::Required || ver->Priority == pkgCache::State::Important);
             for (auto dep = ver.DependsList(); !dep.end(); ++dep) {
                 if (!dep.IsCritical() || dep.IsNegative()) continue;
                 a.toolkit = std::min(a.toolkit, dependencyToolkit(QString::fromLatin1(dep.TargetPkg().Name())));
@@ -288,41 +335,58 @@ void addDebian(Catalog &catalog) {
     } else {
         std::string message;
         _error->PopMessage(message);
-        catalog.warnings << "APT catalog unavailable. " + QString::fromStdString(message);
+        catalog.warnings << Koi::tr("APT catalog unavailable. %1").arg(QString::fromStdString(message));
     }
     file.Close();
-    metadata(catalog, packages);
-    desktops(catalog, packages);
+    if (!catalog.monitorOnly) {
+        Index launchers;
+        metadata(catalog,packages,launchers);
+        desktops(catalog,packages,launchers);
+    }
+    // APT also counts virtual packages and foreign architectures in its reserve.
+    catalog.apps.squeeze();
+    // The APT policy pass always compares installed and candidate versions.
+    if (catalog.warnings.isEmpty()) catalog.confirmedUpdates.insert(Source::Apt);
+}
+
+bool App::matchesArchive() const {
+    if (source != Source::File || archiveDigest.isEmpty()) return false;
+    const QFileInfo file(ref);
+    QFile input(ref);
+    QCryptographicHash sha(QCryptographicHash::Sha256);
+    return file.isFile() && !file.isSymLink() && input.open(QIODevice::ReadOnly) &&
+           sha.addData(&input) && sha.result().toHex() == archiveDigest.toLatin1();
 }
 
 Deb inspectDeb(const QString &path) {
     Deb deb;
     QFileInfo info(path);
     if (!info.isFile() || info.isSymLink() || info.suffix().compare("deb", Qt::CaseInsensitive)) {
-        deb.error = "Choose a regular .deb file.";
+        deb.error = Koi::tr("Choose a regular .deb file.");
         return deb;
     }
     deb.staging = std::make_shared<QTemporaryDir>();
     const auto staged = deb.staging->filePath("package.deb");
     if (!deb.staging->isValid() || !QFile::copy(path, staged)) {
-        deb.error = "Could not make a private copy for review. Check permissions and free space.";
+        deb.error = Koi::tr("Could not make a private copy for review. Check permissions and free space.");
         return deb;
     }
     auto result = run("dpkg-deb", {"--field", staged, "Package", "Architecture", "Version", "Description",
                                    "Maintainer", "Homepage", "Installed-Size", "Section", "Depends", "Pre-Depends"});
     const auto fields = controlFields(result.text);
     if (!result.ok || !validId(fields["Package"]) || !validId(fields["Architecture"]) || fields["Version"].isEmpty()) {
-        deb.error = result.ok ? "Missing or invalid Debian package metadata." : result.text;
+        deb.error = result.ok ? Koi::tr("Missing or invalid Debian package metadata.") : result.text;
         return deb;
     }
     QFile input(staged);
     QCryptographicHash sha(QCryptographicHash::Sha256);
     if (!input.open(QIODevice::ReadOnly) || !sha.addData(&input)) {
-        deb.error = "Could not read the selected package.";
+        deb.error = Koi::tr("Could not read the selected package.");
         return deb;
     }
     deb.digest = sha.result().toHex();
     deb.app.source = Source::File;
+    deb.app.archiveDigest = deb.digest;
     deb.app.id = deb.app.name = fields["Package"];
     deb.app.arch = fields["Architecture"];
     deb.app.version = fields["Version"];

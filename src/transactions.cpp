@@ -1,16 +1,32 @@
 #include "store.h"
+#include "i18n.h"
 #include "brewsetup.h"
 #include <QLocale>
 #include <QRegularExpression>
 #include <limits>
 #include <flatpak.h>
+#if !FLATPAK_CHECK_VERSION(1,14,0)
+#error "Koi Store requires Flatpak 1.14 or newer"
+#endif
 #include <packagekit-glib2/packagekit.h>
 
 namespace Store {
 namespace {
+// Disconnect the callback before releasing the GLib object it references.
+class Cancellation {
+    std::unique_ptr<GCancellable,decltype(&g_object_unref)> handle{g_cancellable_new(),g_object_unref};
+    std::stop_callback<std::function<void()>> callback;
+public:
+    explicit Cancellation(std::stop_token stop)
+        : callback(stop,[this] { g_cancellable_cancel(handle.get()); }) {}
+    GCancellable *get() const { return handle.get(); }
+};
+
+Result canceled() { return {false,Koi::tr("Canceled."),false,true}; }
+
 Result status(PkResults *results, GError *error) {
     if (error) return {false, QString::fromUtf8(error->message)};
-    if (!results) return {false, "PackageKit did not return a result."};
+    if (!results) return {false, Koi::tr("PackageKit did not return a result.")};
     g_autoptr(PkError) failure = pk_results_get_error_code(results);
     if (failure) return {false, QString::fromUtf8(pk_error_get_details(failure))};
     auto exit = pk_results_get_exit_code(results);
@@ -18,14 +34,15 @@ Result status(PkResults *results, GError *error) {
     return {true, {}};
 }
 
-Result resolve(PkClient *client, const App &app, Action action) {
+Result resolve(PkClient *client, const App &app, Action action, GCancellable *cancel = nullptr) {
     const bool removing = action == Action::Remove;
     PkBitfield filters = pk_bitfield_value(removing ? PK_FILTER_ENUM_INSTALLED : PK_FILTER_ENUM_NOT_INSTALLED);
     if (!removing) pk_bitfield_add(filters, PK_FILTER_ENUM_NEWEST);
     QByteArray name = app.id.toUtf8();
     char *names[] = {name.data(), nullptr};
     g_autoptr(GError) error = nullptr;
-    g_autoptr(PkResults) results = pk_client_resolve(client, filters, names, nullptr, nullptr, nullptr, &error);
+    g_autoptr(PkResults) results = pk_client_resolve(client, filters, names, cancel, nullptr, nullptr, &error);
+    if (cancel && g_cancellable_is_cancelled(cancel)) return canceled();
     auto outcome = status(results, error);
     if (!outcome.ok) return outcome;
     g_autoptr(GPtrArray) list = pk_results_get_package_array(results);
@@ -37,7 +54,7 @@ Result resolve(PkClient *client, const App &app, Action action) {
             && expected == pk_package_get_version(package))
             return {true, QString::fromUtf8(pk_package_get_id(package))};
     }
-    return {false, "The reviewed version is no longer available. Refresh the catalog and try again."};
+    return {false, Koi::tr("The reviewed version is no longer available. Refresh the catalog and try again.")};
 }
 }
 
@@ -51,7 +68,7 @@ Result brewPrerequisites(const QList<App> &missing, QStringList &changes, bool a
     QSet<QString> requested;
     for (const auto &app : missing) {
         if (app.source != Source::Apt || app.installed || !validId(app.id))
-            return {false,"Invalid Homebrew prerequisite."};
+            return {false,Koi::tr("Invalid Homebrew prerequisite.")};
         const auto target = resolve(client,app,Action::Install);
         if (!target.ok) return target;
         ids << target.text.toUtf8();
@@ -73,19 +90,19 @@ Result brewPrerequisites(const QList<App> &missing, QStringList &changes, bool a
         const auto info = pk_package_get_info(package);
         const bool update = info == PK_INFO_ENUM_UPDATING;
         if (!update && info != PK_INFO_ENUM_INSTALL && info != PK_INFO_ENUM_INSTALLING)
-            return {false,"APT proposed an unexpected change. Review the prerequisites in Debian & APT."};
+            return {false,Koi::tr("APT proposed an unexpected change. Review the prerequisites in Debian & APT.")};
         const auto id = QString::fromUtf8(pk_package_get_id(package));
         requested.remove(id.section(';',0,2));
-        proposed << QString(update ? "Update %1:%2 to %3" : "Install %1:%2 %3")
+        proposed << (update ? Koi::tr("Update %1:%2 to %3") : Koi::tr("Install %1:%2 %3"))
             .arg(id.section(';',0,0),id.section(';',2,2),id.section(';',1,1));
     }
-    if (!requested.isEmpty()) return {false,"PackageKit could not confirm all Homebrew prerequisites."};
+    if (!requested.isEmpty()) return {false,Koi::tr("PackageKit could not confirm all Homebrew prerequisites.")};
     proposed.sort();
     if (!apply) {
         changes = proposed;
         return {true,{}};
     }
-    if (changes != proposed) return {false,"The Debian packages changed. Review the installation again."};
+    if (changes != proposed) return {false,Koi::tr("The Debian packages changed. Review the installation again.")};
     g_autoptr(PkResults) installed = pk_client_install_packages(client,trusted,items.data(),nullptr,nullptr,nullptr,&error);
     return status(installed,error);
 }
@@ -124,18 +141,18 @@ void packageProgress(PkProgress *state, PkProgressType change, gpointer data) {
     const auto status = pk_progress_get_status(state);
     QString stage;
     switch (status) {
-    case PK_STATUS_ENUM_WAITING_FOR_AUTH: stage = "Waiting for authorization…"; break;
-    case PK_STATUS_ENUM_WAITING_FOR_LOCK: stage = "Waiting for the package manager…"; break;
-    case PK_STATUS_ENUM_DOWNLOAD: stage = "Downloading packages…"; break;
-    case PK_STATUS_ENUM_DEP_RESOLVE: stage = "Checking dependencies…"; break;
-    case PK_STATUS_ENUM_SIG_CHECK: stage = "Verifying signatures…"; break;
-    case PK_STATUS_ENUM_INSTALL: stage = "Installing packages…"; break;
-    case PK_STATUS_ENUM_UPDATE: stage = "Updating packages…"; break;
-    case PK_STATUS_ENUM_COPY_FILES: stage = "Copying files…"; break;
-    case PK_STATUS_ENUM_COMMIT: stage = "Applying changes…"; break;
+    case PK_STATUS_ENUM_WAITING_FOR_AUTH: stage = Koi::tr("Waiting for authorization…"); break;
+    case PK_STATUS_ENUM_WAITING_FOR_LOCK: stage = Koi::tr("Waiting for the package manager…"); break;
+    case PK_STATUS_ENUM_DOWNLOAD: stage = Koi::tr("Downloading packages…"); break;
+    case PK_STATUS_ENUM_DEP_RESOLVE: stage = Koi::tr("Checking dependencies…"); break;
+    case PK_STATUS_ENUM_SIG_CHECK: stage = Koi::tr("Verifying signatures…"); break;
+    case PK_STATUS_ENUM_INSTALL: stage = Koi::tr("Installing packages…"); break;
+    case PK_STATUS_ENUM_UPDATE: stage = Koi::tr("Updating packages…"); break;
+    case PK_STATUS_ENUM_COPY_FILES: stage = Koi::tr("Copying files…"); break;
+    case PK_STATUS_ENUM_COMMIT: stage = Koi::tr("Applying changes…"); break;
     case PK_STATUS_ENUM_CLEANUP:
-    case PK_STATUS_ENUM_FINISHED: stage = "Finishing up…"; break;
-    default: stage = "Processing packages…"; break;
+    case PK_STATUS_ENUM_FINISHED: stage = Koi::tr("Finishing up…"); break;
+    default: stage = Koi::tr("Processing packages…"); break;
     }
     const int percent = pk_progress_get_percentage(state);
     Progress event{stage,percent >= 0 && percent <= 100 ? percent : -1};
@@ -148,28 +165,31 @@ void packageProgress(PkProgress *state, PkProgressType change, gpointer data) {
 
 Result debianTransaction(const App &app, Action action, bool simulateOnly, InstallPlan *review,
                          ProgressCallback progress = {}, std::stop_token stop = {}) {
-    g_autoptr(GCancellable) cancel = g_cancellable_new();
-    std::stop_callback callbackOnStop(stop,[cancel] { g_cancellable_cancel(cancel); });
-    if (review && !simulateOnly) return {false,"An installation preview must be simulated."};
+    Cancellation cancellation(stop);
+    auto cancel = cancellation.get();
+    if (review && !simulateOnly) return {false,Koi::tr("An installation preview must be simulated.")};
     if (!validId(app.id) || (app.source != Source::Apt && app.source != Source::File) ||
         (app.source == Source::File && action != Action::Install) ||
         (action == Action::Remove && app.protectedPackage))
-        return {false, "This package cannot be changed here."};
+        return {false, Koi::tr("This package cannot be changed here.")};
     g_autoptr(PkClient) client = pk_client_new();
     pk_client_set_interactive(client, !simulateOnly);
-    if (progress) progress({"Checking dependencies…"});
+    if (progress) progress({Koi::tr("Checking dependencies…")});
     const bool local = app.source == Source::File;
-    auto target = local ? Result{true, app.ref} : resolve(client, app, action);
+    auto target = local ? Result{true, app.ref} : resolve(client, app, action,cancel);
     if (!target.ok) return target;
     auto utf8 = target.text.toUtf8();
     char *items[] = {utf8.data(), nullptr};
     auto execute = [&](bool preview) -> Result {
+        if (stop.stop_requested()) return canceled();
         PkBitfield flags = local ? 0 : pk_bitfield_value(PK_TRANSACTION_FLAG_ENUM_ONLY_TRUSTED);
         if (preview) pk_bitfield_add(flags, PK_TRANSACTION_FLAG_ENUM_SIMULATE);
         g_autoptr(GError) error = nullptr;
         g_autoptr(PkResults) result = nullptr;
         // Simulation can reach 100% before the real operation even starts.
         const auto callback = !preview && progress ? packageProgress : nullptr;
+        if (local && !app.matchesArchive())
+            return {false,Koi::tr("The staged Debian file changed. Open the original package again.")};
         if (local)
             result = pk_client_install_files(client, flags, items, cancel, callback, &progress, &error);
         else if (action == Action::Remove)
@@ -181,7 +201,7 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
         auto outcome = status(result, error);
         if (!outcome.ok && stop.stop_requested() && ((error && g_error_matches(error,G_IO_ERROR,G_IO_ERROR_CANCELLED)) ||
             (result && pk_results_get_exit_code(result) == PK_EXIT_ENUM_CANCELLED)))
-            return {false,"Canceled.",false,true};
+            return canceled();
         if (outcome.ok && !preview) {
             const auto restart = pk_results_get_require_restart_worst(result);
             outcome.restart = restart == PK_RESTART_ENUM_SYSTEM || restart == PK_RESTART_ENUM_SECURITY_SYSTEM;
@@ -191,6 +211,7 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
         bool removesTarget = false;
         bool foundTarget = false;
         QSet<QString> downloads;
+        QStringList operations;
         for (uint i = 0; i < plan->len; ++i) {
             auto p = PK_PACKAGE(g_ptr_array_index(plan, i));
             const auto info = pk_package_get_info(p);
@@ -203,20 +224,22 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
             if (remove ||
                 info == PK_INFO_ENUM_DOWNGRADE || info == PK_INFO_ENUM_DOWNGRADING ||
                 info == PK_INFO_ENUM_OBSOLETE || info == PK_INFO_ENUM_OBSOLETING) {
-                const QString warning = "APT would remove or downgrade a package. Review the dependencies in APT.";
+                const QString warning = Koi::tr("APT would remove or downgrade a package. Review the dependencies in APT.");
                 if (review) review->blocked = warning;
                 return {false,warning};
             }
+            if (action == Action::Remove) return {false,Koi::tr("Unexpected change during removal.")};
+            operations << QString::number(int(info)) + "|" + QString::fromUtf8(pk_package_get_id(p));
             if (!review) continue;
             if (info != PK_INFO_ENUM_INSTALL && info != PK_INFO_ENUM_INSTALLING &&
                 info != PK_INFO_ENUM_UPDATING && info != PK_INFO_ENUM_REINSTALLING)
-                return {false,"The package manager returned an incomplete installation plan."};
+                return {false,Koi::tr("The package manager returned an incomplete installation plan.")};
             const auto name = QString::fromUtf8(pk_package_get_name(p));
             const auto arch = QString::fromUtf8(pk_package_get_arch(p));
             const auto version = QString::fromUtf8(pk_package_get_version(p));
-            if (!validId(name) || !validId(arch) || version.isEmpty()) return {false,"Invalid package details."};
+            if (!validId(name) || !validId(arch) || version.isEmpty()) return {false,Koi::tr("Invalid package details.")};
             const auto key = name + ":" + arch + "=" + version;
-            if (name == app.id && app.version == version &&
+            if (name == app.id && (action == Action::Update ? app.next : app.version) == version &&
                 (arch == app.arch || app.arch == "all" || arch == "all")) {
                 foundTarget = true;
                 if (!local) downloads.insert(key);
@@ -227,13 +250,17 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
                 if (!changes.contains(id)) changes << id;
             }
         }
+        if (!simulateOnly && action != Action::Remove && !app.approvedPlan.matches(operations))
+            return {false,Koi::tr("The Debian transaction changed. Review the package and dependencies again.")};
         if (review && foundTarget) {
+            operations.sort();
+            review->operations = operations;
             review->checked = true;
             if (!review->additional.isEmpty() || !review->upgrades.isEmpty())
                 review->downloadTotal = downloadTotal(downloads);
         }
         if (action == Action::Remove && !removesTarget)
-            return {false,"APT could not verify the exact package to remove."};
+            return {false,Koi::tr("APT could not verify the exact package to remove.")};
         return outcome;
     };
     auto preview = execute(true);
@@ -248,16 +275,21 @@ Result changeDebian(const App &app, Action action, bool simulateOnly) {
 
 InstallPlan debianPlan(const App &app) {
     InstallPlan plan;
-    if (app.installed || !validId(app.id) || !validId(app.arch)) return plan;
+    if ((app.installed && app.next.isEmpty()) || !validId(app.id) || !validId(app.arch)) {
+        plan.blocked = Koi::tr("No valid APT target is available. Refresh and review this package again.");
+        return plan;
+    }
     if (app.source == Source::File) {
         const auto id = app.arch == "all" ? app.id : app.id + ":" + app.arch;
         const auto installed = run("dpkg-query",{"-W","-f=${db:Status-Status}\t${Version}",id},3000);
         if (installed.ok && installed.text.startsWith("installed\t"))
             plan.currentVersion = installed.text.section('\t',1,1).trimmed();
     }
-    const auto result = debianTransaction(app,Action::Install,true,&plan);
+    const auto result = debianTransaction(app,app.installed ? Action::Update : Action::Install,true,&plan);
     if (result.ok && !plan.checked && !app.version.isEmpty() && app.version == plan.currentVersion)
-        plan.blocked = "This version is already installed. APT reported no changes.";
+        plan.blocked = Koi::tr("This version is already installed. APT reported no changes.");
+    if (plan.blocked.isEmpty() && (!result.ok || !plan.checked || plan.operations.isEmpty()))
+        plan.blocked = Koi::tr("APT could not verify the changes. Refresh the catalog and review the package again.");
     return plan;
 }
 
@@ -286,7 +318,7 @@ TextCallback flatpakProgress(const App &app, ProgressCallback report) {
     // Flatpak numbers the plan rows and reports a separate percentage for each row.
     return [id=app.id,report=std::move(report),names=QHash<int,QString>{}](const QString &line) mutable {
         if (line.startsWith("Looking for matches")) {
-            report({"Checking dependencies…"});
+            report({Koi::tr("Checking dependencies…")});
             return;
         }
         if (line.contains('\t')) {
@@ -341,24 +373,40 @@ void flatpakOperation(FlatpakTransaction *,FlatpakTransactionOperation *,
     reportFlatpak(progress,data);
 }
 
+struct FlatpakTarget {
+    const App &app;
+    bool changed = false;
+};
+
+gboolean verifyTarget(FlatpakTransaction *transaction, gpointer data) {
+    auto &target = *static_cast<FlatpakTarget *>(data);
+    const auto &app = target.app;
+    g_autoptr(FlatpakTransactionOperation) op = flatpak_transaction_get_operation_for_ref(
+        transaction,app.origin.toUtf8(),app.flatpakRef().toUtf8(),nullptr);
+    target.changed = !op || app.revision != flatpak_transaction_operation_get_commit(op);
+    return !target.changed;
+}
+
 Result managedFlatpak(const App &app, Action action, ProgressCallback progress, std::stop_token stop) {
-    g_autoptr(GCancellable) cancel = g_cancellable_new();
-    std::stop_callback callback(stop,[cancel] { g_cancellable_cancel(cancel); });
+    Cancellation cancellation(stop);
+    auto cancel = cancellation.get();
     // Keep GLib callbacks on this job's worker, including progress delivery.
     g_autoptr(GMainContext) context = g_main_context_new();
     g_autoptr(GMainContextPusher) pushed = g_main_context_pusher_new(context);
     g_autoptr(GError) error = nullptr;
     auto failure = [&]() {
         const bool stopped = stop.stop_requested() && error && g_error_matches(error,G_IO_ERROR,G_IO_ERROR_CANCELLED);
-        return Result{false,stopped ? "Canceled." : error ? QString::fromUtf8(error->message)
-                                                         : "Flatpak did not finish the operation.",false,stopped};
+        return Result{false,stopped ? Koi::tr("Canceled.") : error ? QString::fromUtf8(error->message)
+                                                         : Koi::tr("Flatpak did not finish the operation."),false,stopped};
     };
-    if (progress) progress({"Checking dependencies…",-1,{},true});
+    if (progress) progress({Koi::tr("Checking dependencies…"),-1,{},true});
     g_autoptr(FlatpakInstallation) installation = app.scope == "user" ?
         flatpak_installation_new_user(cancel,&error) : flatpak_installation_new_system(cancel,&error);
     if (!installation) return failure();
     g_autoptr(FlatpakTransaction) transaction = flatpak_transaction_new_for_installation(installation,cancel,&error);
     if (!transaction) return failure();
+    FlatpakTarget target{app};
+    g_signal_connect(transaction,"ready",G_CALLBACK(verifyTarget),&target);
     flatpak_transaction_set_no_interaction(transaction,true);
     g_signal_connect(transaction,"new-operation",G_CALLBACK(flatpakOperation),&progress);
     const auto ref = app.flatpakRef().toUtf8();
@@ -368,17 +416,20 @@ Result managedFlatpak(const App &app, Action action, ProgressCallback progress, 
     } else if (action == Action::Update) {
         if (!flatpak_transaction_add_update(transaction,ref,nullptr,revision.isEmpty() ? nullptr : revision.constData(),&error))
             return failure();
-    } else return {false,"Unsupported change."};
-    if (!flatpak_transaction_run(transaction,cancel,&error)) return failure();
+    } else return {false,Koi::tr("Unsupported change.")};
+    if (!flatpak_transaction_run(transaction,cancel,&error)) {
+        if (target.changed) return {false,Koi::tr("The reviewed Flatpak changed. Refresh and review it again.")};
+        return failure();
+    }
     return {true,{}};
 }
 }
 
 Result transact(const App &app, Action action, const QString &brew, const ProgressCallback &progress, std::stop_token stop) {
-    if (stop.stop_requested()) return {false,"Canceled.",false,true};
-    if (!validId(app.id) || (action == Action::Install) == app.installed ||
+    if (stop.stop_requested()) return canceled();
+    if (app.lastKnownOnly || !validId(app.id) || (action == Action::Install) == app.installed ||
         (action == Action::Update && app.next.isEmpty()))
-        return {false, "The selection is no longer valid."};
+        return {false, Koi::tr("The selection is no longer valid.")};
     switch (app.source) {
     case Source::Flatpak: {
         auto args = flatpakArgs(app, action);
@@ -386,45 +437,54 @@ Result transact(const App &app, Action action, const QString &brew, const Progre
         if (action != Action::Install) {
             const auto origin = run("flatpak",{"info","--"+app.scope,"--show-origin",app.flatpakRef()});
             if (!origin.ok || app.origin.isEmpty() || origin.text.trimmed() != app.origin)
-                return {false,"The selected Flatpak installation changed. Refresh the catalog."};
+                return {false,Koi::tr("The selected Flatpak installation changed. Refresh the catalog.")};
         }
-        if (stop.stop_possible() && action != Action::Remove)
+        if (action != Action::Remove) {
+            if (app.revision.size() != 64) return {false,Koi::tr("Review the Flatpak revision first.")};
             return managedFlatpak(app,action,progress,stop);
-        if (progress && action != Action::Remove) {
-            // Keep --assumeyes and closed stdin. --noninteractive hides progress.
-            args.removeAll("--noninteractive");
-            return run("flatpak",args,-1,flatpakProgress(app,progress));
         }
         return run("flatpak", args, -1);
     }
     case Source::Apt:
     case Source::File: return debianTransaction(app,action,false,nullptr,progress,stop);
     case Source::Brew: {
+        QString target = app.id;
+        if (action != Action::Remove) {
+            // Only the read-only requirements check can be interrupted safely.
+            if (progress && action == Action::Update) progress({Koi::tr("Checking dependencies…"),-1,{},true});
+            if (stop.stop_requested()) return canceled();
+            const auto current = preview(app,brew);
+            if (progress && action == Action::Update) progress({Koi::tr("Preparing upgrade…")});
+            if (stop.stop_requested()) return canceled();
+            if (!current.canInstall() || !app.approvedPlan.matches(current.plan.operations))
+                return {false,Koi::tr("Homebrew requirements changed or could not be verified. Review the formula again.")};
+            if (current.section != "homebrew/core") target = current.section + "/" + app.id;
+        }
         TextCallback onLine;
         if (progress && action != Action::Remove) {
             // Only translate recognized headings. Logs and commands stay out of the status bar.
             onLine = [&](const QString &line) {
                 if (line.startsWith("==> Fetching downloads for:"))
-                    progress({"Downloading packages…"});
+                    progress({Koi::tr("Downloading packages…")});
                 else if (line.startsWith("==> Installing dependencies for "))
-                    progress({"Installing dependencies…"});
+                    progress({Koi::tr("Installing dependencies…")});
                 else if (line.startsWith("==> Installing " + app.id + " dependency: ") ||
                          line.startsWith("==> Upgrading " + app.id + " dependency: ")) {
                     const auto name = line.section(" dependency: ",1).section(' ',0,0);
-                    if (validId(name)) progress({"Setting up " + name + "…"});
+                    if (validId(name)) progress({Koi::tr("Setting up %1…").arg(name)});
                 } else if (line == "==> Installing " + app.id)
-                    progress({"Installing formula…"});
+                    progress({Koi::tr("Installing formula…")});
                 else if (line.startsWith("==> Pouring ")) {
                     const auto name = line.mid(12).section("--",0,0);
-                    if (validId(name)) progress({"Unpacking " + name + "…"});
+                    if (validId(name)) progress({Koi::tr("Unpacking %1…").arg(name)});
                 }
             };
         }
         return run(brew, {action == Action::Install ? "install" : action == Action::Update ? "upgrade" : "uninstall",
-                          "--formula", app.id}, -1,onLine);
+                          "--formula", target}, -1,onLine);
     }
     case Source::Desktop: break;
     }
-    return {false, "This application has no supported package manager."};
+    return {false, Koi::tr("This application has no supported package manager.")};
 }
 }
