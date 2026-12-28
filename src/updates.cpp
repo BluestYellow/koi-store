@@ -1,4 +1,5 @@
 #include "activity.h"
+#include "i18n.h"
 #include <QRegularExpression>
 #include <QLocale>
 #include <limits>
@@ -10,6 +11,22 @@ bool checkDue(QDateTime last,QDateTime now) {
 
 bool canCheckAlongsideDesktop(const QString &state) {
     return state.isEmpty() || state == "up-to-date" || state == "idle" || state == "available" || state == "error";
+}
+
+int App::updatePriority() const {
+    if (securityArchive) return 0;
+    if (protectedPackage || system) return 1;
+    if (isRuntime) return 2;
+    return 3;
+}
+
+QString App::updateCategory() const {
+    switch (updatePriority()) {
+    case 0: return Koi::tr("Debian security archive");
+    case 1: return Koi::tr("System component");
+    case 2: return Koi::tr("Runtime");
+    default: return graphical ? Koi::tr("Application") : Koi::tr("Package");
+    }
 }
 
 bool automaticCandidate(const App &app) {

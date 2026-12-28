@@ -217,7 +217,10 @@ public:
         auto sub = Design::summary(app);
         if (sub.isEmpty()) sub = !score.isEmpty() ? app.provider() : app.runtime.isEmpty() ? app.version : app.id;
         summary->setText(sub.toStdString());
-        if (app.source == Store::Source::Brew) {
+        if (!app.next.isEmpty() && score.isEmpty() && app.source != Store::Source::Brew) {
+            metaTitle->setText(app.updateCategory().toStdString());
+            metaDetail->setText((app.provider() + " · " + Koi::tr("Update")).toStdString());
+        } else if (app.source == Store::Source::Brew) {
             metaTitle->setText((app.installed ? Koi::tr("Installed") : Koi::tr("Available")).toStdString());
             metaDetail->setText((app.next.isEmpty() ? app.version : app.version + " → " + app.next).toStdString());
         } else if (!score.isEmpty()) {

@@ -28,6 +28,19 @@ static void put(const QString &path, const QByteArray &content) {
 
 static void verifyPreviews() {
     {
+        App normal,security;
+        normal.id = "example";
+        normal.installed = true;
+        normal.next = "2";
+        security = normal;
+        security.id = "other";
+        security.securityArchive = true;
+        Catalog updates;
+        updates.apps = {normal,security};
+        CHECK(updates.pendingUpdates().first().id == "other");
+        CHECK(normal.updateCategory() == "Package" && security.updateCategory().contains("security"));
+    }
+    {
         Catalog items;
         App app,tool;
         app.id = "editor-ui";

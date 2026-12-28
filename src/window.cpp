@@ -1013,6 +1013,12 @@ void Window::buildFooter(QVBoxLayout *main) {
         }
     });
     content->addWidget(stopButton);
+    retryCatalog = button(Koi::tr("Retry"),"secondary");
+    retryCatalog->hide();
+    connect(retryCatalog,&QPushButton::clicked,this,[this] {
+        reload(true,retryCatalog->property("updates").toBool());
+    });
+    content->addWidget(retryCatalog);
     showDetails = button(Koi::tr("Details"),"text");
     connect(showDetails,&QPushButton::clicked,this,[this] {
         messageDialog(this,QApplication::applicationDisplayName(),statusDetails);
@@ -1086,9 +1092,21 @@ void Window::syncAction() {
 
 void Window::notice(const QString &message, const QString &details) {
     if (loading) return;
+    retryCatalog->hide();
     statusMessage = message;
     statusDetails = details;
     syncFooter();
+}
+
+void Window::catalogWarning(const QString &completion, bool updates) {
+    QStringList providers;
+    if (catalog.incomplete.contains(Source::Flatpak)) providers << "Flatpak";
+    if (catalog.incomplete.contains(Source::Apt)) providers << "APT";
+    if (catalog.incomplete.contains(Source::Brew)) providers << "Homebrew";
+    const auto warning = Koi::tr("Incomplete results from %1. Check Software Sources or retry.").arg(providers.join(", "));
+    notice(completion.isEmpty() ? warning : completion + " · " + warning,catalog.warnings.join("\n\n"));
+    retryCatalog->setProperty("updates",updates);
+    retryCatalog->show();
 }
 
 void Window::whenIdle(QPushButton *button, bool available) {
@@ -1107,6 +1125,7 @@ void Window::busy(QString message, bool changing, const App *app) {
     syncRequests();
     for (auto button : centralWidget()->findChildren<QPushButton *>())
         if (button->property("idleAction").toBool()) button->setEnabled(!loading);
+    retryCatalog->hide();
     statusMessage = message;
     statusDetails.clear();
     activeApp = app ? std::optional(*app) : std::nullopt;
@@ -1161,8 +1180,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
             clearSelection();
             render();
         }
-        if (!catalog.warnings.isEmpty()) notice(completion.isEmpty() ? "Some sources could not refresh." :
-            completion + " Refresh warnings",catalog.warnings.join("\n\n"));
+        if (!catalog.warnings.isEmpty()) catalogWarning(completion,updates);
         else if (!completion.isEmpty()) notice(completion);
         else if (selected && selected->key() == checking)
             notice(selected->next.isEmpty() ? "No update found for " + selected->name + "." : "An update is available for " + selected->name + ".");
@@ -1325,6 +1343,13 @@ void Window::verifyUi() {
 #endif
     };
     verifyContrast();
+    const auto unavailable = catalog.incomplete;
+    catalog.incomplete = {Source::Apt,Source::Brew};
+    catalogWarning({},true);
+    ok &= statusMessage.contains("APT") && statusMessage.contains("Homebrew") && retryCatalog->isVisible();
+    catalog.incomplete = unavailable;
+    notice({});
+    ok &= retryCatalog->isHidden();
     const auto priorLog = log;
     perform(App{},"Clear Cache","Cleanup fixture",[] { return Result{false,"Timeout"}; },
             [&finished](Result result) { finished = !result.ok; });
@@ -2352,6 +2377,10 @@ void Window::verifyUi() {
             auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!modal) { ok = false; return; }
             if (!saveDir.isEmpty()) ok &= modal->grab().save(saveDir + "/activity-dark.png");
+            int playerRows = 0;
+            for (auto caption : modal->findChildren<QLabel *>())
+                if (caption->text().startsWith(player.name)) ++playerRows;
+            ok &= playerRows == 1 && modal->findChild<QComboBox *>();
             auto retry = modal->findChild<QPushButton *>("retry");
             if (retry) retry->click();
             else { ok = false; modal->reject(); }

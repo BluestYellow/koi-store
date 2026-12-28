@@ -3,6 +3,7 @@
 #include "controls.h"
 #include "widgets.h"
 #include <QDialog>
+#include <QComboBox>
 #include <QScrollArea>
 #include <QSignalBlocker>
 
@@ -35,7 +36,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     for (const auto &app : updates) {
         const auto size = app.updateBytes < 0 ? Koi::tr("Size unknown") :
             QLocale().formattedDataSize(app.updateBytes,1,QLocale::DataSizeSIFormat);
-        const auto identity = app.provider() + "  ·  " + (app.source == Store::Source::Flatpak ?
+        const auto identity = app.updateCategory() + "  ·  " + app.provider() + "  ·  " + (app.source == Store::Source::Flatpak ?
             app.origin + "  ·  " + app.scope + "  ·  " + app.ref.section('/',2) : app.id) + "  " + app.arch;
         const auto installed = app.version.isEmpty() ? Koi::tr("Unknown") : app.version;
         if (!choices.isEmpty()) rows->addWidget(rule());
@@ -56,7 +57,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         choice->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         if (app.source == Store::Source::Apt) {
             const auto &plan = app.approvedPlan;
-            if (!plan.checked) {
+            if (!plan.checked || !plan.blocked.isEmpty()) {
                 choice->setEnabled(false);
                 rows->addWidget(paragraph(Koi::tr("Could not confirm Debian changes. Refresh and try again.")));
             }
@@ -242,6 +243,10 @@ void Window::activityDialog() {
     connect(done,&QPushButton::clicked,&dialog,&QDialog::accept);
     body->addWidget(done,0,Qt::AlignRight);
     std::optional<Store::Job> retry;
+    auto filter = Controls::picker();
+    filter->setAccessibleName(Koi::tr("Show activity"));
+    filter->addItems({Koi::tr("All activity"),Koi::tr("Needs attention"),Koi::tr("Completed")});
+    body->insertWidget(0,filter,0,Qt::AlignLeft);
     auto progressText = paragraph({});
     body->insertWidget(0,progressText);
     auto version = QString();
@@ -251,8 +256,10 @@ void Window::activityDialog() {
             (activity.percent < 0 ? "" : QString("  %1%").arg(activity.percent)));
         const auto state = QString("%1/%2/%3/%4").arg(queue.pending.size()).arg(log.records.size())
             .arg(failures.size()).arg(queue.current ? queue.current->app.key() : QString());
-        if (version == state) return;
-        version = state;
+        const auto revision = state + "/" + QString::number(filter->currentIndex()) +
+            (log.records.isEmpty() ? QString() : log.records.first().toObject()["event"].toString());
+        if (version == revision) return;
+        version = revision;
         while (auto item = rows->takeAt(0)) {
             if (item->widget()) { item->widget()->hide(); item->widget()->deleteLater(); }
             delete item;
@@ -276,20 +283,19 @@ void Window::activityDialog() {
                 syncAction();
             });
         }
-        for (const auto &[job,error] : std::as_const(failures)) {
-            auto line = entry(job.app.name,job.verb() + " failed  ·  " + error);
-            auto again = button(Koi::tr("Review and Retry"),"secondary");
-            again->setObjectName("retry");
-            line->addWidget(again);
-            connect(again,&QPushButton::clicked,&dialog,[&,job] { retry = job; dialog.accept(); });
-        }
         rows->addWidget(label(Koi::tr("History"),15,QFont::DemiBold));
-        if (log.records.isEmpty()) rows->addWidget(paragraph(Koi::tr("Completed operations will appear here.")));
+        int count = 0;
         for (auto record : std::as_const(log.records)) {
             auto o = record.toObject();
+            const bool attention = (!o["success"].toBool() && !o["canceled"].toBool()) || o["cleanup"] == "skipped";
+            if ((filter->currentIndex() == 1 && !attention) ||
+                (filter->currentIndex() == 2 && (!o["success"].toBool() || attention))) continue;
+            ++count;
             QStringList fields;
             fields << QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime().toString("MMM d, yyyy h:mm AP");
-            for (auto key : {"source","scope","origin","arch","branch","version"})
+            if (o["scope"] == "user") fields << Koi::tr("Current user");
+            if (o["scope"] == "system") fields << Koi::tr("All users");
+            for (auto key : {"source","origin","arch","branch","version"})
                 if (!o[key].toString().isEmpty()) fields << o[key].toString();
             if (o["success"].toBool() && !o["auxiliary"].toBool() && o["action"] != "Remove") {
                 const auto version = o["installedVersion"].toString();
@@ -300,11 +306,25 @@ void Window::activityDialog() {
             if (o["cleanup"] == "trashed") fields << Koi::tr("Private data moved to Trash");
             if (!o["reason"].toString().isEmpty()) fields << o["reason"].toString();
             if (o["restart"].toBool()) fields << "Restart required";
-            entry(o["name"].toString() + "  ·  " + o["action"].toString() +
+            auto line = entry(o["name"].toString() + "  ·  " + o["action"].toString() +
                   (o["canceled"].toBool() ? " canceled" : o["success"].toBool() ? " completed" : " failed"),fields.join("  ·  "));
+            for (const auto &[job,error] : std::as_const(failures)) {
+                if (job.eventId != o["event"].toString()) continue;
+                auto details = button(Koi::tr("Details"),"text");
+                line->addWidget(details);
+                connect(details,&QPushButton::clicked,&dialog,[&dialog,error] {
+                    messageDialog(&dialog,Koi::tr("Provider message"),error);
+                });
+                auto again = button(Koi::tr("Review and Retry"),"secondary");
+                again->setObjectName("retry");
+                line->addWidget(again);
+                connect(again,&QPushButton::clicked,&dialog,[&,job] { retry = job; dialog.accept(); });
+            }
         }
+        if (!count) rows->addWidget(paragraph(Koi::tr("No matching activity.")));
         rows->addStretch();
     };
+    connect(filter,&QComboBox::activated,&dialog,refresh);
     QTimer timer;
     connect(&timer,&QTimer::timeout,&dialog,refresh);
     timer.start(300);

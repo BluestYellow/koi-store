@@ -27,7 +27,9 @@ struct App {
     bool flathub = false, isRuntime = false;
     QStringList extends;
     qint64 updateBytes = -1;
-    bool unchangedAccess = false;
+    bool unchangedAccess = false, securityArchive = false;
+    int updatePriority() const;
+    QString updateCategory() const;
     InstallPlan approvedPlan;
     QString archiveDigest;
     bool matchesArchive() const;

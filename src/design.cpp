@@ -295,7 +295,7 @@ QVariant Model::data(const QModelIndex &index, int role) const {
         return a.name + ", " + a.provider() + (a.installed ? ", installed" : "");
     if (role == Qt::AccessibleDescriptionRole) {
         QStringList info{summary(a),a.version,a.toolkitEstimate()};
-        if (!a.next.isEmpty()) info << Koi::tr("Update available to %1").arg(a.next);
+        if (!a.next.isEmpty()) info << a.updateCategory() << Koi::tr("Update available to %1").arg(a.next);
         if (a.source == Store::Source::Flatpak)
             info << a.origin << (a.scope == "user" ? Koi::tr("Current user") : Koi::tr("All users"))
                  << a.ref.section('/',2) << a.arch;

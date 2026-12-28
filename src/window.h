@@ -92,6 +92,7 @@ private:
     void whenIdle(QPushButton *button, bool available = true);
     void busy(QString message, bool changing = false, const App *app = nullptr);
     void notice(const QString &message, const QString &details = {});
+    void catalogWarning(const QString &completion, bool updates);
     void installFile(const QString &path);
     void launch(const App &app);
     void watchLaunch(const QString &program, const QStringList &args, const QString &name);
@@ -163,7 +164,7 @@ private:
     QWidget *footer = nullptr;
     QLabel *status = nullptr, *activityIcon = nullptr, *stage = nullptr, *percent = nullptr, *rate = nullptr;
     QProgressBar *progress = nullptr;
-    QPushButton *showDetails = nullptr, *dismiss = nullptr, *stopButton = nullptr;
+    QPushButton *retryCatalog = nullptr, *showDetails = nullptr, *dismiss = nullptr, *stopButton = nullptr;
     QListView *list = nullptr;
     Design::Model *model = nullptr;
     QList<QPair<Filter,QPushButton *>> navigation;

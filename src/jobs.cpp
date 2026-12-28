@@ -76,7 +76,7 @@ void ActivityLog::append(const Job &job, const Result &result) {
     const auto &app = job.app;
     // No local file paths, remote URLs, permissions, or command output in the log.
     records.prepend(QJsonObject{{"time",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-        {"auxiliary",!job.operation.isEmpty()},{"action",job.verb()},{"name",app.name.left(120)},{"id",app.id.left(256)},
+        {"event",job.eventId},{"auxiliary",!job.operation.isEmpty()},{"action",job.verb()},{"name",app.name.left(120)},{"id",app.id.left(256)},
         {"source",app.provider()},{"scope",app.scope},{"origin",app.origin.left(128)},
         {"branch",app.source == Source::Flatpak ? app.ref.section('/',2) : QString()},
         {"arch",app.arch.left(40)},{"version",app.version.left(80)},{"next",app.next.left(80)},

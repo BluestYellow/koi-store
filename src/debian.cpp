@@ -269,6 +269,13 @@ void addDebian(Catalog &catalog) {
             if (installed && !candidate.end() && cache->VS->CmpVersion(candidate.VerStr(), current.VerStr()) > 0)
             {
                 a.next = QString::fromUtf8(candidate.VerStr());
+                for (auto f = candidate.FileList(); !f.end(); ++f) {
+                    const auto file = f.File();
+                    if (QString::fromUtf8(file.Origin()) == "Debian" &&
+                        QString::fromUtf8(file.Label()) == "Debian-Security" &&
+                        QString::fromUtf8(file.Archive()).endsWith("-security"))
+                        a.securityArchive = true;
+                }
                 if (candidate->Size > 0) a.updateBytes = candidate->Size;
             }
             static const QSet<QString> protectedNames{"cutefish-desktop", "cutefish-compositor", "cutefish-core",

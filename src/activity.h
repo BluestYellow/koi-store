@@ -3,6 +3,7 @@
 #include "removal.h"
 #include <QDateTime>
 #include <QJsonArray>
+#include <QUuid>
 
 namespace Store {
 bool automaticCandidate(const App &app);
@@ -18,6 +19,7 @@ struct Job {
     Job(const App &item, Action operation, Deb local = {}, std::optional<RemovalReview> review = {})
         : app(item), action(operation), file(std::move(local)), cleanup(std::move(review)) {}
     QString operation;
+    QString eventId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QString verb() const;
     QString installedVersion(const QString &brew) const;
 };

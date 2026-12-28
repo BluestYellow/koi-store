@@ -179,6 +179,11 @@ QList<int> Catalog::search(Filter filter, QString query) const {
             return names.compare(apps.at(i).name,apps.at(j).name) < 0;
         });
     }
+    if (filter == Filter::Updates) {
+        std::stable_sort(matches.begin(),matches.end(),[&](int i,int j) {
+            return apps.at(i).updatePriority() < apps.at(j).updatePriority();
+        });
+    }
     exact.append(matches);
     if (filter != Filter::Discover && filter != Filter::AllApps) return exact;
 
