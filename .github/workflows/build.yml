@@ -33,7 +33,7 @@ jobs:
   native:
     name: Cutefish controls and Wayland
     # Only run trusted default-branch code on a dedicated desktop runner.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: [self-hosted, linux, cutefish]
     timeout-minutes: 30
     steps:
@@ -44,9 +44,13 @@ jobs:
           cmake --build build/native --parallel 4
       - name: Check the native interface in both color schemes
         run: |
+          python3 tests/native.py build/native
           mkdir -p build/native/screens
           STORE_TEST_OUTPUT="$PWD/build/native/screens" ctest --test-dir build/native --output-on-failure
           cd build/native && cpack -G DEB
+      - run: lintian --fail-on error build/native/*.deb
+      - name: Verify the package in a disposable Cutefish session
+        run: sh tests/cutefish.sh build/native/*.deb build/native/flatpak-tests
       - uses: actions/upload-artifact@v4
         with:
           name: koi-store-cutefish-checks

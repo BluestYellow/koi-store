@@ -18,3 +18,23 @@ endforeach()
 if(NOT architecture MATCHES "koi-store-ui-tests --smoke-test")
     message(FATAL_ERROR "Document the test-only desktop executable")
 endif()
+
+file(READ ".github/workflows/build.yml" workflow)
+foreach(required
+        "if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+        "-DKOI_REQUIRE_NATIVE=ON"
+        "python3 tests/native.py build/native"
+        "lintian --fail-on error build/native/*.deb")
+    string(FIND "${workflow}" "${required}" position)
+    if(position EQUAL -1)
+        message(FATAL_ERROR "Missing native CI check: ${required}")
+    endif()
+endforeach()
+
+if(NOT EXISTS "tests/cutefish.sh" OR NOT workflow MATCHES "sh tests/cutefish.sh build/native/")
+    message(FATAL_ERROR "Run the packaged store under the Cutefish compositor")
+endif()
+file(READ "tests/cutefish.sh" isolated)
+if(NOT isolated MATCHES "KOI_BREW_REPOSITORY" OR NOT EXISTS "tests/homebrew.cpp")
+    message(FATAL_ERROR "Provide an opt-in Homebrew lifecycle test with an isolated prefix")
+endif()

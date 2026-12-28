@@ -8,7 +8,7 @@ Koi Store is maintained independently. For a change to Cutefish itself, consult 
 
 ## Branches and history
 
-The Linux workflow tests the Qt fallback on pushes and pull requests. Its native job runs on a manual dispatch from main using a dedicated, disposable Linux runner labeled cutefish. Provide the native dependencies listed in README.md. Use -DKOI_REQUIRE_NATIVE=ON for an equivalent local check. Configuration fails if Wayland support or native controls are missing.
+The Linux workflow tests the Qt fallback on pushes and pull requests. Its native job runs on pushes to main and manual dispatches from main using a dedicated, disposable Linux runner labeled cutefish. Keep pull requests off this runner. Provide Python 3, lintian, bubblewrap with user namespaces, cutefish-compositor with headless output support, the native dependencies listed in README.md and all ten CTest suites. Use -DKOI_REQUIRE_NATIVE=ON for an equivalent local check. Configuration fails if Wayland support or native controls are missing.
 
 See the [history guide](docs/history.md) for the initial import, review boundaries and a check for the branch.
 

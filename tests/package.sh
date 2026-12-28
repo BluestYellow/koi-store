@@ -16,12 +16,20 @@ test "$(dpkg-deb -f "$deb" Package)" = koi-store
 test "$(dpkg-deb -f "$deb" Version)" = "$version-1"
 test "$(dpkg-deb -f "$deb" Homepage)" = https://github.com/BluestYellow/koi-store
 deps=$(dpkg-deb -f "$deb" Depends)
-for dependency in libqt6widgets6 libflatpak0 packagekit coreutils; do
+if echo "$deps" | grep -Eq '(^|, *)(coreutils|dpkg)(,|$)'; then
+    echo "Redundant essential dependency" >&2
+    exit 1
+fi
+for dependency in libqt6widgets6 libflatpak0 packagekit libglib2.0-bin; do
     echo "$deps" | grep -Fwq "$dependency"
 done
 if test "$native" = 1; then
     echo "$deps" | grep -Fwq cutefish-toolkit
 elif echo "$deps" | grep -Fwq cutefish-toolkit; then
+    exit 1
+fi
+if dpkg-deb -c "$deb" | grep -E '^d' | grep -v '^drwxr-xr-x '; then
+    echo "Unexpected directory permissions" >&2
     exit 1
 fi
 dpkg-deb -x "$deb" "$root/image"
@@ -35,6 +43,10 @@ test -s usr/share/icons/hicolor/scalable/apps/org.koi.Store.svg
 test -s usr/share/doc/koi-store/copyright
 gzip -t usr/share/man/man1/koi-store.1.gz usr/share/doc/koi-store/changelog*.gz
 gzip -cd usr/share/doc/koi-store/changelog.Debian.gz | grep -Fq "koi-store ($version-1)"
+gzip -cd usr/share/doc/koi-store/changelog.Debian.gz | grep -Fq "koi-store (0.25.0-1)" || {
+    echo "Missing previous Debian package entry" >&2
+    exit 1
+}
 gzip -cd usr/share/doc/koi-store/changelog.gz | grep -Fq "## [$version]"
 if grep -aEq 'Launch fixture|smoke-test|org.example.EditorFixture' usr/bin/koi-store; then
     echo "Test-only strings in the packaged program" >&2

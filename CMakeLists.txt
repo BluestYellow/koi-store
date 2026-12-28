@@ -81,6 +81,9 @@ if(BUILD_TESTING)
     add_executable(store-tests tests/tests.cpp)
     target_link_libraries(store-tests PRIVATE store)
     add_test(NAME engine COMMAND store-tests)
+    # Optional offline integration fixture, launched only by tests/cutefish.sh.
+    add_executable(homebrew-tests EXCLUDE_FROM_ALL tests/homebrew.cpp)
+    target_link_libraries(homebrew-tests PRIVATE store)
     find_program(DBUS_RUN_SESSION dbus-run-session)
     find_program(FLATPAK_EXECUTABLE flatpak)
     if(FLATPAK_EXECUTABLE)
@@ -156,6 +159,9 @@ install(FILES packaging/org.koi.Store.desktop DESTINATION ${CMAKE_INSTALL_DATADI
 # Cutefish adds a background to fallback icons. The Koi artwork already has one.
 install(FILES assets/org.koi.Store.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/Cutefish/apps/scalable)
 install(FILES assets/org.koi.Store.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+# Package directories must be independent of the developer's umask.
+set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 set(CPACK_SET_DESTDIR ON)
 set(CPACK_GENERATOR "DEB")
 set(CPACK_PACKAGE_NAME "koi-store")
@@ -173,7 +179,7 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "admin")
 string(TIMESTAMP package_date "%a, %d %b %Y %H:%M:%S +0000" UTC)
 configure_file(packaging/changelog.Debian.in changelog.Debian @ONLY)
 install_compressed("${CMAKE_CURRENT_BINARY_DIR}/changelog.Debian" changelog.Debian "${CMAKE_INSTALL_DATADIR}/doc/koi-store")
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6core6t64 (>= 6.8), libqt6gui6 (>= 6.8), libqt6widgets6 (>= 6.8), libqt6dbus6, libqt6network6, apt, libqt6svg6, qt6-svg-plugins, libappstream5, libapt-pkg7.0, libpackagekit-glib2-18 (>= 1.3), packagekit (>= 1.3), flatpak, libflatpak0 (>= 1.14), dpkg, coreutils, libglib2.0-bin, libglib2.0-0t64, libc6, libstdc++6, libgcc-s1")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6core6t64 (>= 6.8), libqt6gui6 (>= 6.8), libqt6widgets6 (>= 6.8), libqt6dbus6, libqt6network6, apt, libqt6svg6, qt6-svg-plugins, libappstream5, libapt-pkg7.0, libpackagekit-glib2-18 (>= 1.3), packagekit (>= 1.3), flatpak, libflatpak0 (>= 1.14), libglib2.0-bin, libglib2.0-0t64, libc6, libstdc++6, libgcc-s1")
 # Some locally built toolkit packages lack shlibs data. Keep explicit
 # dependencies in that case and in minimal, isolated build environments.
 find_program(DPKG_SHLIBDEPS dpkg-shlibdeps)

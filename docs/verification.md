@@ -25,9 +25,36 @@ python3 tests/history.py HEAD
 - The package test extracts the Debian archive, checks metadata, icons, manuals, dependencies and the production binary, and exercises manual startup without installing anything. Desktop file and AppStream validation require their respective command-line tools.
 - Check `ctest --test-dir build/native -N` for all ten tests. Minimal builds can omit platform-specific checks. Earlier revisions use the suites available at that revision.
 
+## Reproduce the disposable desktop check
+
+Use a Debian 13 Cutefish system with user namespaces, bubblewrap, headless compositor support and the native build dependencies. Run the following commands from the project root as a regular user. Supply only trusted local packages.
+
+~~~sh
+python3 tests/native.py build/native
+(cd build/native && cpack -G DEB)
+lintian --fail-on error build/native/*.deb
+sh tests/cutefish.sh build/native/*.deb build/native/flatpak-tests
+~~~
+
+For an upgrade, pass a previous Koi Store DEB as the third argument. APT installs into an empty temporary root using a read-only snapshot of installed dependencies. The script verifies package status, payload checksums and removal. A separate unprivileged session starts the extracted application with a private D-Bus and the headless Cutefish compositor. It checks the Wayland window, buffer and second launch, then exercises the store’s Flatpak operations. Neither session has network access or writable host mounts.
+
+To include Homebrew, use a trusted Linux checkout with its portable Ruby already present. The helper requires Git and GCC. Set KOI_TEST_GCC to the compiler path if it is outside /usr/bin. The test copies the manager into a disposable home, creates a local formula and exercises the Koi catalog, review and transaction code.
+
+~~~sh
+cmake --build build/native --target homebrew-tests
+KOI_BREW_REPOSITORY="$HOME/.linuxbrew/Homebrew" sh tests/cutefish.sh build/native/*.deb build/native/flatpak-tests
+~~~
+
+## Local 0.25.40 checks
+
+- Both builds passed all ten suites, including both color schemes and 150 percent scaling. The native package passed lintian.
+- Isolated APT checks covered a fresh install, upgrades from 0.18.0-1 and 0.25.0-1 and removal. These used the local package files and the APT CLI. Interactive PackageKit authorization was outside this test.
+- The Cutefish compositor displayed the store on a virtual output. Flatpak used a local repository. Homebrew installed the local formula at 1.0, upgraded it to 2.0 and removed it.
+- The local search sample covered 69,493 entries. Text editing, video editing, PDF reading, email and browser queries in Portuguese ranked Text Editor, Kdenlive, Preview, KMail and Falkon first. Rankings can change with catalog metadata.
+
 ## Before publishing
 
-Use a disposable Cutefish session to check the compositor, screen reader, real authorization dialogs, an upgrade from the published package, removal, and live APT and Homebrew transactions. Run the hosted workflows and review their results. The local suites do not certify these integrations.
+Verify screen reader behavior, document portals, interactive Polkit approval and cancellation, and remote package sources in a full disposable desktop session. Run the hosted workflows and review their results. The headless session has no FUSE device or desktop portal.
 
 ## Individual changes
 
@@ -87,3 +114,46 @@ Use a disposable Cutefish session to check the compositor, screen reader, real a
 | validate Debian metadata and enable monitor startup per account | Check AppStream and desktop files, manual and enabled startup, migration, custom overrides and symbolic links. Force a page refresh during a ratings capture. |
 | map the original import and verify each stabilization commit | Check the parent, version, changelog and regression note of every commit from the published baseline. |
 | exercise packaged binaries scaled desktops and activation during a theme change | Run native and fallback release suites, inspect extracted binaries and check queue state after a sidebar rebuild and verify the native Cancel target before first paint. |
+| Open Discover immediately and move source management out of the catalog sidebar. | Check the first frame, cumulative provider results, sidebar entries and setup access through Software Sources. |
+| Start searching from the first printable key in Discover without a click or Enter. | Type from the page, supersede a pending search, clear it and restore the query from history. |
+| Rank live Discover results by name, task, keywords and AppStream categories with local English and Portuguese synonyms. | Check partial words, accents, multiword intent, exact commands, source variants and unrelated results with and without an index. |
+| Require valid application metadata for automatic updates. | Reject identical malformed and mismatched manifests and retain a valid pinned control. |
+| Exclude unverified permissions from batch selection. | Verify mixed batches keep unverified Flatpaks disabled and label partial approval correctly. |
+| Require individual consent for permission changes. | Exercise bulk selection and manual opt-in. Detect environment changes without exposing values. |
+| Require consent for installs with unknown access. | Check the same opt-in for catalog and file installs. Keep unverified updates blocked. |
+| Verify upgrade dependencies and target versions. | Simulate missing requirements, changed dependencies, a stale target and an approved upgrade. |
+| Retain known revisions after incomplete checks. | Keep prior Flatpak and APT targets for unchanged installs and exclude completed or upgraded packages. |
+| Detect conflicting local and APT package operations. | Cover both job orders, renamed archives, active jobs, all architectures and distinct multiarch targets. |
+| Associate declared desktop launchers with their AppStream components. | Match an alternate launcher name while preserving independent components in one package. |
+| Honor explicit package IDs before source preferences. | Exercise indexed and unindexed results with a competing installed source and exact package ID. |
+| Prevent activation of results from earlier queries. | Click the old row during debounce and check that only the current search becomes interactive. |
+| Preserve the selected package across partial catalog results. | Insert a new match before the active row and verify selection by the complete package key. |
+| Restore the focused result when leaving details. | Follow a scrolled row into details and verify focus, identity and scroll offset after Back. |
+| Rank direct task matches ahead of incidental mentions. | Rank text editors, PDF readers, desktop browsers and mail clients for Portuguese task queries. |
+| Match complete categories instead of embedded words. | Keep audio tag editors out of video searches and check both directions of compound category matching. |
+| Favor integrated Cutefish apps within each relevance tier. | Compare equivalent editors before and after indexing while preserving exact external app names. |
+| Separate libraries from tools in search results. | Classify Debian library sections and library descriptions separately from tools and graphical apps. |
+| Use consistent task queries across application lists. | Run identical task queries in Discover, All Apps and Installed and exclude uninstalled matches from Installed. |
+| Show Homebrew as the provider for formula results. | Verify provider identity in display text and tooltips and keep version and installation state visible. |
+| Enforce top-result quality on competing task matches. | Compare seven tasks with distracting descriptions before and after indexing and retain exact-ID priority. |
+| Resolve high-resolution desktop artwork and pixmaps. | Load a 512-pixel-only desktop icon from a temporary data root through the asynchronous worker. |
+| Place optional source setup below the catalog. | Compare browsing and setup positions in both themes and exercise dismissal and setup navigation. |
+| Reserve only visible recommendations across collections. | Pass a fifth eligible cross-category app to Work and Learn without repeating the first four. |
+| Distinguish empty collections from unsuccessful searches. | Open empty popularity and release collections and verify relevant guidance without a search query. |
+| Show the distinct pending package count in the sidebar. | Count duplicate launchers once, expose the count to assistive technology and clear it at zero. |
+| Include versions and estimated size in individual reviews. | Show version transitions, estimated download sizes and explicit unknown sizes on update rows. |
+| Reflect the active operation on package actions. | Check removal and cache cleanup on an installed app with an update available. |
+| Apply filters to queued and running operations. | Switch between all, completed and attention views with pending work and empty history. |
+| Separate outcomes and recovery guidance from package details. | Check separate timestamps and outcomes on successful and failed jobs and one reason on the failure. |
+| Estimate reclaimable space during private folder inspection. | Check allocated blocks in isolated Flatpak caches, exclude personal data and reject changed folders. |
+| Size dialogs for the desktop font and available screen. | Measure the longest update preference at 14 points and capture the large-text dialog. |
+| Separate source preferences and optional online content. | Expand the native privacy disclosure and exercise the independent source form, picker and edit menu. |
+| Isolate desktop scenarios and remove fixed dialog delays. | Run the same desktop checks before and after extraction with event-loop dialog activation. |
+| Render permission changes from actual manifest comparisons. | Pass real parser output into batch and individual reviews and verify home and audio changes. |
+| Reject malformed update replies and exercise partial outages. | Simulate APT, Flatpak and Homebrew outages and malformed Homebrew JSON while retaining the installed inventory. |
+| Unify cancellation and guard progress by operation ID. | Cancel a Homebrew upgrade at preflight and exercise cancellation during an isolated Flatpak transaction. |
+| Move scheduling and provider review out of Window. | Check scheduling without a window for unverified, approved, manual and unavailable providers. |
+| Expose provider messages and permission labels to Qt translations. | Install a test translator, verify localized permissions and update messages, and extract the Qt catalog. |
+| Persist structured diagnostics and safe exit codes. | Reload timeout and process failures, render localized recovery hints and check that private details stay out of history. |
+| Check trusted main pushes and require the complete Cutefish suite. | Check the branch and event guard, ten enabled native suites and the package lint step. |
+| Exercise the package in a disposable desktop session. | Install, upgrade and remove local DEBs with isolated APT, verify Wayland activation and run the private Flatpak lifecycle. |

@@ -1,7 +1,15 @@
 koi-store (@PROJECT_VERSION@-@CPACK_DEBIAN_PACKAGE_RELEASE@) trixie; urgency=medium
 
+  * Review permissions and dependencies before applying updates.
+  * Improve search, navigation and diagnostic messages.
+  * Normalize package directory modes and omit redundant essential dependencies.
+
+ -- @CPACK_PACKAGE_CONTACT@  @package_date@
+
+koi-store (0.25.0-1) trixie; urgency=medium
+
   * Package the upstream changes described in changelog.gz.
   * Supply AppStream and manual page metadata.
   * Register update checks only for users who opt in.
 
- -- @CPACK_PACKAGE_CONTACT@  @package_date@
+ -- BlueX <142693985+BluestYellow@users.noreply.github.com>  Mon, 28 Dec 2026 15:22:04 +0000
