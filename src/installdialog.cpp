@@ -287,11 +287,13 @@ QWidget *technicalDetails(const Store::PackageReview &review, const Store::Previ
 
 void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Preview &p,
                     const Store::PackageReview &review) {
-    if (!p.warning.isEmpty()) body->addWidget(wrapped(p.warning,13,QFont::Medium));
-    if (!review.facts.isEmpty()) fields(panel(body),review.facts);
+    if (!review.facts.isEmpty()) {
+        auto facts = panel(body);
+        facts->setObjectName("productFacts");
+        fields(facts,review.facts);
+    }
     if (p.brew.kegOnly)
         body->addWidget(wrapped("Homebrew keeps this formula separate. Its commands may need to be added to PATH.",12));
-    if (!p.plan.blocked.isEmpty()) body->addWidget(wrapped(p.plan.blocked,13,QFont::DemiBold));
     if (app.source == Store::Source::Flatpak && !app.isRuntime) {
         auto access = panel(body);
         access->addWidget(label(p.accessLevel(),14,QFont::DemiBold));

@@ -918,22 +918,24 @@ void Window::detail(QVBoxLayout *body, const App &app) {
     auto actions = row(text,6);
     actions->setObjectName("appActions");
     if (!app.desktop.isEmpty() || (app.source == Source::Flatpak && !app.isRuntime)) {
-        auto open = button(Koi::tr("Open"),"action");
+        auto open = button(Koi::tr("Open"),app.next.isEmpty() ? "action" : "secondary");
         open->setMinimumWidth(60);
         connect(open,&QPushButton::clicked,this,[this,app] { launch(app); });
         actions->addWidget(open);
     }
-    auto check = button(Koi::tr("Check for Updates"),"secondary");
-    whenIdle(check,app.managed());
-    connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
-    actions->addWidget(check);
-    auto clean = button(Koi::tr("Clear Cache"),"secondary");
+    if (app.next.isEmpty() && app.managed()) {
+        auto check = button(Koi::tr("Check for Updates"),"secondary");
+        whenIdle(check);
+        connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
+        actions->addWidget(check);
+    }
+    auto clean = button(Koi::tr("Clear Cache"),"text");
     whenIdle(clean,canClean);
     clean->setToolTip(inspecting ? Koi::tr("Checking app folders…") : canClean ? Koi::tr("Clear private cache and temporary files") :
                       "No private cache or temporary folder was found.");
     connect(clean,&QPushButton::clicked,this,[this,app] { cleanup(app); });
     actions->addWidget(clean);
-    auto remove = button(Koi::tr("Remove"),"remove");
+    auto remove = button(Koi::tr("Remove…"),"text");
     whenIdle(remove,app.managed() && !app.protectedPackage);
     connect(remove,&QPushButton::clicked,this,[this,app] { change(app,Action::Remove); });
     actions->addWidget(remove);
@@ -1314,6 +1316,15 @@ void Window::verifyUi() {
     };
     bool ok = capture(integrated ? "controls-hover" : "discover");
     bool finished = false;
+    auto verifyContrast = [&] {
+        ok &= Design::contrast(theme.muted,theme.panel) >= 4.5;
+        ok &= Design::contrast(theme.muted,theme.rail) >= 4.5;
+        ok &= Design::contrast(Qt::white,theme.accent) >= 4.5;
+#ifdef STORE_CUTEFISH_CONTROLS
+        ok &= Design::contrast(Qt::white,theme.danger) >= 4.5;
+#endif
+    };
+    verifyContrast();
     const auto priorLog = log;
     perform(App{},"Clear Cache","Cleanup fixture",[] { return Result{false,"Timeout"}; },
             [&finished](Result result) { finished = !result.ok; });
@@ -2039,9 +2050,11 @@ void Window::verifyUi() {
         }
         catalog.apps.removeLast();
         ratings = originalRatings;
-        if (!actions || actions->count() != 5) { ok = false; return; }
+        if (!actions || actions->count() != (darkPreview ? 4 : 5)) { ok = false; return; }
         int right = -1, center = -1;
-        const QStringList labels{"Open","Check for Updates","Clear Cache","Remove"};
+        QStringList labels{"Open","Clear Cache","Remove…"};
+        if (!darkPreview) labels.insert(1,"Check for Updates");
+        ok &= area->widget()->findChildren<QPushButton *>("action").size() == 1;
         for (int i = 0; i < labels.size(); ++i) {
             auto b = qobject_cast<QPushButton *>(actions->itemAt(i)->widget());
             if (!b) { ok = false; continue; }
@@ -2258,10 +2271,16 @@ void Window::verifyUi() {
         QApplication::processEvents();
         ok &= selected && selected->id == sample.id && details.version == "1.2.3";
         previewCapture("preview-offline");
+        const auto overview = scrollArea->findChild<QHBoxLayout *>("productOverview");
+        ok &= overview && overview->count() == 1 && overview->geometry().height() < 130;
+        const auto facts = scrollArea->findChild<QVBoxLayout *>("productFacts");
+        ok &= overview && facts && overview->geometry().top() <
+              facts->parentWidget()->mapTo(overview->parentWidget(),QPoint()).y();
     }
     darkPreview = true;
     updateTheme();
     resize(minimumSize());
+    verifyContrast();
     previewCapture("preview-narrow");
     verifyActions("actions-dark");
     verifyDebian("apt-review-dark",apt);

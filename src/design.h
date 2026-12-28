@@ -30,6 +30,7 @@ struct Theme {
     QColor background, rail, panel, ink, muted, line, accent, tint, danger;
     bool dark = false, coloredControls = true;
 };
+double contrast(const QColor &first, const QColor &second);
 Theme appearance(bool forceDark = false, bool ignoreSession = false);
 QString style(const Theme &t);
 QFont font(int size, int weight = QFont::Normal);

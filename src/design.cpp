@@ -2,6 +2,7 @@
 #include "design.h"
 #include <QStyle>
 #include <array>
+#include <cmath>
 #include <QApplication>
 #include <QDBusInterface>
 #include <QImageReader>
@@ -20,6 +21,20 @@
 #endif
 
 namespace Design {
+double contrast(const QColor &first, const QColor &second) {
+    const auto luminance = [](QColor color) {
+        auto linear = [](double c) { return c <= 0.04045 ? c/12.92 : std::pow((c+0.055)/1.055,2.4); };
+        return 0.2126*linear(color.redF()) + 0.7152*linear(color.greenF()) + 0.0722*linear(color.blueF());
+    };
+    const auto x = luminance(first), y = luminance(second);
+    return (qMax(x,y)+0.05)/(qMin(x,y)+0.05);
+}
+
+static QColor buttonFill(QColor accent) {
+    while (contrast(accent,Qt::white) < 4.55) accent = accent.darker(105);
+    return accent;
+}
+
 Theme appearance(bool forceDark, bool ignoreSession) {
     bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
     int accent = 0;
@@ -60,7 +75,20 @@ Theme appearance(bool forceDark, bool ignoreSession) {
     auto native = dark ? ui::Theme::dark() : ui::Theme::light();
     constexpr std::array accents{ui::accent::blue,ui::accent::red,ui::accent::green,ui::accent::purple,
                                  ui::accent::pink,ui::accent::orange,ui::accent::grey};
-    native.highlight = accents.at(qBound(0,accent,int(accents.size()-1)));
+    const auto chosen = accents.at(qBound(0,accent,int(accents.size()-1)));
+    native.highlight = ui::Color::rgb(buttonFill(QColor::fromRgba(chosen.argb())).rgb());
+    native.disabledText = ui::Color::rgb(dark ? 0xb4b6c0 : 0x575965);
+    static const bool adjusted = [] {
+        ui::ColorProvider::addMixer([](ui::ColorMixer &mixer,const ui::Theme &) {
+            using Id = ui::ColorId;
+            mixer[Id::TextFieldPlaceholder] = Id::DisabledText;
+            mixer[Id::DestructiveAction] = ui::Color::rgb(0xbd3530);
+            mixer[Id::DialogButtonDestructiveBackground] = Id::DestructiveAction;
+            mixer[Id::DialogButtonDestructiveText] = ui::Color::rgb(0xffffff);
+        });
+        return true;
+    }();
+    Q_UNUSED(adjusted);
     native.fontPointSize = pointSize;
     native.fontFamily = font.family().toStdString();
     native.iconTheme = QIcon::themeName().toStdString();
@@ -74,10 +102,10 @@ Theme appearance(bool forceDark, bool ignoreSession) {
 #else
     const QStringList colors = dark ? QStringList{"#79baff","#ff848c","#51d798","#c0a2ff","#ff96c5","#ffb368","#c0c4ce"}
                                     : QStringList{"#0866cf","#c42b40","#04734e","#7544d3","#bc2873","#ae4d05","#505869"};
-    QColor primary(colors.value(accent, colors.first()));
+    QColor primary = buttonFill(QColor(colors.value(accent, colors.first())));
     const auto tint = dark ? QColor(255,255,255,13) : QColor(50,50,56,26);
     if (dark) return {"#1c1c1f","#232429","#292a30","#f7f7fa","#b4b6c0","#393a43",primary,tint,"#ff8888",true,colored};
-    return {"#ffffff","#ececf1","#f5f6f9","#181a22","#636876","#e5e7ed",primary,tint,"#bd2938",false,colored};
+    return {"#ffffff","#ececf1","#f5f6f9","#181a22","#575965","#e5e7ed",primary,tint,"#bd2938",false,colored};
 #endif
 }
 
@@ -98,6 +126,7 @@ QString style(const Theme &t) {
         }
         QLabel, QPlainTextEdit, QLineEdit { background: transparent; border: 0; padding: 0; color: %2; selection-background-color: %6; selection-color: white; }
         QLabel#muted { color: %5; }
+        QLineEdit { placeholder-text-color: %5; }
         QFrame#rule { background: %4; border: 0; }
         QScrollBar:vertical { width: 8px; background: transparent; }
         QPushButton { border: 0; padding: 0; background: transparent; }
@@ -117,6 +146,7 @@ QString style(const Theme &t) {
         QWidget#rail { background: %3; border-right: 1px solid %4; }
         QLabel { color: %2; background: transparent; }
         QLabel#muted { color: %5; }
+        QLineEdit { placeholder-text-color: %5; }
         QFrame#rule { background: %4; border: 0; }
         QLineEdit { color: %2; %13 selection-background-color: %6; selection-color: white; }
         QPushButton { border: 1px solid transparent; padding: 4px 10px; border-radius: 10px; color: %2; background: %8; }
@@ -128,7 +158,7 @@ QString style(const Theme &t) {
         QPushButton#nav:hover { background: %10; }
         QPushButton#nav:checked, QPushButton#nav:pressed { background: %7; }
         QPushButton#action, QPushButton#tab:checked { background: %6; color: white; }
-        QPushButton#text { background: transparent; color: %6; padding: 4px 7px; }
+        QPushButton#text { background: transparent; color: %2; padding: 4px 7px; }
         QPushButton#text:disabled { color: %5; }
         QPushButton#remove { color: %9; }
         QFrame#panel { background: %8; border-radius: 12px; }

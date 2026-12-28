@@ -94,14 +94,20 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
         body->addWidget(paragraph(app.installed ? Koi::tr("Reading package details…") : Koi::tr("Checking installation requirements…")));
         return;
     }
-    packageSummary(body,app,p,review);
-    if (!p.about.isEmpty() || !p.images.isEmpty() || !p.homepage.isEmpty()) {
+    if (!p.warning.isEmpty()) body->addWidget(paragraph(p.warning,false));
+    if (!p.plan.blocked.isEmpty()) body->addWidget(paragraph(p.plan.blocked,false));
+    const bool hasCopy = !p.about.trimmed().isEmpty() || !p.homepage.isEmpty();
+    if (hasCopy || !p.images.isEmpty()) {
         auto about = row(body,24);
-        auto copy = new QVBoxLayout;
-        copy->setSpacing(9);
-        about->addLayout(copy,3);
-        excerpt(copy,app.source == Source::Brew ? "Installation notes" : "About",p.about,360,p.homepage);
-        copy->addStretch();
+        about->setObjectName("productOverview");
+        if (hasCopy) {
+            auto copy = new QVBoxLayout;
+            copy->setSpacing(9);
+            copy->setAlignment(Qt::AlignTop);
+            about->addLayout(copy,3);
+            excerpt(copy,app.source == Source::Brew ? Koi::tr("Installation notes") : Koi::tr("About"),
+                    p.about.trimmed(),360,p.homepage);
+        }
         if (!p.images.isEmpty()) {
             auto gallery = new QWidget;
             auto stack = new QVBoxLayout(gallery);
@@ -133,10 +139,11 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
                     [step] { step(-1); },[step] { step(1); }));
                 controls->addStretch();
             }
-            about->addWidget(gallery,2,Qt::AlignTop);
+            about->addWidget(gallery,hasCopy ? 2 : 1,Qt::AlignTop);
             gallery->setVisible(!screenshot.isNull());
         }
     }
+    packageSummary(body,app,p,review);
     const auto extras = catalog.addons(app);
     if (!extras.isEmpty()) {
         auto addOns = panel(body);
