@@ -203,6 +203,7 @@ Window::Window(bool test, const QString &deb, const QString &appId)
         else if (!query.isEmpty()) search->clear();
     });
     if (!smoke) {
+        setOnlineExtras(QSettings().value("privacy/onlineExtras",true).toBool());
         suggestionsDismissed = QSettings().value("sources/dismissed",false).toBool();
         logFile = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/activity.json";
         async([path=logFile] { return ActivityLog::load(path); },[this](ActivityLog saved) {
@@ -402,7 +403,7 @@ void Window::loadVisibleListings() {
             fetching.size() >= listingWorkers.maxThreadCount()) return;
         const auto id = app.id;
         fetching.insert(id);
-        const bool offline = smoke && !qEnvironmentVariableIsSet("STORE_TEST_LIVE");
+        const bool offline = !onlineExtras() || (smoke && !qEnvironmentVariableIsSet("STORE_TEST_LIVE"));
         async([id,offline] { return Store::loadFlathubListing(id,offline); },
               [this,id](Store::FlathubListing data) {
             fetching.remove(id);
@@ -655,7 +656,7 @@ void Window::render() {
 void Window::requestRatings(bool refresh) {
     if (loadingRatings || !isVisible()) return;
     loadingRatings = true;
-    async([refresh,offline=smoke] { return Store::loadRatings(refresh,offline); },
+    async([refresh,offline=smoke || !onlineExtras()] { return Store::loadRatings(refresh,offline); },
           [this](Store::Ratings data) {
         loadingRatings = false;
         if (!data.isEmpty() || !ratings) ratings = std::move(data);

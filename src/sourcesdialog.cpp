@@ -229,6 +229,19 @@ void Window::sourcesDialog(const Sources &available) {
     header->addStretch();
     header->addWidget(preferred);
     items->addWidget(paragraph(Koi::tr("Installed copies and stable releases take priority. Choose a source for other matches.")));
+    auto extras = Controls::checkBox(Koi::tr("Load optional online content"));
+    extras->setObjectName("onlineExtras");
+    extras->setChecked(onlineExtras());
+    items->addWidget(extras);
+    items->addWidget(paragraph(Koi::tr("Fetch ratings and reviews from GNOME and app details, icons and screenshots from Flathub and Debian. Turning this off keeps cached content. Package checks and downloads still use the network.")));
+    connect(extras,&QCheckBox::toggled,&dialog,[this](bool enabled) {
+        if (smoke) return;
+        setOnlineExtras(enabled);
+        QSettings().setValue("privacy/onlineExtras",enabled);
+        Design::listings().clear();
+        if (enabled) requestRatings(true);
+        render();
+    });
     items->addWidget(label(Koi::tr("Flatpak"),15,QFont::DemiBold));
     for (const auto &error : available.errors) items->addWidget(paragraph(error));
     for (const auto &remote : available.remotes) {

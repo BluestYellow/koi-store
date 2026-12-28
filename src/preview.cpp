@@ -16,6 +16,7 @@
 #include <QUuid>
 #include <appstream.h>
 #include <limits>
+#include <atomic>
 
 namespace Store {
 QString runtimeName(const QString &id, const QString &branch) {
@@ -161,8 +162,13 @@ QString Preview::estimatedDownload() const {
     return english.formattedDataSize(*appBytes + *extraBytes, 1, QLocale::DataSizeSIFormat);
 }
 
+static std::atomic_bool extras{true};
+bool onlineExtras() { return extras.load(); }
+void setOnlineExtras(bool enabled) { extras.store(enabled); }
+
 // Use a worker thread with a total time limit, no redirects and a bounded body.
 static QByteArray requestData(const QUrl &url, const QByteArray &post = {}) {
+    if (!onlineExtras() && url != brewInstallerUrl) return {};
     const bool api = url.host() == "flathub.org" && url.scheme() == "https" && url.port() == -1 &&
         url.userInfo().isEmpty() && url.path().startsWith("/api/v2/appstream/");
     if (!post.isEmpty()) {
@@ -578,7 +584,7 @@ Preview preview(const App &app, const QString &brew, bool offline) {
             p.installedSize = app.listing->installedSize;
         }
         p.runtime = runtimeInfo(app);
-        if (!offline && app.flathub && !applyFlathub(p,app.id,fetchCatalogData(QUrl("https://flathub.org/api/v2/appstream/" + app.id))))
+        if (!offline && onlineExtras() && app.flathub && !applyFlathub(p,app.id,fetchCatalogData(QUrl("https://flathub.org/api/v2/appstream/" + app.id))))
             p.warning = "Flathub details are unavailable. Showing the local listing.";
         const auto scope = "--" + app.scope;
         QStringList remote{"remote-info", scope, "--show-metadata", app.origin, app.flatpakRef()};

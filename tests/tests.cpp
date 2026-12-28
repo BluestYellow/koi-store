@@ -27,6 +27,11 @@ static void put(const QString &path, const QByteArray &content) {
 }
 
 static void verifyPreviews() {
+    setOnlineExtras(false);
+    CHECK(!onlineExtras() && fetchCatalogData(QUrl(ratingsUrl)).isEmpty());
+    CHECK(fetchCatalogData(QUrl("https://flathub.org/api/v2/appstream/org.example.Test")).isEmpty());
+    setOnlineExtras(true);
+    CHECK(onlineExtras());
     CHECK(!debianPlan(App{}).blocked.isEmpty());
     {
         Catalog suite;

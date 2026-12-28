@@ -165,6 +165,7 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
         heading->addWidget(label(Koi::tr("Ratings and reviews"),15,QFont::DemiBold));
         heading->addStretch();
         auto read = button(Koi::tr("Read Reviews"),"text");
+        read->setEnabled(Store::onlineExtras());
         heading->addWidget(read);
         const auto score = ratings ? Store::ratingFor(app,*ratings) : Store::Rating{};
         if (score.count > 0) {
@@ -187,7 +188,9 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
                 line->addWidget(votes);
             }
         } else scores->addWidget(paragraph(Koi::tr("No rating data available.")));
-        scores->addWidget(paragraph(Koi::tr("Reading reviews sends this app’s ID to GNOME’s Open Desktop Ratings Service.")));
+        scores->addWidget(paragraph(Store::onlineExtras()
+            ? Koi::tr("Reading reviews sends this app’s ID to GNOME’s Open Desktop Ratings Service.")
+            : Koi::tr("Online content is disabled in Software Sources.")));
         connect(read,&QPushButton::clicked,this,[this,component,serial=generation,guard=QPointer(read)] {
             if (smoke || !guard) return;
             guard->setEnabled(false);

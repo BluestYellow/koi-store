@@ -75,5 +75,7 @@ bool applyFlathub(Preview &p, const QString &id, const QByteArray &json);
 void readPermissions(Preview &p, const QString &id, const QString &metadata);
 QString permissionDiff(const QString &id, const QString &installed, const QString &candidate);
 Preview preview(const App &app, const QString &brew, bool offline = false);
+bool onlineExtras();
+void setOnlineExtras(bool enabled);
 QByteArray fetchCatalogData(const QUrl &url);
 }
