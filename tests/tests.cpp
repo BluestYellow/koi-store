@@ -1,4 +1,5 @@
 #include "store.h"
+#include "packagepolicy.h"
 #include "brewsetup.h"
 #include "activity.h"
 #include "sources.h"
@@ -27,6 +28,12 @@ static void put(const QString &path, const QByteArray &content) {
 }
 
 static void verifyPreviews() {
+    CHECK(Policy::protectRemoval("apt",false,false));
+    CHECK(Policy::protectRemoval("cutefish-compositor",false,false));
+    CHECK(Policy::protectRemoval("other",true,false) && Policy::protectRemoval("other",false,true));
+    CHECK(!Policy::protectRemoval("cutefish-example",false,false));
+    CHECK(Policy::storage("firefox-esr").legacyHome == ".mozilla/firefox");
+    CHECK(Policy::storage("example").profile == "example" && Policy::storage("example").legacyHome.isEmpty());
     {
         App normal,security;
         normal.id = "example";

@@ -1,5 +1,6 @@
 #include "ratings.h"
 #include "store.h"
+#include "packagepolicy.h"
 #include <QDateTime>
 #include <QTimeZone>
 #include <QDir>
@@ -67,7 +68,7 @@ QList<int> browse(const Catalog &catalog, const Ratings &ratings, const QString 
         const auto &app = catalog.apps.at(i);
         auto info = app.listing;
         switch (topic) {
-        case 0: return !app.id.startsWith("cutefish-") && !app.componentId().startsWith("org.cutefish.");
+        case 0: return !Policy::desktopPackage(app.id) && !app.componentId().startsWith("org.cutefish.");
         case 1: score[i] = ratingFor(app,ratings).count; return score[i] <= 0;
         case 2: case 3:
             if (!info || info->latest <= 0 || info->latest >= tomorrow) return true;

@@ -1,4 +1,5 @@
 #include "store.h"
+#include "packagepolicy.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -172,7 +173,7 @@ void desktops(Catalog &catalog, const Index &packages) {
         app.listing = app.listing ? std::make_shared<Listing>(*app.listing) : std::make_shared<Listing>();
         app.listing->categories.append(value("Categories").split(';',Qt::SkipEmptyParts));
         app.listing->keywords += " " + value("Keywords");
-        app.system = app.id.startsWith("cutefish-") || (app.source == Source::Desktop && path.startsWith("/usr/")) || app.protectedPackage;
+        app.system = Policy::desktopPackage(app.id) || (app.source == Source::Desktop && path.startsWith("/usr/")) || app.protectedPackage;
         app.name = value("Name");
         if (!value("Icon").isEmpty()) app.icon = value("Icon");
         if (!value("Comment").isEmpty()) app.summary = value("Comment");
@@ -278,12 +279,9 @@ void addDebian(Catalog &catalog) {
                 }
                 if (candidate->Size > 0) a.updateBytes = candidate->Size;
             }
-            static const QSet<QString> protectedNames{"cutefish-desktop", "cutefish-compositor", "cutefish-core",
-                "cutefish-dm", "cutefish-framework", "cutefish-toolkit", "cutefish-filemanager",
-                "cutefish-settings", "apt", "dpkg", "packagekit", "koi-store"};
-            a.protectedPackage = (pkg->Flags & (pkgCache::Flag::Essential | pkgCache::Flag::Important)) ||
-                ver->Priority == pkgCache::State::Required || ver->Priority == pkgCache::State::Important ||
-                protectedNames.contains(a.id);
+            a.protectedPackage = Policy::protectRemoval(a.id,
+                pkg->Flags & (pkgCache::Flag::Essential | pkgCache::Flag::Important),
+                ver->Priority == pkgCache::State::Required || ver->Priority == pkgCache::State::Important);
             for (auto dep = ver.DependsList(); !dep.end(); ++dep) {
                 if (!dep.IsCritical() || dep.IsNegative()) continue;
                 a.toolkit = std::min(a.toolkit, dependencyToolkit(QString::fromLatin1(dep.TargetPkg().Name())));

@@ -1,4 +1,5 @@
 #include "store.h"
+#include "packagepolicy.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -29,21 +30,16 @@ QList<Folder> userFolders(const App &app) {
     const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     const auto cache = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-    static const QHash<QString,QString> profiles {
-        {"google-chrome-stable","google-chrome"}, {"google-chrome-beta","google-chrome-beta"},
-        {"bitwarden","Bitwarden"}, {"antigravity-app","Antigravity"}, {"firefox-esr","mozilla/firefox"}
-    };
-    const auto profile = profiles.value(app.id, app.id);
+    const auto [profile,legacy] = Policy::storage(app.id);
     add("App data", data + "/" + app.id);
     if (profile != app.id) {
         add("Settings and profiles", config + "/" + profile);
         add("App data", data + "/" + profile);
     }
-    if (app.id == "firefox" || app.id == "firefox-esr")
-        add("Browser profiles", QDir::homePath() + "/.mozilla/firefox");
+    if (!legacy.isEmpty()) add("Browser profiles", QDir::homePath() + "/" + legacy);
     add("Settings", config + "/" + app.id);
     if (QFileInfo(config + "/" + app.id + ".conf").isFile()) add("Settings folder", config);
-    if (app.id.startsWith("cutefish-")) {
+    if (Policy::desktopPackage(app.id)) {
         const auto shortName = app.id.mid(9);
         if (QFileInfo(config + "/cutefish/" + shortName + ".conf").isFile()) add("Shared settings", config + "/cutefish");
         add("App data", data + "/cutefish/" + shortName);
