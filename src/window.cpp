@@ -509,6 +509,22 @@ void Window::render() {
         connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
         bar->addWidget(check);
     } else if (!selected) {
+        if (section == Filter::Brew && !catalog.brew.isEmpty()) {
+            auto update = button(Koi::tr("Update Homebrew…"),"secondary");
+            whenIdle(update);
+            connect(update,&QPushButton::clicked,this,[this] {
+                if (loading || smoke || !messageDialog(this,Koi::tr("Update Homebrew?"),
+                    Koi::tr("This updates Homebrew itself and its formula catalog. Installed formulae are reviewed separately."),
+                    Koi::tr("Update")) || loading) return;
+                busy(Koi::tr("Updating Homebrew…"),true);
+                async([brew=catalog.brew] { return run(brew,{"update"},-1); },[this](Result result) {
+                    busy({});
+                    if (result.ok) reload(false,false,Koi::tr("Homebrew updated. Check for formula updates in Updates."));
+                    else notice(Koi::tr("Homebrew update failed."),result.text);
+                });
+            });
+            bar->addWidget(update);
+        }
         auto refresh = Controls::headerButton(Controls::HeaderAction::Refresh);
         whenIdle(refresh);
         connect(refresh,&QPushButton::clicked,this,[this] { reload(true); });

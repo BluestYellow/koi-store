@@ -611,7 +611,7 @@ partial) echo '{"formulae":[{"name":"partial","dependencies":["one"]}]}';;
 *) echo '{"formulae":[]}';;
 esac;;)brew"
               "\nuninstall) test \"$2 $3 $HOMEBREW_NO_AUTOREMOVE $HOMEBREW_NO_INSTALL_CLEANUP\" = '--formula fish 1 1';;"
-              "\noutdated) echo '{\"formulae\":[{\"name\":\"fish\",\"current_version\":\"1.2\"}]}';;\nupgrade) test \"$2 $3\" = '--formula fish';;\nupdate) :;;\n*) exit 1;;\nesac\n");
+              "\noutdated) echo '{\"formulae\":[{\"name\":\"fish\",\"current_version\":\"1.2\"}]}';;\nupgrade) test \"$2 $3\" = '--formula fish';;\nupdate) exit 17;;\n*) exit 1;;\nesac\n");
     CHECK(QFile::setPermissions(fake, QFile::ReadOwner | QFile::ExeOwner));
     const auto pathBefore = qgetenv("PATH");
     CHECK(qputenv("PATH",home.toUtf8()));
@@ -626,7 +626,8 @@ esac;;)brew"
     CHECK(qputenv("PATH",pathBefore));
     Catalog catalog;
     addBrew(catalog, true, fake);
-    CHECK(catalog.brew == fake);
+    CHECK(catalog.brew == fake && catalog.warnings.isEmpty());
+    CHECK(!run(fake,{"update"},-1).ok);
     CHECK(catalog.apps.size() == 2 && catalog.search(Filter::Updates, {}).size() == 1);
     const auto tool = catalog.apps.at(catalog.search(Filter::Brew,"new-tool").first());
     const auto formula = preview(tool,fake);

@@ -381,10 +381,6 @@ QString brewPath() {
 void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
     catalog.brew = executable;
     if (catalog.brew.isEmpty()) return;
-    if (checkUpdates) {
-        auto refreshed = run(catalog.brew, {"update"}, 120000);
-        if (!refreshed.ok) catalog.warnings << "Homebrew update — " + refreshed.text;
-    }
     auto installed = run(catalog.brew, {"list", "--formula", "--versions"});
     auto available = run(catalog.brew, {"formulae"}, 60000);
     QHash<QString, QString> versions, descriptions;
