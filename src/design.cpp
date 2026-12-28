@@ -255,13 +255,16 @@ QVariant Model::data(const QModelIndex &index, int role) const {
     if (role == Qt::SizeHintRole) return QSize(200,rowHeight());
 #ifndef STORE_CUTEFISH_CONTROLS
     if (role == Qt::DecorationRole) return artwork(a,36);
+    if (role == Qt::DisplayRole && a.source == Store::Source::Brew)
+        return a.name + "  ·  " + (a.installed ? Koi::tr("Installed") + " " + a.version : Koi::tr("Available")) +
+               (a.next.isEmpty() ? QString() : " → " + a.next) + "\n" + summary(a);
     if (role == Qt::DisplayRole)
-        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? "Installed" : a.technology()) + "\n" + summary(a);
+        return a.name + "  ·  " + a.provider() + "  ·  " + (a.installed ? "Installed" : a.toolkitEstimate()) + "\n" + summary(a);
 #endif
     if (role == Qt::DisplayRole || role == Qt::AccessibleTextRole)
         return a.name + ", " + a.provider() + (a.installed ? ", installed" : "");
     if (role == Qt::AccessibleDescriptionRole) {
-        QStringList info{summary(a),a.version};
+        QStringList info{summary(a),a.version,a.toolkitEstimate()};
         if (!a.next.isEmpty()) info << Koi::tr("Update available to %1").arg(a.next);
         if (a.source == Store::Source::Flatpak)
             info << a.origin << (a.scope == "user" ? Koi::tr("Current user") : Koi::tr("All users"))
@@ -269,7 +272,8 @@ QVariant Model::data(const QModelIndex &index, int role) const {
         info.removeAll(QString());
         return info.join(". ");
     }
-    if (role == Qt::ToolTipRole) return a.name + " • " + a.id;
+    if (role == Qt::ToolTipRole) return a.name + " • " + a.id +
+        (a.toolkitEstimate().isEmpty() ? QString() : "\n" + a.toolkitEstimate() + Koi::tr(" (estimated from runtime or dependencies)"));
     return {};
 }
 

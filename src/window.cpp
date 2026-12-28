@@ -260,6 +260,7 @@ void Window::build() {
         else future.clear();
         clearSelection();
         query = text;
+        searchGroup = -1;
         scrollPosition = 0;
         if (section == Filter::Updates) section = Filter::Discover;
         debounce.start();
@@ -338,7 +339,7 @@ void Window::mousePressEvent(QMouseEvent *event) {
 
 Window::Page Window::currentPage() const {
     return {section,query,selected ? selected->key() : QString(),collection,
-            scrollArea ? scrollArea->verticalScrollBar()->value() : scrollPosition,reviewed};
+            scrollArea ? scrollArea->verticalScrollBar()->value() : scrollPosition,reviewed,order,searchGroup};
 }
 
 void Window::rememberPage() {
@@ -354,6 +355,8 @@ void Window::navigate(Filter next, const QString &topic) {
     debounce.stop();
     if (selected || next != section || !query.isEmpty() || collection != topic) rememberPage();
     collection = topic;
+    searchGroup = -1;
+    order = Store::Order::Default;
     clearSelection();
     scrollPosition = 0;
     section = next;
@@ -369,6 +372,8 @@ void Window::travel(QList<Page> &from, QList<Page> &to) {
     const auto page = from.takeLast();
     section = page.section;
     collection = page.collection;
+    order = page.order;
+    searchGroup = page.searchGroup;
     query = page.query;
     scrollPosition = page.scroll;
     search->setText(query);
@@ -598,20 +603,51 @@ void Window::render() {
         picker->setAccessibleName(Koi::tr("Browse by category or collection"));
         connect(picker,&QComboBox::activated,this,[this,picker](int i) {
             rememberPage();
+            order = Store::Order::Default;
             collection = i ? picker->itemData(i).toString() : QString();
             scrollPosition = 0;
             render();
         });
         filters->addWidget(picker);
-        if (collection == "Popular Apps") filters->addWidget(paragraph(Koi::tr("Ranked by number of ratings")));
-        if (collection == "Recently Updated") filters->addWidget(paragraph(Koi::tr("By latest known update")));
-        if (collection == "New Releases") filters->addWidget(paragraph(Koi::tr("Published in the last 90 days")));
+        if (order == Store::Order::Default && collection == "Popular Apps") filters->addWidget(paragraph(Koi::tr("Ranked by number of ratings")));
+        if (order == Store::Order::Default && collection == "Recently Updated") filters->addWidget(paragraph(Koi::tr("By latest known update")));
+        if (order == Store::Order::Default && collection == "New Releases") filters->addWidget(paragraph(Koi::tr("Published in the last 90 days")));
         filters->addStretch();
+        auto sort = Controls::picker();
+        sort->setObjectName("sortOrder");
+        sort->setAccessibleName(Koi::tr("Sort apps"));
+        sort->addItems({collection.isEmpty() ? Koi::tr("Qt 6 first") : Koi::tr("Collection order"),Koi::tr("Name A–Z"),Koi::tr("Most ratings"),Koi::tr("Latest release")});
+        sort->setCurrentIndex(int(order));
+        connect(sort,&QComboBox::activated,this,[this](int index) {
+            rememberPage();
+            order = Store::Order(index);
+            scrollPosition = 0;
+            render();
+        });
+        filters->addWidget(sort);
     }
     const static Ratings emptyRatings;
     auto indices = section == Filter::AllApps
         ? Store::browse(catalog,ratings ? *ratings : emptyRatings,collection,query,QDate::currentDate())
         : catalog.search(section,query);
+    if (section == Filter::AllApps) orderApps(indices,catalog,ratings ? *ratings : emptyRatings,order);
+    if (!query.trimmed().isEmpty() && (section == Filter::Discover || section == Filter::Debian)) {
+        auto [apps,tools] = catalog.groupResults(indices);
+        if (!apps.isEmpty() && !tools.isEmpty()) {
+            const auto &first = catalog.apps.at(indices.first());
+            const bool exactTool = !first.graphical && !first.id.compare(query.trimmed(),Qt::CaseInsensitive);
+            const int group = searchGroup < 0 ? int(exactTool) : searchGroup;
+            auto tabs = Controls::tabs({Koi::tr("Apps (%1)").arg(apps.size()),
+                                        Koi::tr("Tools and libraries (%1)").arg(tools.size())},[this](int i) {
+                searchGroup = i;
+                scrollPosition = 0;
+                render();
+            });
+            Controls::selectTab(tabs,group);
+            layout->addWidget(tabs,0,Qt::AlignHCenter);
+            indices = group ? std::move(tools) : std::move(apps);
+        }
+    }
     if (indices.isEmpty()) {
         auto empty = new QWidget;
         auto center = new QVBoxLayout(empty);
@@ -634,7 +670,8 @@ void Window::render() {
         return;
     }
     const auto count = QLocale().toString(indices.size());
-    layout->addWidget(label(count + (indices.size()==1 ? " result" : " results"),12,QFont::Normal,true));
+    const auto sortHint = installedSection(section) ? Koi::tr("  ·  Name A–Z") : QString();
+    layout->addWidget(label(count + (indices.size()==1 ? " result" : " results") + sortHint,12,QFont::Normal,true));
     list = new QListView;
     list->setAccessibleName(titleFor(section));
     model = new Design::Model(list);
@@ -667,7 +704,7 @@ void Window::requestRatings(bool refresh) {
             if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
             render();
         } else if (!selected && ((section == Filter::Discover && query.trimmed().isEmpty()) ||
-            (section == Filter::AllApps && collection == "Popular Apps"))) {
+            (section == Filter::AllApps && (collection == "Popular Apps" || order == Store::Order::Ratings)))) {
             if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
             render();
         }
@@ -725,7 +762,7 @@ void Window::discover(QVBoxLayout *body) {
         for (const auto &[index,rating] : apps) {
             const auto &app = catalog.apps.at(index);
             const auto score = !votesNeeded ? app.provider() : QString("★ %1").arg(rating.average,0,'f',2);
-            const auto votes = !votesNeeded ? app.version : QLocale().toString(rating.count) + " ratings";
+            const auto votes = !votesNeeded ? (app.installed ? Koi::tr("Installed") : app.toolkitEstimate()) : QLocale().toString(rating.count) + " ratings";
             if (group->count()) group->addWidget(rule());
             auto entry = Controls::ratedAppRow(app,score,votes,devicePixelRatioF());
             connect(entry,&QPushButton::clicked,this,[this,app] {

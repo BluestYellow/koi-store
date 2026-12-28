@@ -41,6 +41,7 @@ struct App {
     QString channel() const;
     QString provider() const;
     QString technology() const;
+    QString toolkitEstimate() const;
     bool managed() const { return source != Source::Desktop; }
 };
 
@@ -60,6 +61,7 @@ struct Catalog {
     QList<int> alternatives(const App &app) const;
     int preferred(int index) const;
     int rank(const App &app) const;
+    QPair<QList<int>,QList<int>> groupResults(const QList<int> &results) const;
     QList<int> search(Filter filter, QString query) const;
     int find(const QString &key) const;
 };

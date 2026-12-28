@@ -52,6 +52,8 @@ private:
         QString query, key, collection;
         int scroll;
         Store::Deb local;
+        Store::Order order;
+        int searchGroup;
     };
     Page currentPage() const;
     void rememberPage();
@@ -61,6 +63,8 @@ private:
     void restoreScroll(QAbstractScrollArea *area);
     QList<Page> past, future;
     QString query, collection;
+    Store::Order order = Store::Order::Default;
+    int searchGroup = -1;
     QPointer<QAbstractScrollArea> scrollArea;
     void render();
     void discover(QVBoxLayout *body);

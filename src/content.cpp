@@ -217,13 +217,16 @@ public:
         auto sub = Design::summary(app);
         if (sub.isEmpty()) sub = !score.isEmpty() ? app.provider() : app.runtime.isEmpty() ? app.version : app.id;
         summary->setText(sub.toStdString());
-        if (!score.isEmpty()) {
+        if (app.source == Store::Source::Brew) {
+            metaTitle->setText((app.installed ? Koi::tr("Installed") : Koi::tr("Available")).toStdString());
+            metaDetail->setText((app.next.isEmpty() ? app.version : app.version + " → " + app.next).toStdString());
+        } else if (!score.isEmpty()) {
             metaTitle->setText(score.toStdString());
             metaTitle->setColor(Id::Text);
             metaDetail->setText(votes.toStdString());
         } else {
             metaTitle->setText(app.provider().toStdString());
-            metaDetail->setText((!app.next.isEmpty() ? Koi::tr("Update") : app.installed ? Koi::tr("Installed") : app.technology()).toStdString());
+            metaDetail->setText((!app.next.isEmpty() ? Koi::tr("Update") : app.installed ? Koi::tr("Installed") : app.toolkitEstimate()).toStdString());
             metaDetail->setColor(app.next.isEmpty() ? Id::DisabledText : Id::Highlight);
         }
     }
@@ -404,7 +407,7 @@ QPushButton *sidebar(const QString &title, const QString &icon) {
     using namespace ui::accent;
     if (icon == "discover") entry->addChild<SidebarIcon>(blue,"globe","search");
     else if (icon == "installed") entry->addChild<SidebarIcon>(purple,"icontheme","grid");
-    else if (icon == "sources") entry->addChild<SidebarIcon>(purple,"","preferences-system");
+    else if (icon == "sources") entry->addChild<SidebarIcon>(purple,"general","grid");
     else if (icon == "about") entry->addChild<SidebarIcon>(grey,"about","dialog-information");
     else if (icon == "activity") entry->addChild<SidebarIcon>(orange,"","document-open-recent");
     else if (icon == "updates") entry->addChild<SidebarIcon>(green,"softwareupdate","refresh");
@@ -430,11 +433,11 @@ QPushButton *collectionRow(const QString &title, const QString &caption, int ind
     host->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
 #ifdef STORE_CUTEFISH_CONTROLS
     static const unsigned colors[] = {0x3478d5,0xde7735,0x318763,0x8753c5};
-    static const char *icons[] = {"grid","emblem-favorite","refresh","folder"};
+    static const char *icons[] = {"grid","grid","refresh","folder"};
     auto entry = std::make_unique<Entry>();
     const auto inset = ui::Theme::current().mediumSpacing;
     entry->setMargins({inset,0,inset,0});
-    entry->addChild<SidebarIcon>(ui::Color::rgb(colors[index]),QString(),icons[index]);
+    entry->addChild<SidebarIcon>(ui::Color::rgb(colors[index]),index == 1 ? "accounts" : "",icons[index]);
     auto lines = entry->addChild<ui::Column>();
     lines->setLayoutHints({.fillWidth=true,.margins={}});
     lines->setSpacing(2);

@@ -31,6 +31,8 @@ struct DiscoverPicks {
 };
 
 Rating ratingFor(const App &app, const Ratings &ratings);
+enum class Order { Default, Name, Ratings, Recent };
+void orderApps(QList<int> &rows, const Catalog &catalog, const Ratings &ratings, Order order);
 QStringList collections();
 QList<int> browse(const Catalog &catalog, const Ratings &ratings, const QString &collection, const QString &query, QDate day);
 QString reviewText(const QByteArray &response,const QString &id);

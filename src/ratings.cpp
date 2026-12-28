@@ -34,6 +34,22 @@ const QList<QPair<QString,QStringList>> topics{
 };
 }
 
+void orderApps(QList<int> &rows, const Catalog &catalog, const Ratings &ratings, Order order) {
+    if (order == Order::Default) return;
+    QHash<int,qint64> scores;
+    if (order != Order::Name) {
+        for (int row : std::as_const(rows)) {
+            const auto &app = catalog.apps.at(row);
+            if (order == Order::Recent) scores[row] = app.listing ? app.listing->latest : 0;
+            else scores[row] = ratingFor(app,ratings).count;
+        }
+    }
+    std::stable_sort(rows.begin(),rows.end(),[&](int i, int j) {
+        if (scores.value(i) != scores.value(j)) return scores.value(i) > scores.value(j);
+        return catalog.apps.at(i).name.compare(catalog.apps.at(j).name,Qt::CaseInsensitive) < 0;
+    });
+}
+
 QStringList collections() {
     QStringList titles{QT_TRANSLATE_NOOP("Koi","Made for Cutefish"),QT_TRANSLATE_NOOP("Koi","Popular Apps"),QT_TRANSLATE_NOOP("Koi","Recently Updated"),QT_TRANSLATE_NOOP("Koi","New Releases")};
     for (const auto &topic : topics) titles << topic.first;
@@ -143,11 +159,12 @@ DiscoverPicks discoverApps(const Catalog &catalog, const Ratings &ratings, QDate
     select(picks.creative,{"Graphics","Photography","Audio","Video","AudioVideoEditing"});
     select(picks.work,{"Office","Productivity","Development","Education"});
     if (picks.creative.isEmpty() && picks.work.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty()) {
-        const auto apps = catalog.search(Filter::AllApps,{});
+        auto apps = catalog.search(Filter::AllApps,{});
+        std::shuffle(apps.begin(),apps.end(),std::mt19937{static_cast<unsigned>(day.toJulianDay())});
         QSet<QString> categories;
         for (int pass = 0; pass < 2 && !apps.isEmpty(); ++pass) {
             for (int n = 0; n < apps.size() && picks.local.size() < DiscoverPicks::perList; ++n) {
-                const int i = apps.at((day.toJulianDay() + n) % apps.size());
+                const int i = apps.at(n);
                 const auto &app = catalog.apps.at(i);
                 const auto category = app.listing ? app.listing->categories.value(0) : QString();
                 if ((!pass && (category.isEmpty() || categories.contains(category))) ||

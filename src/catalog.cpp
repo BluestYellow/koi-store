@@ -1,4 +1,5 @@
 #include "store.h"
+#include "i18n.h"
 #include "brewsetup.h"
 #include <QDir>
 #include <QFileInfo>
@@ -10,6 +11,7 @@
 #include <QStandardPaths>
 #include <algorithm>
 #include <future>
+#include <QCollator>
 
 namespace Store {
 QString App::key() const {
@@ -96,6 +98,11 @@ QString App::technology() const {
     }
 }
 
+QString App::toolkitEstimate() const {
+    const auto name = technology();
+    return name.isEmpty() ? QString() : Koi::tr("Likely %1").arg(name);
+}
+
 bool validId(const QString &id) {
     static const QRegularExpression re(R"(\A[A-Za-z0-9][A-Za-z0-9_.+@-]{0,254}\z)");
     return re.match(id).hasMatch();
@@ -122,6 +129,12 @@ Toolkit dependencyToolkit(const QString &s) {
     return Toolkit::Other;
 }
 
+QPair<QList<int>,QList<int>> Catalog::groupResults(const QList<int> &results) const {
+    QPair<QList<int>,QList<int>> groups;
+    for (const int i : results) (apps.at(i).graphical ? groups.first : groups.second).append(i);
+    return groups;
+}
+
 QList<int> Catalog::search(Filter filter, QString query) const {
     query = query.simplified();
     const auto words = query.toLower().split(' ', Qt::SkipEmptyParts);
@@ -146,9 +159,8 @@ QList<int> Catalog::search(Filter filter, QString query) const {
         case Filter::Packages: if (!a.installed) continue; break;
         }
         if (!std::all_of(words.begin(), words.end(), [&](const QString &w) {
-            // Debian package names are lowercase ASCII. Most catalog entries
-            // need only this check and have no desktop metadata.
-            if (!a.graphical && a.source == Source::Apt) return a.id.contains(w);
+            if (!a.graphical && a.source == Source::Apt)
+                return a.id.contains(w) || a.summary.contains(w,Qt::CaseInsensitive);
             return a.id.contains(w, Qt::CaseInsensitive) || (a.id != a.name && a.name.contains(w, Qt::CaseInsensitive))
                 || a.summary.contains(w, Qt::CaseInsensitive)
                 || (a.graphical && a.listing && (a.listing->keywords.contains(w,Qt::CaseInsensitive)
@@ -158,6 +170,14 @@ QList<int> Catalog::search(Filter filter, QString query) const {
                                  (a.id != a.name && a.id.compare(query, Qt::CaseInsensitive) == 0)))
             exact << i;
         else matches << i;
+    }
+    if (filter == Filter::Installed || filter == Filter::System || filter == Filter::Packages) {
+        QCollator names(QLocale(QLocale::English,QLocale::UnitedStates));
+        names.setNumericMode(true);
+        names.setCaseSensitivity(Qt::CaseInsensitive);
+        std::stable_sort(matches.begin(),matches.end(),[&](int i,int j) {
+            return names.compare(apps.at(i).name,apps.at(j).name) < 0;
+        });
     }
     exact.append(matches);
     if (filter != Filter::Discover && filter != Filter::AllApps) return exact;
@@ -429,6 +449,7 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
         a.version = versions.value(id);
         a.next = outdated.value(id);
         a.summary = descriptions.value(id,"Linux formula");
+        a.icon = "utilities-terminal";
         catalog.apps << a;
     }
 }

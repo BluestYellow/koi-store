@@ -27,6 +27,35 @@ static void put(const QString &path, const QByteArray &content) {
 }
 
 static void verifyPreviews() {
+    {
+        Catalog items;
+        App app,tool;
+        app.id = "editor-ui";
+        app.graphical = true;
+        tool.id = "editor";
+        tool.summary = "Plain text utility";
+        items.apps = {app,tool};
+        const auto matches = items.search(Filter::Discover,"editor");
+        CHECK(items.search(Filter::Debian,"EDITOR text") == QList<int>{1});
+        CHECK(items.search(Filter::Discover,"plain UTILITY") == QList<int>{1});
+        const auto groups = items.groupResults(matches);
+        CHECK(matches.first() == 1 && groups.first == QList<int>{0} && groups.second == QList<int>{1});
+    }
+    {
+        App estimated;
+        CHECK(estimated.toolkitEstimate().isEmpty());
+        estimated.toolkit = Toolkit::Qt6;
+        CHECK(estimated.toolkitEstimate() == "Likely Qt 6");
+    }
+    {
+        App x,y;
+        x.installed = y.installed = x.graphical = y.graphical = true;
+        x.name = "Editor 10";
+        y.name = "editor 2";
+        Catalog installed;
+        installed.apps = {x,y};
+        CHECK(installed.search(Filter::Installed,{}).first() == 1);
+    }
     setOnlineExtras(false);
     CHECK(!onlineExtras() && fetchCatalogData(QUrl(ratingsUrl)).isEmpty());
     CHECK(fetchCatalogData(QUrl("https://flathub.org/api/v2/appstream/org.example.Test")).isEmpty());
@@ -393,6 +422,12 @@ static void verifySources() {
     CHECK(flatpakArgs(plugin,Action::Install).last() == "runtime/org.example.Editor.Paint/aarch64/stable");
     const QDate date(2026,11,1);
     CHECK(browse(c,{},"Graphics & Photography","painting",date) == QList<int>({2}));
+    QList<int> order{4,2};
+    orderApps(order,c,{{user.id,{4,60}}},Order::Ratings);
+    CHECK(order.first() == 2);
+    order = {4,2};
+    orderApps(order,c,{},Order::Recent);
+    CHECK(order.first() == 2);
     CHECK(browse(c,{},"Development","",date).isEmpty());
     CHECK(browse(c,{},"Recently Updated","",date) == QList<int>({2}));
     CHECK(browse(c,{},"New Releases","",date) == QList<int>({2}));
@@ -700,6 +735,7 @@ esac;;)brew"
     CHECK(Job(fish,Action::Remove).installedVersion(fake).isEmpty());
     const auto installedInfo = preview(fish,fake);
     CHECK(installedInfo.version == "1.2" && installedInfo.warning.contains("deprecated"));
+    CHECK(fish.icon == "utilities-terminal" && fish.next == "1.2" && !tool.installed);
     CHECK(fish.version == "1.0" && transact(fish, Action::Update, fake).ok);
     CHECK(removeApp(fish,fake,std::nullopt).ok);
 }
