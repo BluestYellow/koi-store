@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 #include <optional>
 
+class QComboBox;
 namespace Widgets { enum class RemovalChoice; }
 
 class Window final : public QMainWindow {
@@ -151,6 +152,26 @@ private:
     void verifyRemoval(const QString &name, bool available, Widgets::RemovalChoice expected, Store::Source provider = Store::Source::Flatpak);
     void verifySetup(const QString &suffix);
     void verifyBatch(const QString &name);
+    void verifyContrast();
+    void historyButton(const QString &id, bool enabled, bool click = false);
+    void checkPicker(QComboBox *box,const QString &name,bool select);
+    void verifyListReturn(const QString &name);
+    void verifySources(const QString &name);
+    void verifyUpdates(int searchTop);
+    void previewCapture(const QString &name);
+    void verifyActions(const QString &name);
+    void verifyDebian(const QString &name, Store::Deb deb);
+    void verifyBrew(const QString &name);
+    bool verifyStartup();
+    bool verifyBrowsing();
+    void verifyInstalledNavigation();
+    void verifySearchFlow();
+    void verifyUpdatePreferences(int searchTop);
+    void verifyVariants();
+    void verifyDarkTheme(Store::Deb apt, int searchTop);
+    void verifyActivityQueue();
+    Store::Deb debianFixture();
+    void verifyPreviewFlow();
     void verifyUi();
 #endif
     Design::Theme theme;
