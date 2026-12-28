@@ -895,10 +895,71 @@ static void verifyDiscoverSearch() {
     }
 }
 
+static void verifyBrewApproval() {
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    const auto brew = dir.filePath("brew");
+    put(brew,R"sh(#!/bin/sh
+case "$1" in
+  info) cat "$0.json" ;;
+  --cellar) echo /example/Cellar/fish ;;
+  deps) exit 0 ;;
+  install|upgrade) echo "$1" > "$0.called" ;;
+  *) exit 1 ;;
+esac
+)sh");
+    CHECK(QFile::setPermissions(brew,QFile::ReadOwner | QFile::ExeOwner));
+    const auto installed = QJsonArray{QJsonObject{{"version","1.0"}}};
+    QJsonObject formula{{"name","fish"},{"tap","homebrew/core"},{"versions",QJsonObject{{"stable","2.0"}}},
+                        {"ruby_source_checksum",QJsonObject{{"sha256",QString(64,'a')}}},
+                        {"installed",installed},{"pinned",false},{"outdated",true}};
+    auto reply = [&](const QJsonObject &data) {
+        put(brew + ".json",QJsonDocument(QJsonObject{{"formulae",QJsonArray{data}}}).toJson());
+    };
+    App fish;
+    fish.id = "fish";
+    fish.source = Source::Brew;
+    fish.installed = true;
+    fish.version = "1.0";
+    fish.next = "2.0";
+    reply(formula);
+    fish.approvedPlan = prepareUpdates({fish},brew).first().approvedPlan;
+    CHECK(fish.approvedPlan.checked);
+    auto reject = [&](const QString &key, QJsonValue value) {
+        auto changed = formula;
+        changed.insert(key,value);
+        reply(changed);
+        const auto result = transact(fish,fish.installed ? Action::Update : Action::Install,brew);
+        CHECK(!result.ok && !QFile::exists(brew + ".called"));
+    };
+    reject("ruby_source_checksum",QJsonObject{{"sha256",QString(64,'b')}});
+    reject("ruby_source_checksum",QJsonObject{{"sha256","bad"}});
+    reject("installed",QJsonArray{QJsonObject{{"version","2.0"}}});
+    reject("installed",QJsonArray{QJsonObject{{"version","0.9"}}});
+    reject("installed",QJsonArray{});
+    reject("outdated",false);
+    reject("pinned",true);
+    for (auto field : {"installed","pinned","outdated","ruby_source_checksum"})
+        reject(field,QJsonValue::Undefined);
+    fish.installed = false;
+    fish.version.clear();
+    fish.next.clear();
+    formula.insert("installed",QJsonArray{});
+    formula.insert("outdated",false);
+    reply(formula);
+    fish.approvedPlan = preview(fish,brew).plan;
+    CHECK(fish.approvedPlan.checked);
+    reject("installed",installed);
+    reject("ruby_source_checksum",QJsonObject{{"sha256",QString(64,'c')}});
+    reply(formula);
+    CHECK(transact(fish,Action::Install,brew).ok && QFile::exists(brew + ".called"));
+}
+
 static void verify() {
     verifyTaskRanking();
     verifyDiscoverSearch();
     verifyBrewSetup();
+    verifyBrewApproval();
     verifyUpdates();
     verifySources();
     verifyPreviews();
@@ -1029,8 +1090,8 @@ test "$2 $3 $4" = '--formula --missing new-tool' || exit 1
 printf 'libb\nlibc\n';;
 info) test "$2 $3" = '--json=v2 --formula' || exit 1
 case "$4" in
-new-tool) echo '{"formulae":[{"name":"new-tool","desc":"Sample","tap":"homebrew/core","revision":1,"versions":{"stable":"2.0"},"license":"MIT","dependencies":["liba","libb"],"build_dependencies":["make"],"keg_only":true,"caveats":"Look in $HOMEBREW_PREFIX/bin","bottle":{"stable":{"files":{"x86_64_linux":{"cellar":":any"},"arm64_linux":{"cellar":":any"}}}}}]}';;
-fish) printf '{"formulae":[{"name":"fish","versions":{"stable":"1.2"},"tap":"%s","build_dependencies":["%s"],"dependencies":["%s"],"desc":"Shell","deprecated":true}]}\n' \
+new-tool) echo '{"formulae":[{"installed":[],"pinned":false,"outdated":false,"ruby_source_checksum":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"name":"new-tool","desc":"Sample","tap":"homebrew/core","revision":1,"versions":{"stable":"2.0"},"license":"MIT","dependencies":["liba","libb"],"build_dependencies":["make"],"keg_only":true,"caveats":"Look in $HOMEBREW_PREFIX/bin","bottle":{"stable":{"files":{"x86_64_linux":{"cellar":":any"},"arm64_linux":{"cellar":":any"}}}}}]}';;
+fish) printf '{"formulae":[{"installed":[{"version":"1.0"}],"pinned":false,"outdated":true,"ruby_source_checksum":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"name":"fish","versions":{"stable":"1.2"},"tap":"%s","build_dependencies":["%s"],"dependencies":["%s"],"desc":"Shell","deprecated":true}]}\n' \
   "$KOI_TEST_TAP" "$KOI_TEST_BUILD" "$KOI_TEST_LIB" ;;
 blocked) echo '{"formulae":[{"name":"blocked","disabled":true,"disable_replacement_formula":"new-tool"}]}';;
 mismatch) echo '{"formulae":[{"name":"wrong","desc":"Wrong package"}]}';;

@@ -477,10 +477,32 @@ QStringList Preview::accessSummary() const {
 }
 
 namespace {
+bool matchesBrewInstallation(const App &app, const QJsonObject &formula) {
+    const auto installed = formula.value("installed");
+    const auto pinned = formula.value("pinned");
+    const auto outdated = formula.value("outdated");
+    if (!installed.isArray() || !pinned.isBool() || pinned.toBool() ||
+        !outdated.isBool() || outdated.toBool() != app.installed) return false;
+    QStringList versions;
+    for (const auto &keg : installed.toArray()) {
+        const auto version = keg.toObject().value("version").toString();
+        if (version.isEmpty() || versions.contains(version) || version == app.next) return false;
+        versions << version;
+    }
+    if (!app.installed) return versions.isEmpty();
+    auto expected = app.version.split(' ',Qt::SkipEmptyParts);
+    versions.sort();
+    expected.sort();
+    return !versions.isEmpty() && versions == expected;
+}
+
 bool recordBrewPlan(Preview &p, const App &app, const QJsonObject &formula, const QString &missing) {
     static const QRegularExpression tap(R"(\A[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*\z)");
+    static const QRegularExpression checksum(R"(\A[0-9a-f]{64}\z)");
+    const auto recipe = formula.value("ruby_source_checksum").toObject().value("sha256").toString();
     if (!tap.match(p.section).hasMatch() || p.version.isEmpty() ||
-        (app.installed && p.version != app.next)) return false;
+        (app.installed && p.version != app.next) || !checksum.match(recipe).hasMatch() ||
+        !matchesBrewInstallation(app,formula)) return false;
     const auto fullName = formula.value("full_name").toString();
     if (!fullName.isEmpty() && fullName != app.id && fullName != p.section + "/" + app.id) return false;
     auto &plan = p.plan;
@@ -497,6 +519,8 @@ bool recordBrewPlan(Preview &p, const App &app, const QJsonObject &formula, cons
     // Keep requirement classes distinct even when the same package appears
     // in multiple lists. A version alone cannot identify a formula across taps.
     plan.operations << "formula|" + p.section + "/" + app.id + "|" + p.version;
+    // The formula script can change independently of its version and download.
+    plan.operations << "recipe|" + recipe;
     for (const auto key : {"dependencies","recommended_dependencies","build_dependencies",
                            "optional_dependencies","uses_from_macos"}) {
         const auto list = formula.value(key);
@@ -513,7 +537,8 @@ bool recordBrewPlan(Preview &p, const App &app, const QJsonObject &formula, cons
         }
     }
     QJsonObject requirements;
-    for (const auto key : {"requirements","uses_from_macos_bounds","bottle","urls","keg_only","rebuild"})
+    for (const auto key : {"requirements","uses_from_macos_bounds","bottle","urls","keg_only","rebuild",
+                           "installed","linked_keg","pinned","outdated"})
         if (formula.contains(key)) requirements.insert(key,formula.value(key));
     plan.operations << "requirements|" + QString::fromUtf8(QJsonDocument(requirements).toJson(QJsonDocument::Compact));
     plan.operations.sort();
@@ -749,7 +774,7 @@ Preview preview(const App &app, const QString &brew, bool offline) {
         p = brewPreview(app,brew);
         if ((!app.installed || !app.next.isEmpty()) &&
             (p.version.isEmpty() || !p.plan.checked || (app.installed && p.version != app.next)))
-            p.plan.blocked = Koi::tr("Homebrew could not confirm the version and dependencies. Update Homebrew and try again.");
+            p.plan.blocked = Koi::tr("Homebrew could not confirm the formula or its installation state. Refresh and review it again.");
         return p;
     }
     if (app.source == Source::Flatpak && (!app.installed || !app.next.isEmpty())) {

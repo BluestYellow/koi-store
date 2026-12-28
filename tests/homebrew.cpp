@@ -36,6 +36,20 @@ int main(int argc, char **argv) {
             return 1;
         }
         app.approvedPlan = details.plan;
+        // Change only the local recipe after review. Neither the version nor
+        // the archive checksum changes. A fresh review must be required.
+        QFile recipe(QDir::homePath() + "/.linuxbrew/Homebrew/Library/Taps/homebrew/homebrew-core/Formula/koi-check.rb");
+        if (!recipe.open(QIODevice::Append | QIODevice::ExistingOnly) ||
+            recipe.write("\n# Updated fixture recipe\n") < 0) return 1;
+        recipe.close();
+        const auto stale = transact(app,action,brew);
+        if (stale.ok || !stale.text.contains("Review the formula again")) {
+            qCritical() << "Changed Homebrew recipe passed preflight" << stale.text;
+            return 1;
+        }
+        const auto reviewed = preview(app,brew);
+        if (!reviewed.canInstall() || app.approvedPlan.matches(reviewed.plan.operations)) return 1;
+        app.approvedPlan = reviewed.plan;
     }
     const auto result = transact(app,action,brew);
     if (!result.ok) qCritical() << result.text;
