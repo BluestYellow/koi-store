@@ -1,13 +1,171 @@
 #include "i18n.h"
 #include "window.h"
 #include "sources.h"
+#include "brewsetup.h"
 #include "widgets.h"
 #include "controls.h"
+#include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QSettings>
 
 using namespace Widgets;
 using namespace Store;
+
+namespace {
+const Remote flathub{"user","flathub","https://dl.flathub.org/repo/flathub.flatpakrepo"};
+
+void commandStep(QVBoxLayout *body, const QString &title, const QString &command) {
+    auto box = panel(body);
+    auto header = row(box);
+    header->addWidget(label(title,13,QFont::DemiBold),1);
+    auto copy = button(Koi::tr("Copy Command"),"secondary");
+    copy->setAccessibleName(Koi::tr("Copy command for %1").arg(title));
+    header->addWidget(copy);
+    box->addWidget(paragraph(command,false));
+    QObject::connect(copy,&QPushButton::clicked,copy,[copy,command] {
+        QApplication::clipboard()->setText(command);
+        copy->setText(Koi::tr("Copied"));
+        QTimer::singleShot(1800,copy,[copy] { copy->setText(Koi::tr("Copy Command")); });
+    });
+}
+}
+
+void Window::sourceSuggestions(QVBoxLayout *body) {
+    const bool flatpak = !catalog.flatpaks && (catalog.flatpakState == FlatpakState::NoSources ||
+                                             catalog.flatpakState == FlatpakState::Missing);
+    const bool brew = catalog.brew.isEmpty();
+    if (suggestionsDismissed || (!flatpak && !brew)) return;
+    auto box = panel(body);
+    auto heading = row(box);
+    heading->addWidget(label(Koi::tr("More software sources"),14,QFont::DemiBold),1);
+    auto dismiss = button(Koi::tr("Dismiss"),"text");
+    heading->addWidget(dismiss);
+    connect(dismiss,&QPushButton::clicked,this,[this] {
+        suggestionsDismissed = true;
+        if (!smoke) QSettings().setValue("sources/dismissed",true);
+        render();
+    });
+    auto suggest = [&](Filter target, const QString &text, const QString &action) {
+        auto line = row(box);
+        line->addWidget(paragraph(text,false),1);
+        auto setup = button(action,"secondary");
+        line->addWidget(setup);
+        connect(setup,&QPushButton::clicked,this,[this,target] { navigate(target); });
+    };
+    if (flatpak) suggest(Filter::Flatpak,Koi::tr("Browse desktop apps from Flathub or another Flatpak source."),
+                         Koi::tr("Set Up Flatpak"));
+    if (brew) suggest(Filter::Brew,Koi::tr("Use Homebrew to install command-line tools and libraries."),
+                      Koi::tr("Set Up Homebrew"));
+}
+
+void Window::setupHomebrew() {
+    if (loading || !catalog.brew.isEmpty()) return;
+    auto review = [this,serial=generation](BrewSetup plan) {
+        busy({});
+        if (generation != serial || section != Filter::Brew) return;
+        if (!plan.error.isEmpty()) {
+            messageDialog(this,Koi::tr("Could not prepare Homebrew"),plan.error);
+            return;
+        }
+        QString details = Koi::tr("Koi will verify and run the official Homebrew installer for your account in %1. Your shell settings will stay unchanged.").arg(plan.prefix);
+        if (plan.changes.isEmpty()) {
+            details += "\n\n" + Koi::tr("All Debian prerequisites are installed.");
+        } else {
+            details += "\n\n" + Koi::tr("Debian changes apply to all users and may require authorization. They will remain if Homebrew setup fails.") +
+                       "\n\n" + plan.changes.join('\n');
+        }
+        if (!messageDialog(this,Koi::tr("Install Homebrew?"),details,Koi::tr("Install")) ||
+            smoke || loading || generation != serial) return;
+        busy(Koi::tr("Installing Homebrew…"),true);
+        async([this,plan] {
+            return Store::installHomebrew(plan,[this](const Progress &event) {
+                QMetaObject::invokeMethod(this,[this,event] { updateProgress(event); },Qt::QueuedConnection);
+            });
+        },[this](Result result) {
+            busy({});
+            if (!result.ok)
+                messageDialog(this,Koi::tr("Homebrew setup did not finish"),result.text);
+            reload(false,false,result.ok ? Koi::tr("Homebrew installed.") : Koi::tr("Homebrew setup incomplete."));
+        });
+    };
+    if (smoke) {
+        BrewSetup sample;
+        sample.prefix = "/home/user/.linuxbrew";
+        sample.changes = {"Install build-essential:amd64 12.12","Install g++:amd64 14.2.0"};
+        review(sample);
+        return;
+    }
+    busy(Koi::tr("Checking Homebrew prerequisites…"));
+    async([data=catalog] { return prepareHomebrew(data); },review);
+}
+
+void Window::sourceSetup(QVBoxLayout *body) {
+    auto check = [&](const QString &text, bool refresh) {
+        auto retry = button(text,"action");
+        connect(retry,&QPushButton::clicked,this,[this,refresh] { reload(refresh); });
+        return retry;
+    };
+    if (section == Filter::Brew) {
+        auto box = panel(body);
+        box->addWidget(label(Koi::tr("Install Homebrew"),17,QFont::DemiBold));
+        box->addWidget(paragraph(Koi::tr("Get command-line tools and libraries from Homebrew. Koi will install it in your home folder and load the catalog automatically."),false));
+        box->addWidget(paragraph(Koi::tr("Review any required Debian packages before you install. Your desktop may ask for authorization. Some formulae may need to build from source in this location.")));
+        auto actions = row(box);
+        auto site = button(Koi::tr("Visit brew.sh"),"secondary");
+        connect(site,&QPushButton::clicked,this,[this] {
+            const QUrl url("https://brew.sh/");
+            if (!QDesktopServices::openUrl(url)) messageDialog(this,Koi::tr("Open this address in your browser"),url.toString());
+        });
+        actions->addWidget(site);
+        actions->addStretch();
+        auto retry = button(Koi::tr("Check Again"),"secondary");
+        connect(retry,&QPushButton::clicked,this,[this] { reload(); });
+        actions->addWidget(retry);
+        auto install = button(Koi::tr("Install Homebrew…"),"action");
+        connect(install,&QPushButton::clicked,this,&Window::setupHomebrew);
+        actions->addWidget(install);
+        return;
+    }
+    if (catalog.flatpakState == FlatpakState::Missing) {
+        body->addWidget(label(Koi::tr("Set up Flatpak"),17,QFont::DemiBold));
+        body->addWidget(paragraph(Koi::tr("Koi couldn’t find Flatpak. Run this command in a terminal, review the changes, then check again.")));
+        commandStep(body,Koi::tr("Install Flatpak on Debian"),"sudo apt install flatpak");
+        body->addWidget(check(Koi::tr("Check for Flatpak"),false),0,Qt::AlignRight);
+        return;
+    }
+    const bool add = catalog.flatpakState == FlatpakState::NoSources;
+    auto box = panel(body);
+    QString title, info;
+    if (add) {
+        title = Koi::tr("Choose a Flatpak source");
+        info = Koi::tr("Flatpak is installed. Add Flathub for your account to browse and update apps. For all users or a different source, open Software Sources.");
+    } else if (catalog.flatpakState == FlatpakState::Disabled) {
+        title = Koi::tr("Flatpak sources are disabled");
+        info = Koi::tr("Open Software Sources and enable a source you trust to load its apps.");
+    } else if (catalog.flatpakState == FlatpakState::Unavailable) {
+        title = Koi::tr("Couldn’t read Flatpak sources");
+        info = Koi::tr("Check your sources or try refreshing the catalog again.");
+    } else {
+        title = Koi::tr("No Flatpak apps found");
+        info = Koi::tr("A Flatpak source is enabled. Connect to the internet and refresh to load available apps.");
+    }
+    box->addWidget(label(title,17,QFont::DemiBold));
+    box->addWidget(paragraph(info,false));
+    auto actions = row(box);
+    auto manage = button(Koi::tr("Software Sources"),"secondary");
+    connect(manage,&QPushButton::clicked,this,&Window::manageSources);
+    actions->addWidget(manage);
+    actions->addStretch();
+    if (add) {
+        auto enable = button(Koi::tr("Add Flathub…"),"action");
+        connect(enable,&QPushButton::clicked,this,[this] { reviewSource(flathub,RemoteAction::Add,"Add"); });
+        actions->addWidget(enable);
+    } else if (catalog.flatpakState != FlatpakState::Disabled) {
+        actions->addWidget(check(Koi::tr("Refresh Catalog"),true));
+    }
+}
 
 void Window::manageSources() {
     if (loading) return;
@@ -15,6 +173,25 @@ void Window::manageSources() {
     async([] { return sources(); },[this](Sources available) {
         busy({});
         sourcesDialog(available);
+    });
+}
+
+void Window::reviewSource(Remote remote, RemoteAction action, const QString &verb, QDialog *dialog) {
+    if (loading) return;
+    const auto scope = remote.scope == "user" ? "your account" : "all users";
+    const auto url = QUrl(remote.url).adjusted(QUrl::RemoveUserInfo|QUrl::RemoveQuery|QUrl::RemoveFragment).toDisplayString();
+    QString review = remote.name + " for " + scope + "\n" + url;
+    if (action == RemoteAction::Add) review += "\n\nThis source can provide software and updates. Only add sources you trust.";
+    if (action == RemoteAction::Disable || action == RemoteAction::Remove)
+        review += "\n\nApps from this source may stop receiving updates. Installed apps and their data will be kept.";
+    if (!messageDialog(dialog ? static_cast<QWidget *>(dialog) : this,verb + " source?",review,verb)) return;
+    if (smoke || loading) return;
+    if (dialog) dialog->accept();
+    busy(Koi::tr("Updating software sources…"),true);
+    async([remote,action] { return editRemote(remote,action); },[this](Result result) {
+        busy({});
+        if (!result.ok) notice(Koi::tr("Could not update the source."),result.text);
+        else reload(true,false,"Software sources updated.");
     });
 }
 
@@ -45,23 +222,6 @@ void Window::sourcesDialog(const Sources &available) {
     items->addWidget(paragraph(Koi::tr("Installed copies and stable releases take priority. Choose a source for other matches.")));
     items->addWidget(label(Koi::tr("Flatpak"),15,QFont::DemiBold));
     for (const auto &error : available.errors) items->addWidget(paragraph(error));
-    auto edit = [&](Remote remote,RemoteAction action,const QString &verb) {
-        if (smoke || loading) return;
-        const auto scope = remote.scope == "user" ? "your account" : "all users";
-        const auto url = QUrl(remote.url).adjusted(QUrl::RemoveUserInfo|QUrl::RemoveQuery|QUrl::RemoveFragment).toDisplayString();
-        QString review = remote.name + " for " + scope + "\n" + url;
-        if (action == RemoteAction::Add) review += "\n\nThis source can provide software and updates. Only add sources you trust.";
-        if (action == RemoteAction::Disable || action == RemoteAction::Remove)
-            review += "\n\nApps from this source may stop receiving updates. Installed apps and their data will be kept.";
-        if (!messageDialog(&dialog,verb + " source?",review,verb)) return;
-        dialog.accept();
-        busy(Koi::tr("Updating software sources…"),true);
-        async([remote,action] { return editRemote(remote,action); },[this](Result result) {
-            busy({});
-            if (!result.ok) notice(Koi::tr("Could not update the source."),result.text);
-            else reload(true,false,"Software sources updated.");
-        });
-    };
     for (const auto &remote : available.remotes) {
         const auto title = remote.name + (remote.scope == "user" ? "  ·  Current user" : "  ·  All users");
         if (!remote.disabled) preferred->addItem(title,remote.channel());
@@ -76,9 +236,9 @@ void Window::sourcesDialog(const Sources &available) {
         line->addWidget(toggle);
         line->addWidget(remove);
         connect(toggle,&QPushButton::clicked,&dialog,[&,remote,verb] {
-            edit(remote,remote.disabled ? RemoteAction::Enable : RemoteAction::Disable,verb);
+            reviewSource(remote,remote.disabled ? RemoteAction::Enable : RemoteAction::Disable,verb,&dialog);
         });
-        connect(remove,&QPushButton::clicked,&dialog,[&,remote] { edit(remote,RemoteAction::Remove,"Remove"); });
+        connect(remove,&QPushButton::clicked,&dialog,[&,remote] { reviewSource(remote,RemoteAction::Remove,"Remove",&dialog); });
         box->addWidget(paragraph(QUrl(remote.url).adjusted(QUrl::RemoveUserInfo|QUrl::RemoveQuery|QUrl::RemoveFragment).toDisplayString()));
     }
     preferred->setCurrentIndex(qMax(0,preferred->findData(catalog.preferredChannel)));
@@ -95,9 +255,8 @@ void Window::sourcesDialog(const Sources &available) {
     scope->addItems({Koi::tr("Current user"),Koi::tr("All users")});
     scope->setAccessibleName(Koi::tr("New source installation"));
     top->addWidget(scope);
-    auto name = Controls::textField(add,Koi::tr("Remote name"),"flathub");
-    auto url = Controls::textField(add,Koi::tr("HTTPS .flatpakrepo URL"),
-                                   "https://dl.flathub.org/repo/flathub.flatpakrepo");
+    auto name = Controls::textField(add,Koi::tr("Remote name"),flathub.name);
+    auto url = Controls::textField(add,Koi::tr("HTTPS .flatpakrepo URL"),flathub.url);
     name->setObjectName("remoteName");
     url->setObjectName("remoteUrl");
     auto addButton = button(Koi::tr("Add Source…"),"action");
@@ -108,7 +267,7 @@ void Window::sourcesDialog(const Sources &available) {
             messageDialog(&dialog,Koi::tr("Invalid Source"),"Enter a name and an HTTPS URL ending in .flatpakrepo.");
             return;
         }
-        edit(target,RemoteAction::Add,"Add");
+        reviewSource(target,RemoteAction::Add,"Add",&dialog);
     });
     items->addWidget(label(Koi::tr("Debian & APT"),15,QFont::DemiBold));
     items->addWidget(paragraph(Koi::tr("System repository configuration is read-only here.")));

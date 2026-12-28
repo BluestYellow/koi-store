@@ -11,13 +11,15 @@ Koi Store is an independent software store for the [Cutefish desktop](https://cu
 
 ## Install on Cutefish
 
-Download the [Debian package and SHA256SUMS](https://github.com/BluestYellow/koi-store/releases/tag/v0.17.2) into the same folder. The prebuilt package targets Debian 13 on amd64 and requires Cutefish Toolkit. Run these commands in the download folder. APT installs the package only if the checksum matches.
+Download the [Debian package and SHA256SUMS](https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0) into the same folder. The prebuilt package targets Debian 13 on amd64 and requires Cutefish Toolkit. Run these commands in the download folder. APT installs the package only if the checksum matches.
 
 ```sh
-sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.17.2-1_amd64.deb
+sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.18.0-1_amd64.deb
 ```
 
 Open **Koi Store** from the launcher or run `koi-store` as your regular user.
+
+APT installs Flatpak with Koi Store. To add Flathub for your account, open **Flatpak** and choose **Add Flathub…**. To install Homebrew without opening a terminal, choose **Homebrew → Install Homebrew…** and review any required Debian packages. Both sources are optional. See [Set up software sources](docs/user-guide.md#set-up-software-sources).
 
 ## Review changes before installing
 
@@ -69,7 +71,7 @@ cpack --config build/release/CPackConfig.cmake -G DEB -B build/packages
 cd build/packages
 sha256sum *.deb > SHA256SUMS
 sha256sum -c SHA256SUMS
-sudo apt install ./koi-store_0.17.2-1_amd64.deb
+sudo apt install ./koi-store_0.18.0-1_amd64.deb
 ```
 
 ## Feedback and contributions

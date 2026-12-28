@@ -1,4 +1,5 @@
 #include "store.h"
+#include "brewsetup.h"
 #include <QLocale>
 #include <QRegularExpression>
 #include <limits>
@@ -38,6 +39,55 @@ Result resolve(PkClient *client, const App &app, Action action) {
     }
     return {false, "The reviewed version is no longer available. Refresh the catalog and try again."};
 }
+}
+
+// Resolve the reviewed native versions together so shared dependencies are
+// counted once and PackageKit can authorize a single trusted transaction.
+Result brewPrerequisites(const QList<App> &missing, QStringList &changes, bool apply) {
+    if (missing.isEmpty()) return {changes.isEmpty(),{}};
+    g_autoptr(PkClient) client = pk_client_new();
+    pk_client_set_interactive(client,apply);
+    QList<QByteArray> ids;
+    QSet<QString> requested;
+    for (const auto &app : missing) {
+        if (app.source != Source::Apt || app.installed || !validId(app.id))
+            return {false,"Invalid Homebrew prerequisite."};
+        const auto target = resolve(client,app,Action::Install);
+        if (!target.ok) return target;
+        ids << target.text.toUtf8();
+        requested.insert(target.text.section(';',0,2));
+    }
+    QList<char *> items;
+    for (auto &id : ids) items << id.data();
+    items << nullptr;
+    const auto trusted = pk_bitfield_value(PK_TRANSACTION_FLAG_ENUM_ONLY_TRUSTED);
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(PkResults) simulation = pk_client_install_packages(client,
+        trusted | pk_bitfield_value(PK_TRANSACTION_FLAG_ENUM_SIMULATE),items.data(),nullptr,nullptr,nullptr,&error);
+    auto outcome = status(simulation,error);
+    if (!outcome.ok) return outcome;
+    g_autoptr(GPtrArray) packages = pk_results_get_package_array(simulation);
+    QStringList proposed;
+    for (uint i = 0; i < packages->len; ++i) {
+        auto package = PK_PACKAGE(g_ptr_array_index(packages,i));
+        const auto info = pk_package_get_info(package);
+        const bool update = info == PK_INFO_ENUM_UPDATING;
+        if (!update && info != PK_INFO_ENUM_INSTALL && info != PK_INFO_ENUM_INSTALLING)
+            return {false,"APT proposed an unexpected change. Review the prerequisites in Debian & APT."};
+        const auto id = QString::fromUtf8(pk_package_get_id(package));
+        requested.remove(id.section(';',0,2));
+        proposed << QString(update ? "Update %1:%2 to %3" : "Install %1:%2 %3")
+            .arg(id.section(';',0,0),id.section(';',2,2),id.section(';',1,1));
+    }
+    if (!requested.isEmpty()) return {false,"PackageKit could not confirm all Homebrew prerequisites."};
+    proposed.sort();
+    if (!apply) {
+        changes = proposed;
+        return {true,{}};
+    }
+    if (changes != proposed) return {false,"The Debian packages changed. Review the installation again."};
+    g_autoptr(PkResults) installed = pk_client_install_packages(client,trusted,items.data(),nullptr,nullptr,nullptr,&error);
+    return status(installed,error);
 }
 
 Result refreshApt() {

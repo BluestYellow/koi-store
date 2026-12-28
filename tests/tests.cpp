@@ -1,4 +1,5 @@
 #include "store.h"
+#include "brewsetup.h"
 #include "activity.h"
 #include "sources.h"
 #include "removal.h"
@@ -142,6 +143,7 @@ static void verifyPreviews() {
 
 static void verifyFlathub(const QString &cache) {
     const auto remotes = flathubRemotes("flathub\thttps://example.org/repo/\n"
+        "off\thttps://dl.flathub.org/repo/\tdisabled\n"
         "alias\thttps://dl.flathub.org/repo/\nlegacy\thttps://flathub.org/repo\n"
         "other\thttps://dl.flathub.org.example.com/repo/\nbeta\thttps://flathub.org/beta-repo/");
     CHECK(remotes.size() == 2 && remotes.contains("alias") && remotes.contains("legacy"));
@@ -422,7 +424,44 @@ static void verifyUpdates() {
     CHECK(fresh.apps[0].next.isEmpty());
 }
 
+static void verifyBrewSetup() {
+    CHECK(brewPrefix("/home/alex") == "/home/alex/.linuxbrew");
+    CHECK(brewPrefix("/home/longername") == "/home/longername/.brew");
+    CHECK(brewPrefix("/home/a very long name").isEmpty());
+    CHECK(brewPrefix("/home/verylongusername").isEmpty());
+    CHECK(brewPrefix("/home/../tmp").isEmpty());
+    CHECK(!verifiedBrewInstaller({}) && !verifiedBrewInstaller("#!/bin/bash\nexit 0\n"));
+    Catalog catalog;
+    for (const auto name : {"build-essential","procps","curl","file","git"}) {
+        App package;
+        package.id = name;
+        package.arch = "amd64";
+        package.version = "1.0";
+        package.installed = package.id != "git";
+        catalog.apps << package;
+    }
+    auto result = brewRequirements(catalog,"amd64");
+    CHECK(result.error.isEmpty() && result.missing.size() == 1 && result.missing.first().id == "git");
+    CHECK(!brewRequirements(catalog,"i386").error.isEmpty());
+    catalog.apps.last().installed = true;
+    result = brewRequirements(catalog,"amd64");
+    CHECK(result.error.isEmpty() && result.missing.isEmpty());
+    CHECK(brewPrerequisites(result.missing,result.changes,false).ok && result.changes.isEmpty());
+    catalog.apps.last().arch = "arm64";
+    CHECK(!brewRequirements(catalog,"amd64").error.isEmpty());
+    catalog.apps.last().arch = "amd64";
+    catalog.apps.last().source = Source::Brew;
+    CHECK(!brewRequirements(catalog,"amd64").error.isEmpty());
+    BrewSetup blocked;
+    blocked.error = "Preview failed";
+    CHECK(!installHomebrew(blocked,{}).ok);
+    blocked.error.clear();
+    blocked.prefix = "/usr/local";
+    CHECK(!installHomebrew(blocked,{}).ok);
+}
+
 static void verify() {
+    verifyBrewSetup();
     verifyUpdates();
     verifySources();
     verifyPreviews();
@@ -565,6 +604,17 @@ esac;;)brew"
               "\nuninstall) test \"$2 $3 $HOMEBREW_NO_AUTOREMOVE $HOMEBREW_NO_INSTALL_CLEANUP\" = '--formula fish 1 1';;"
               "\noutdated) echo '{\"formulae\":[{\"name\":\"fish\",\"current_version\":\"1.2\"}]}';;\nupgrade) test \"$2 $3\" = '--formula fish';;\nupdate) :;;\n*) exit 1;;\nesac\n");
     CHECK(QFile::setPermissions(fake, QFile::ReadOwner | QFile::ExeOwner));
+    const auto pathBefore = qgetenv("PATH");
+    CHECK(qputenv("PATH",home.toUtf8()));
+    Catalog missing;
+    addFlatpaks(missing,false,false);
+    CHECK(missing.flatpakState == FlatpakState::Missing && missing.warnings.size() == 1);
+    put(home + "/flatpak","#!/bin/sh\nexit 1\n");
+    CHECK(QFile::setPermissions(home + "/flatpak",QFile::ReadOwner | QFile::ExeOwner));
+    Catalog broken;
+    addFlatpaks(broken,false,false);
+    CHECK(broken.flatpakState == FlatpakState::Unavailable);
+    CHECK(qputenv("PATH",pathBefore));
     Catalog catalog;
     addBrew(catalog, true, fake);
     CHECK(catalog.brew == fake);

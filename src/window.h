@@ -97,6 +97,11 @@ private:
     void aboutDialog();
     void activityDialog();
     void manageSources();
+    void reviewSource(Store::Remote remote, Store::RemoteAction action, const QString &verb, QDialog *dialog = nullptr);
+    void sourceSuggestions(QVBoxLayout *body);
+    void sourceSetup(QVBoxLayout *body);
+    void setupHomebrew();
+    bool suggestionsDismissed = false, catalogLoaded = false;
     void reviewFlatpakFile(Store::FlatpakFile file);
     void sourcesDialog(const Store::Sources &available);
     void notifyDesktop(const QString &summary, const QString &message);

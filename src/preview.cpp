@@ -1,4 +1,5 @@
 #include "store.h"
+#include "brewsetup.h"
 #include "ratings.h"
 #include <QDateTime>
 #include <QDir>
@@ -166,8 +167,8 @@ static QByteArray requestData(const QUrl &url, const QByteArray &post = {}) {
         url.userInfo().isEmpty() && url.path().startsWith("/api/v2/appstream/");
     if (!post.isEmpty()) {
         if (url != QUrl("https://odrs.gnome.org/1.0/reviews/api/fetch")) return {};
-    } else if (!api && !mediaUrl(url) && url != QUrl(ratingsUrl)) return {};
-    const int limit = api ? 1024 * 1024 : 4 * 1024 * 1024;
+    } else if (!api && !mediaUrl(url) && url != QUrl(ratingsUrl) && url != brewInstallerUrl) return {};
+    const int limit = url == brewInstallerUrl ? 128 * 1024 : api ? 1024 * 1024 : 4 * 1024 * 1024;
     QNetworkAccessManager manager;
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
@@ -179,7 +180,7 @@ static QByteArray requestData(const QUrl &url, const QByteArray &post = {}) {
         if (reply->bytesAvailable() > limit) reply->abort();
     });
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    QTimer::singleShot(url == brewInstallerUrl ? 30000 : 5000, &loop, &QEventLoop::quit);
     if (!reply->isFinished()) loop.exec();
     if (!reply->isFinished() || reply->error() != QNetworkReply::NoError || reply->bytesAvailable() > limit ||
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) return {};

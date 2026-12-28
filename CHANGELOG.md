@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [0.18.0](https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0) - 2026-12-28
+
+- Show optional setup shortcuts in Discover when Flatpak or Homebrew needs configuration.
+- Offer to add Flathub for the current account and distinguish disabled sources from empty catalogs.
+- Install Homebrew from the store without opening a terminal. Review Debian prerequisites and the installation folder before confirming.
+
 ## [0.17.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.17.2) - 2026-12-27
 
 - License Koi Store under BSD-3-Clause and include the license in the Debian package.

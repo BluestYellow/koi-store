@@ -13,6 +13,7 @@ class QTemporaryDir;
 
 namespace Store {
 enum class Source { Flatpak, Apt, Brew, Desktop, File };
+enum class FlatpakState { Missing, Unavailable, NoSources, Disabled, Configured };
 enum class Toolkit { Qt6, Qt5, Gtk4, Gtk3, Other };
 enum class Action { Install, Update, Remove };
 enum class Filter { Discover, AllApps, Installed, Updates, Flatpak, Debian, Brew, System, Packages };
@@ -43,6 +44,7 @@ struct Catalog {
     QList<App> apps;
     QStringList warnings;
     QString brew;
+    FlatpakState flatpakState = FlatpakState::Unavailable;
     int flatpaks = 0;
     void retainUpdates(const Catalog &before, bool checking, std::optional<Source> only, const QSet<QString> &completed);
     QList<App> pendingUpdates() const;

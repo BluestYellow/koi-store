@@ -28,6 +28,7 @@ App fixture(bool installed, bool updates = false) {
     Catalog c;
     addFlatpaks(c,true,updates,{"user"});
     require(c.warnings.isEmpty(), c.warnings.join("\n"));
+    require(c.flatpakState == FlatpakState::Configured,"Missed the configured user source");
     for (const auto &a : c.apps) {
         if (a.id == "org.example.StoreFixture" && a.origin == "fixture" && a.scope == "user") {
             require(!a.flathub,"Local remote must not use Flathub listings");
@@ -199,14 +200,23 @@ int main(int argc, char **argv) {
         command({"build-export","--runtime",root+"/FLATPAK_SYSTEM_DIR/repo",runtime,"1"});
         command({"build-export",repo,app,"stable"});
         require(command({"remotes","--user","--columns=name"}).isEmpty(),"Expected an empty user installation");
+        Catalog empty;
+        addFlatpaks(empty,false,false);
+        require(empty.flatpakState == FlatpakState::NoSources,"Expected a fresh installation");
         command({"remote-add","--user","--no-gpg-verify","fixture","file://" + repo});
         auto configured = sources();
         require(configured.remotes.size() == 1,"Expected one fixture source");
         auto remote = configured.remotes.first();
         require(remote.scope == "user" && remote.name == "fixture","Wrong test source");
         require(editRemote(remote,RemoteAction::Disable).ok,"Could not disable test source");
+        Catalog disabled;
+        addFlatpaks(disabled,false,false);
+        require(disabled.flatpakState == FlatpakState::Disabled,"Disabled source looked unconfigured");
         remote.disabled = true;
         require(editRemote(remote,RemoteAction::Enable).ok,"Could not re-enable test source");
+        Catalog enabled;
+        addFlatpaks(enabled,false,false);
+        require(enabled.flatpakState == FlatpakState::Configured,"An empty cache hid an enabled source");
         const auto bundle = root + "/sample.flatpak";
         command({"build-bundle",repo,bundle,"org.example.StoreFixture","stable"});
         auto selected = inspectFlatpak(bundle);
