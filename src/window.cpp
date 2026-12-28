@@ -547,7 +547,9 @@ void Window::render() {
         connect(refresh,&QPushButton::clicked,this,[this] { reload(true); });
         bar->addWidget(refresh);
     }
-    const bool setup = catalogLoaded && ((section == Filter::Brew && catalog.brew.isEmpty()) ||
+    const bool setup = catalogLoaded && ((section == Filter::Brew &&
+                       (catalog.brew.isEmpty() || std::none_of(catalog.apps.cbegin(),catalog.apps.cend(),
+                        [](const App &app) { return app.source == Source::Brew; }))) ||
                        (section == Filter::Flatpak && !catalog.flatpaks));
     if (!selected && ((!catalogLoaded && catalog.apps.isEmpty()) || (catalog.apps.isEmpty() && !home && !setup))) {
         auto empty = paragraph(loading || catalog.warnings.isEmpty() ? Koi::tr("Reading local catalogs…") : Koi::tr("No catalog is available. Refresh to retry."));
@@ -1759,8 +1761,13 @@ void Window::verifyUi() {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!dialog) { ok = false; return; }
             if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + ".png");
-#ifdef STORE_CUTEFISH_CONTROLS
             auto field = dialog->findChild<QLineEdit *>("remoteName");
+            auto expand = dialog->findChild<QPushButton *>("addSourceForm");
+            ok &= field && !field->isVisible() && expand;
+            if (expand) expand->click();
+            QApplication::processEvents();
+            ok &= field && field->isVisible();
+#ifdef STORE_CUTEFISH_CONTROLS
             if (field) {
                 field->setFocus();
                 field->selectAll();
@@ -1773,6 +1780,8 @@ void Window::verifyUi() {
                 } else ok = false;
                 ok &= field->text() == "flathub";
             } else ok = false;
+            if (expand) expand->click();
+            QApplication::processEvents();
             auto preferred = dialog->findChild<QComboBox *>("preferredSource");
             checkPicker(preferred,name + "-menu",true);
             ok &= preferred && preferred->currentData().toString() == "apt";
@@ -1849,6 +1858,10 @@ void Window::verifyUi() {
         catalog.flatpakState = FlatpakState::Configured;
         catalog.brew = "/example/bin/brew";
         render();
+        ok &= findAction("Check Flatpak") != nullptr;
+        navigate(Filter::Brew);
+        ok &= findAction("Retry Inventory") && !findAction("Install Homebrew…");
+        back();
         ok &= !findAction("Set Up Homebrew") && !findAction("Set Up Flatpak");
         catalog = saved;
         render();

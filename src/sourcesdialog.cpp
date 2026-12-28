@@ -33,8 +33,7 @@ void commandStep(QVBoxLayout *body, const QString &title, const QString &command
 }
 
 void Window::sourceSuggestions(QVBoxLayout *body) {
-    const bool flatpak = !catalog.flatpaks && (catalog.flatpakState == FlatpakState::NoSources ||
-                                             catalog.flatpakState == FlatpakState::Missing);
+    const bool flatpak = !catalog.flatpaks;
     const bool brew = catalog.brew.isEmpty();
     if (!catalogLoaded || suggestionsDismissed || (!flatpak && !brew)) return;
     auto box = panel(body);
@@ -54,8 +53,12 @@ void Window::sourceSuggestions(QVBoxLayout *body) {
         line->addWidget(setup);
         connect(setup,&QPushButton::clicked,this,[this,target] { navigate(target); });
     };
-    if (flatpak) suggest(Filter::Flatpak,Koi::tr("Browse desktop apps from Flathub or another Flatpak source."),
-                         Koi::tr("Set Up Flatpak"));
+    if (flatpak) {
+        const bool setup = catalog.flatpakState == FlatpakState::NoSources || catalog.flatpakState == FlatpakState::Missing;
+        suggest(Filter::Flatpak,setup ? Koi::tr("Browse desktop apps from Flathub or another Flatpak source.") :
+            Koi::tr("No Flatpak apps were loaded. Check disabled or unavailable sources."),
+            setup ? Koi::tr("Set Up Flatpak") : Koi::tr("Check Flatpak"));
+    }
     if (brew) suggest(Filter::Brew,Koi::tr("Use Homebrew to install command-line tools and libraries."),
                       Koi::tr("Set Up Homebrew"));
 }
@@ -111,6 +114,12 @@ void Window::sourceSetup(QVBoxLayout *body) {
     };
     if (section == Filter::Brew) {
         auto box = panel(body);
+        if (!catalog.brew.isEmpty()) {
+            box->addWidget(label(Koi::tr("Homebrew is installed"),17,QFont::DemiBold));
+            box->addWidget(paragraph(Koi::tr("No formulae were loaded. Retry the inventory or update Homebrew above.")));
+            box->addWidget(check(Koi::tr("Retry Inventory"),false),0,Qt::AlignRight);
+            return;
+        }
         box->addWidget(label(Koi::tr("Install Homebrew"),17,QFont::DemiBold));
         box->addWidget(paragraph(Koi::tr("Get command-line tools and libraries from Homebrew. Koi will install it in your home folder and load the catalog automatically."),false));
         box->addWidget(paragraph(Koi::tr("Review any required Debian packages before you install. Your desktop may ask for authorization. Some formulae may need to build from source in this location.")));
@@ -270,15 +279,29 @@ void Window::sourcesDialog(const Sources &available) {
         QSettings().setValue("preferredChannel",catalog.preferredChannel);
         render();
     });
+    auto expand = Controls::disclosure(Koi::tr("Add a Flatpak source"));
+    expand->setObjectName("addSourceForm");
+    items->addWidget(expand);
     auto add = panel(items);
+    add->parentWidget()->hide();
+    connect(expand,&QPushButton::toggled,add->parentWidget(),&QWidget::setVisible);
     auto top = row(add);
-    top->addWidget(label(Koi::tr("Add a Flatpak source"),13,QFont::DemiBold),1);
+    top->addWidget(label(Koi::tr("Installation"),13,QFont::DemiBold),1);
     auto scope = Controls::picker();
     scope->addItems({Koi::tr("Current user"),Koi::tr("All users")});
     scope->setAccessibleName(Koi::tr("New source installation"));
     top->addWidget(scope);
+    auto nameLabel = label(Koi::tr("Remote name"),12,QFont::Medium);
+    add->addWidget(nameLabel);
     auto name = Controls::textField(add,Koi::tr("Remote name"),flathub.name);
+    nameLabel->setBuddy(name);
+    auto urlLabel = label(Koi::tr("HTTPS .flatpakrepo URL"),12,QFont::Medium);
+    add->addWidget(urlLabel);
     auto url = Controls::textField(add,Koi::tr("HTTPS .flatpakrepo URL"),flathub.url);
+    urlLabel->setBuddy(url);
+    connect(expand,&QPushButton::toggled,&dialog,[area,name](bool open) {
+        if (open) QTimer::singleShot(0,name,[area,name] { name->setFocus(); area->ensureWidgetVisible(name); });
+    });
     name->setObjectName("remoteName");
     url->setObjectName("remoteUrl");
     auto addButton = button(Koi::tr("Add Source…"),"action");
@@ -291,6 +314,7 @@ void Window::sourcesDialog(const Sources &available) {
         }
         reviewSource(target,RemoteAction::Add,"Add",&dialog);
     });
+    items->addWidget(rule());
     items->addWidget(label(Koi::tr("Debian & APT"),15,QFont::DemiBold));
     items->addWidget(paragraph(Koi::tr("System repository configuration is read-only here.")));
     for (const auto &line : available.apt) items->addWidget(paragraph(line,false));
