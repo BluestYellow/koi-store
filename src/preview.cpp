@@ -309,20 +309,101 @@ bool applyFlathub(Preview &p, const QString &id, const QByteArray &json) {
     return true;
 }
 
-void readPermissions(Preview &p, const QString &id, const QString &metadata) {
-    if (metadata.contains(QChar::Null) || metadata.contains(QChar::ReplacementCharacter)) return;
-    g_autoptr(GKeyFile) config = g_key_file_new();
-    if (!g_key_file_load_from_data(config, metadata.toUtf8(), -1, G_KEY_FILE_NONE, nullptr)) return;
-    g_autofree char *name = g_key_file_get_string(config,"Application","name",nullptr);
-    if (id != QString::fromUtf8(name)) return;
-    auto context = [&](const char *key) {
-        g_autofree char *value = g_key_file_get_string(config,"Context",key,nullptr);
-        return QString::fromUtf8(value).split(';',Qt::SkipEmptyParts);
+namespace {
+using AccessFields = QMap<QString,QMap<QString,QStringList>>;
+
+bool supportedContext(const QString &key, const QStringList &values) {
+    static const QHash<QString,QSet<QString>> known{
+        {"shared",{"network","ipc"}},
+        {"sockets",{"x11","wayland","fallback-x11","pulseaudio","session-bus","system-bus",
+                    "ssh-auth","pcsc","cups","gpg-agent","inherit-wayland-socket"}},
+        {"devices",{"dri","input","usb","kvm","all","shm"}},
+        {"features",{"devel","multiarch","bluetooth","canbus","per-app-dev-shm"}}
     };
-    for (const auto &entry : context("filesystems")) {
+    if (key == "persistent" || key == "unset-environment") return true;
+    if (key == "filesystems") {
+        static const QRegularExpression path(
+            R"(\A!?(?:host(?:-os|-etc)?|(?:home|~|xdg-(?:desktop|documents|download|music|pictures|public-share|videos|templates|cache|config|data))(?:/[^:]*)?|(?:xdg-run)?/[^:]+)(?::(?:ro|rw|create))?\z)");
+        return std::all_of(values.cbegin(),values.cend(),[](const QString &value) {
+            return value == "!host:reset" || path.match(value).hasMatch();
+        });
+    }
+    const auto allowed = known.constFind(key);
+    if (allowed == known.cend()) return false;
+    for (const auto &value : values)
+        if (!allowed->contains(value.startsWith('!') ? value.mid(1) : value)) return false;
+    return true;
+}
+
+// Decode each field with its actual key-file type. A syntactically valid
+// header alone says nothing about escapes or duplicate permission keys.
+std::optional<AccessFields> parseAccess(const QString &id, const QString &text) {
+    if (id.isEmpty() || text.contains(QChar::Null) || text.contains(QChar::ReplacementCharacter)) return {};
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    if (!g_key_file_load_from_data(file,text.toUtf8(),-1,G_KEY_FILE_NONE,nullptr)) return {};
+    g_autoptr(GError) error = nullptr;
+    g_autofree auto name = g_key_file_get_string(file,"Application","name",&error);
+    if (error || QString::fromUtf8(name) != id) return {};
+    AccessFields fields;
+    g_auto(GStrv) groups = g_key_file_get_groups(file,nullptr);
+    for (int g = 0; groups[g]; ++g) {
+        const auto group = groups[g];
+        const auto section = QString::fromUtf8(group);
+        if (section == "Build" || section == "Instance" || section == "Extra Data" ||
+            section == "ExtensionOf" || section.startsWith("Extension ")) continue;
+        g_auto(GStrv) keys = g_key_file_get_keys(file,group,nullptr,nullptr);
+        if (section == "Application") {
+            int names = 0;
+            for (int k = 0; keys && keys[k]; ++k) names += !qstrcmp(keys[k],"name");
+            if (names != 1) return {};
+            continue;
+        }
+        // A new permission section must never silently compare as an empty set.
+        if (section != "Context" && section != "Session Bus Policy" && section != "System Bus Policy" &&
+            section != "USB Devices" && section != "Environment") return {};
+        auto &entries = fields[section];
+        for (int i = 0; keys && keys[i]; ++i) {
+            const auto key = QString::fromUtf8(keys[i]);
+            if (entries.contains(key)) return {};
+            auto &values = entries[key];
+            if (!qstrcmp(group,"Context") || !qstrcmp(group,"USB Devices")) {
+                g_auto(GStrv) list = g_key_file_get_string_list(file,group,keys[i],nullptr,&error);
+                if (error || !list) return {};
+                for (int j = 0; list[j]; ++j) {
+                    const auto item = QString::fromUtf8(list[j]);
+                    if (item.trimmed().isEmpty() || item.contains('\n') || item.contains('\r')) return {};
+                    values << item;
+                }
+                if (section == "Context" && !supportedContext(key,values)) return {};
+                if (section == "USB Devices" && key != "enumerable" && key != "hidden") return {};
+            } else {
+                g_autofree auto raw = g_key_file_get_string(file,group,keys[i],&error);
+                if (error || !raw) return {};
+                const auto value = QString::fromUtf8(raw);
+                if (qstrcmp(group,"Environment") && value != "none" && value != "see" &&
+                    value != "talk" && value != "own") return {};
+                values << value;
+            }
+        }
+    }
+    return fields;
+}
+}
+
+void readPermissions(Preview &p, const QString &id, const QString &metadata) {
+    // Never retain a previous summary or mark partial metadata as reviewed.
+    p.permissions.clear();
+    p.files.clear();
+    p.access.clear();
+    p.systemAccess.clear();
+    p.broadAccess = false;
+    const auto fields = parseAccess(id,metadata);
+    if (!fields) return;
+    const auto context = fields->value("Context");
+    for (const auto &entry : context.value("filesystems")) {
         if (entry.startsWith('!')) continue;
         const auto path = entry.section(':',0,0);
-        if (path == "host" || path == "home") {
+        if (path == "host" || path == "home" || path == "~") {
             p.broadAccess = true;
             const bool readOnly = entry.endsWith(":ro");
             if (path == "host")
@@ -339,20 +420,18 @@ void readPermissions(Preview &p, const QString &id, const QString &metadata) {
             p.files << (entry.endsWith(":ro") ? Koi::tr("%1 (read only)") : Koi::tr("%1 (read and write)")).arg(title);
         }
     }
-    if (context("shared").contains("network")) p.access << QT_TRANSLATE_NOOP("Koi","Network");
-    const auto sockets = context("sockets");
+    if (context.value("shared").contains("network")) p.access << QT_TRANSLATE_NOOP("Koi","Network");
+    const auto sockets = context.value("sockets");
     if (sockets.contains("pulseaudio")) p.access << QT_TRANSLATE_NOOP("Koi","Audio and microphone");
     if (sockets.contains("cups")) p.access << QT_TRANSLATE_NOOP("Koi","Printing");
     if (sockets.contains("x11")) p.access << QT_TRANSLATE_NOOP("Koi","X11 display");
     if (sockets.contains("system-bus")) p.systemAccess << QT_TRANSLATE_NOOP("Koi","System bus");
     if (sockets.contains("session-bus")) p.systemAccess << QT_TRANSLATE_NOOP("Koi","Session bus");
-    const auto devices = context("devices");
+    const auto devices = context.value("devices");
     if (devices.contains("all")) p.access << QT_TRANSLATE_NOOP("Koi","All devices");
     else if (devices.contains("dri")) p.access << QT_TRANSLATE_NOOP("Koi","Graphics acceleration");
-    if (g_key_file_has_key(config, "Session Bus Policy", "org.freedesktop.Flatpak", nullptr)) {
-        g_autofree char *policy = g_key_file_get_string(config, "Session Bus Policy", "org.freedesktop.Flatpak", nullptr);
-        if (QString::fromUtf8(policy) == "talk") p.systemAccess << QT_TRANSLATE_NOOP("Koi","Run commands outside the sandbox");
-    }
+    if (fields->value("Session Bus Policy").value("org.freedesktop.Flatpak").contains("talk"))
+        p.systemAccess << QT_TRANSLATE_NOOP("Koi","Run commands outside the sandbox");
     p.broadAccess |= !p.systemAccess.isEmpty() || devices.contains("all");
     p.permissions = metadata.trimmed();
 }
@@ -552,22 +631,17 @@ static QString grantLabel(const QString &grant) {
 
 PermissionComparison comparePermissions(const QString &id, const QString &installed, const QString &candidate) {
     auto grants = [&](const QString &text) -> std::optional<QMap<QString,QString>> {
-        g_autoptr(GKeyFile) metadata = g_key_file_new();
-        if (id.isEmpty() || text.contains(QChar::Null) || text.contains(QChar::ReplacementCharacter)) return {};
-        if (!g_key_file_load_from_data(metadata,text.toUtf8(),-1,G_KEY_FILE_NONE,nullptr)) return {};
-        g_autofree auto name = g_key_file_get_string(metadata,"Application","name",nullptr);
-        if (QString::fromUtf8(name) != id) return {};
+        const auto fields = parseAccess(id,text);
+        if (!fields) return {};
         QMap<QString,QString> result;
-        for (const auto group : {"Context","Session Bus Policy","System Bus Policy","USB Devices","Environment"}) {
-            g_auto(GStrv) keys = g_key_file_get_keys(metadata,group,nullptr,nullptr);
-            for (int i = 0; keys && keys[i]; ++i) {
-                g_autofree auto raw = g_key_file_get_value(metadata,group,keys[i],nullptr);
-                if (QString::fromLatin1(group) == "Environment") {
-                    result.insert(Koi::tr("Environment variable · %1").arg(QString::fromUtf8(keys[i])),QString::fromUtf8(raw));
+        for (const auto &[group,entries] : fields->asKeyValueRange()) {
+            for (const auto &[key,values] : entries.asKeyValueRange()) {
+                if (group == "Environment") {
+                    result.insert(Koi::tr("Environment variable · %1").arg(key),values.first());
                     continue;
                 }
-                for (auto value : QString::fromUtf8(raw).split(';',Qt::SkipEmptyParts))
-                    result.insert(QString::fromLatin1(group) + " · " + QString::fromUtf8(keys[i]) + " · " + value,{});
+                for (const auto &value : values)
+                    result.insert(group + " · " + key + " · " + value,{});
             }
         }
         return result;

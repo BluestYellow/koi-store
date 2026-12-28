@@ -210,7 +210,10 @@ void Window::verifyInstall(const QString &name, bool local) {
             UI_CHECK(apply && apply->isEnabled());
             modal->reject();
         });
-        UI_CHECK(!installDialog(this,sample,{}));
+        Preview incomplete;
+        Store::readPermissions(incomplete,sample.id,"[Application]\nname=" + sample.id +
+                               "\n[Context]\nshared=network;\nfilesystems=home;\\q;\n");
+        UI_CHECK(!installDialog(this,sample,incomplete));
     }
     busy("Installing " + sample.name,true,&sample);
     int idleActions = 0;
@@ -408,6 +411,8 @@ void Window::verifyBatch(const QString &name) {
     two.arch = "x86_64";
     two.ref = two.id + "/x86_64/stable";
     two.revision = QString(64,'a');
+    const QString unsupported = "[Application]\nname=" + two.id + "\n[Context]\nfuture=access;\n";
+    two.accessChanges = comparePermissions(two.id,unsupported,unsupported);
     QTimer::singleShot(0,this,[&] {
         auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (!modal) { UI_CHECK(false); return; }
@@ -415,6 +420,8 @@ void Window::verifyBatch(const QString &name) {
         UI_CHECK(choices.size() == 2 && !choices.last()->isEnabled() && !choices.last()->isChecked());
         auto apply = modal->findChild<QPushButton *>("action");
         UI_CHECK(apply && apply->text() == "Update Selected");
+        // A stale check state on a disabled item must never enter the approved list.
+        if (choices.size() == 2) choices.last()->setChecked(true);
         modal->accept();
     });
     const auto safe = reviewUpdates({one,two});

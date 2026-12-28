@@ -281,6 +281,29 @@ static void verifyPreviews() {
     CHECK(changed.verified && changed.changed && changed.text.contains("TOKEN") && !changed.text.contains("secret"));
     CHECK(permissionDiff("bad",metadata,metadata).contains("unavailable"));
     CHECK(permissionDiff("org.example.App",metadata,metadata).startsWith("No changes"));
+    const QString header = "[Application]\nname=org.example.App\n";
+    for (auto field : {"[Context]\nfilesystems=home;\\q;\n", "[Context]\nsockets=wayland;\\q;\n",
+                       "[Environment]\nLANG=\\q\n", "[USB Devices]\nenumerable=\\q;\n",
+                       "[System Bus Policy]\norg.example.Test=invalid\n",
+                       "[Context]\nshared=network;\nshared=ipc;\n"}) {
+        const auto invalid = header + field;
+        CHECK(!comparePermissions("org.example.App",invalid,invalid).verified);
+        CHECK(!comparePermissions("org.example.App",metadata,invalid).verified);
+        CHECK(!comparePermissions("org.example.App",invalid,metadata).verified);
+    }
+    const auto escaped = header + "[Context]\nfilesystems=/tmp/a\\;b;\n";
+    const auto pathChange = comparePermissions("org.example.App",header,escaped);
+    CHECK(pathChange.verified && pathChange.changed && pathChange.text.contains("/tmp/a;b"));
+    Preview parsed;
+    readPermissions(parsed,"org.example.App",metadata);
+    CHECK(!parsed.permissions.isEmpty() && parsed.broadAccess);
+    readPermissions(parsed,"org.example.App",header + "[Context]\nshared=network;\nfilesystems=home;\\q;\n");
+    CHECK(parsed.accessLevel() == "Access unknown" && parsed.permissions.isEmpty());
+    CHECK(parsed.accessSummary().isEmpty() && !parsed.broadAccess);
+    readPermissions(parsed,"org.example.App",escaped);
+    CHECK(parsed.files.size() == 1 && parsed.files.first().startsWith("/tmp/a;b"));
+    readPermissions(parsed,"org.example.App",header);
+    CHECK(!parsed.permissions.isEmpty() && parsed.accessSummary().isEmpty());
     readPermissions(project,"different",metadata);
     CHECK(project.permissions.isEmpty());
     readPermissions(project,"org.example.App",metadata);
@@ -999,6 +1022,17 @@ esac
         const bool valid = QByteArray(data).endsWith("Player");
         CHECK(check.apps.first().unchangedAccess == valid);
         CHECK(check.apps.first().revision.size() == (valid ? 64 : 0));
+    }
+    for (const char *extra : {"[Extra Permissions]\nresource=all", "[Context]\nfuture=special;",
+                              "[Context]\nfilesystems=home;\\q;", "[Context]\nshared=unknown;",
+                              "[Application]\nname=org.example.Player"}) {
+        qputenv("KOI_TEST_MANIFEST",QByteArray("[Application]\nname=org.example.Player\n") + extra);
+        Catalog check;
+        check.apps << candidate;
+        checkAutomaticAccess(check);
+        CHECK(scheduleUpdates(check,true,false).automatic.isEmpty());
+        CHECK(!check.apps.first().accessChanges.verified);
+        CHECK(check.apps.first().revision.isEmpty());
     }
     qunsetenv("KOI_TEST_MANIFEST");
     CHECK(qputenv("PATH",pathBefore));

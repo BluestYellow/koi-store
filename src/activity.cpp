@@ -115,7 +115,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     auto recalculate = [&] {
         selection.clear();
         for (int i = 0; i < updates.size(); ++i)
-            if (choices.at(i)->isChecked()) selection.append(updates.at(i));
+            if (choices.at(i)->isEnabled() && choices.at(i)->isChecked()) selection.append(updates.at(i));
         summary->setText(Koi::tr("%1 selected  ·  %2").arg(selection.size()).arg(Store::updateSize(selection)));
         toggle->setEnabled(!bulk.isEmpty() || !selection.isEmpty());
         toggle->setText(allChecked() ? Koi::tr("Deselect All") :
