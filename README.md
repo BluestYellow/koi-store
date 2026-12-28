@@ -4,10 +4,12 @@ Koi Store is an independent software store for the [Cutefish desktop](https://cu
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/discover-dark.png">
-  <img src="screenshots/discover-light.png" alt="Koi Store Discover showing category filters, top-rated Qt apps, and today's picks" width="960">
+  <img src="screenshots/discover-light.png" alt="Koi Store Discover showing collections and suggestions from the local catalog" width="960">
 </picture>
 
 [Light theme](screenshots/discover-light.png) · [Dark theme](screenshots/discover-dark.png) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md)
+
+The screenshots and [verification log](docs/verification.md) describe the development branch. The published download below follows its own release notes.
 
 ## Install on Cutefish
 

@@ -2,7 +2,7 @@
 
 ## Catalog
 
-The C++20 engine creates a catalog snapshot off the GUI thread. A bounded Qt thread pool also handles directory inspection and package commands. The window serializes writes and catalog refreshes. A generation counter discards directory results that belong to a previous selection.
+The C++20 engine reads the three inventories concurrently off the GUI thread. The first nonempty inventory supports browsing before the full snapshot arrives. Package changes stay disabled during refresh. A bounded Qt thread pool also handles directory inspection and package commands. The window serializes writes and catalog refreshes. A generation counter discards directory results that belong to a previous selection.
 
 The catalog reads the APT cache in read-only mode through libapt-pkg. AppStream supplies localized names, summaries, and cached icons when present. Desktop entries use US English with the default value as a fallback. The engine matches launchers to package owners through dpkg-query. Multiple launchers may belong to one package. A package action affects that entire package.
 
@@ -18,6 +18,8 @@ The add-on panel uses explicit AppStream extension relationships. A Flatpak runt
 
 ### Flathub icons and summaries
 
+**Load optional online content** in Software Sources controls ODRS, Flathub enrichment and screenshots. It defaults to enabled. Turning it off prevents new requests for these services, including queued requests that have yet to start. Cached content stays local. Package queries, updates and explicitly requested installer downloads remain independent.
+
 The catalog recognizes Flathub by the repository URL in each Flatpak installation. Discover, visible list rows, and app details request metadata for stable Flathub entries. The store sends each visible app ID to Flathub’s AppStream API, checks the returned ID, and accepts PNG icons up to 512 × 512 from the HTTPS media path on dl.flathub.org. Four workers handle downloads and decoding. Scrolling replaces the pending selection with the current viewport.
 
 The presentation cache holds up to 128 entries in memory. Each successful download saves the icon and summary together under the store’s cache directory. Disk entries are reused for seven days and remain available if a later request fails. The store falls back to local metadata and theme icons when necessary. Catalog search and package actions continue to use the local snapshot.
@@ -30,14 +32,14 @@ Opening a package starts a read-only lookup. Available packages use a separate t
 - Installed Flatpaks also show the effective permissions reported by Flatpak. For pending updates, the store compares declared context, D-Bus policies, USB devices, and environment variable names. A missing manifest leaves the comparison unavailable. OARS or Flathub supplies an age rating when present.
 - Opening a stable app from a recognized Flathub repository sends its app ID to Flathub’s AppStream API. The page checks the returned ID and distinguishes the latest listed stable release from the package version. Other remotes skip that lookup.
 - APT reads the exact candidate version through `apt-cache show` and matches its package name, architecture, and version. AppStream supplements matching graphical packages. Local files use the staged copy’s control fields and file size. Installed Debian entries use `dpkg-query`. Catalog search uses short descriptions read in APT index order.
-- The Debian review runs a noninteractive PackageKit simulation on a worker. The plan distinguishes proposed changes from declared dependencies. For up to 512 archives, a single local APT lookup checks every package name, version, architecture, and size before reporting a combined estimate. A staged .deb contributes no download bytes. Incomplete results leave the total unknown. The transaction repeats the simulation before applying changes.
-- A bulk `brew desc` lookup enriches existing catalog entries. The review accepts exactly one matching formula from `brew info --json=v2 --formula`. It checks Linux bottle metadata against the host architecture and the formula directory from `brew --cellar`. Homebrew makes the final build decision. A failed `brew deps --formula --missing` lookup leaves the dependency count unknown. Disabled formulae cannot be installed from the review.
+- The Debian review runs a noninteractive PackageKit simulation on a worker. The plan distinguishes proposed changes from declared dependencies. For up to 512 archives, a single local APT lookup checks every package name, version, architecture, and size before reporting a combined estimate. A staged .deb contributes no download bytes. Incomplete results leave the total unknown. The transaction repeats the simulation and compares the action and full package ID for every operation. Missing or changed plans block installation. Staged Debian files are checked against their SHA-256 digest before simulation and submission.
+- A bulk `brew desc` lookup enriches existing catalog entries. The review accepts exactly one matching formula from `brew info --json=v2 --formula`. It checks Linux bottle metadata against the host architecture and the formula directory from `brew --cellar`. Homebrew makes the final build decision. Missing version or dependency information blocks installation. Disabled formulae cannot be installed from the review.
 - During a Homebrew install, the worker translates recognized output headings into status messages. Only the process result determines success.
 - Screenshot requests go only to the HTTPS media paths on dl.flathub.org and appstream.debian.org. Downloads have byte and time limits, reject redirects, and use an in-memory pixmap cache. An unavailable image is hidden. Website links open only on request. Offline reviews retain available catalog information.
 
 ## Ranking and interface
 
-The main result lists place exact matches first, then prioritize graphical apps over non-graphical packages. Each group uses this toolkit order.
+The main result lists place exact matches first, then prioritize graphical apps over non-graphical packages. Installed views sort by natural name. All Apps supports name, rating count and release date. The default catalog order uses these toolkit estimates.
 
 1. Qt 6
 2. Qt 5
@@ -48,6 +50,8 @@ The main result lists place exact matches first, then prioritize graphical apps 
 Flatpak takes precedence within an equal toolkit rank. Direct package dependencies and Flatpak runtime families are signals. A bundled toolkit, a compatibility library, or a different GTK major version in the same runtime may cause misclassification. The detail view labels this field **Likely toolkit**.
 
 Discover ranks available graphical Qt 6 apps by their mean star rating, breaking ties by the number of ratings and then catalog order. Both collections require an average of at least four stars. The top list takes up to four apps with at least 100 ratings. The daily list takes up to four other apps with at least 10 ratings. A stable Flatpak takes precedence over an APT entry with the same component ID. Installed APT launchers use their desktop IDs. The store checks the current ID first, then the legacy `.desktop` form to avoid counting overlapping votes twice.
+
+Create and Edit and Work and Learn use category metadata across toolkits, with at least ten ratings averaging four stars or more. When no rated collection qualifies, Explore the Catalog selects local apps without inventing votes.
 
 The daily list walks through a reproducible shuffle of eligible apps, moving four positions at local midnight. With an unchanged catalog and ratings, the selection stays the same throughout the day and the full pool gets a turn before the cycle repeats. Fewer than eight eligible daily apps can result in overlap between consecutive days. The feed contains aggregate votes, so the rotation does not measure recent popularity.
 
@@ -73,7 +77,7 @@ The desktop smoke test checks the two arrow states, history traversal, row activ
 
 ## Transactions and personal files
 
-- Flatpak installations and updates in the queue use libflatpak transactions. The CLI handles queries, local files, repository management, and removal with separate arguments. Updates and removals verify the installed origin and use the exact scoped ref. Removal passes `--no-related` and omits the data deletion option.
+- Flatpak installations and updates in the queue use libflatpak transactions. Each catalog install and update is pinned to a reviewed commit. The CLI handles queries, local files, repository management, and removal with separate arguments. Updates and removals verify the installed origin and use the exact scoped ref. Removal passes `--no-related` and omits the data deletion option.
 - Software Sources lists APT configuration in read-only mode and lets users add, enable, disable, or remove Flatpak repositories after confirmation. The store never forces remote deletion. The prefilled Flathub source is optional. Re-enable a disabled source or re-add a removed source using its original location and name.
 - Local Flatpak bundles, references, and repository descriptors are staged privately and checked by SHA-256 before applying. The review shows the target, declared sources, and available access data. Local repository descriptors must include a signing key. Review the publisher separately. AppStream links open a catalog entry and never start an installation.
 - APT changes use the PackageKit APT backend. The store resolves the reviewed version, simulates the transaction, and declines plans that would remove additional packages or downgrade software. Essential and selected desktop infrastructure packages cannot be removed from this UI. Dependency changes are possible and the package manager remains responsible for authorization.
@@ -83,17 +87,17 @@ The desktop smoke test checks the two arrow states, history traversal, row activ
 - Homebrew runs as the current user. Checks only query outdated formulae. Update Homebrew requires separate confirmation. All commands disable implicit auto-updates.
 - A launcher without an identified package owner can be opened. Automatic update and removal remain unavailable because the store cannot infer how it was installed.
 - Storage inspection looks for existing Flatpak directories, declared filesystem permissions, known XDG and Cutefish locations, package directories, and Homebrew prefixes. It lists up to 12 representative Debian file locations. These are hints about storage and access. No runtime file tracing occurs.
-- Clearing files requires confirmation. The engine rechecks eligible paths against the approved list, opens owned directories relative to the home directory, skips symbolic links and special files, and avoids traversing child directories on another filesystem. It keeps cache roots, app data, settings, and shared temporary folders. If no private cache can be identified, cleanup is disabled.
+- Only reviewed, unshared private Flatpak cache and temporary directories qualify. Clearing files requires confirmation. The engine rechecks eligible paths against the approved list, opens owned directories relative to the home directory, rejects unsafe trees, and avoids traversing child directories on another filesystem. It keeps cache roots, app data, settings, and shared temporary folders. If no private cache can be identified, cleanup is disabled.
 
 ### Queue and update policy
 
-Update All opens a selectable review. APT launchers sharing a package and architecture count once. The estimate reports unknown sizes separately. Dependencies, caches, and remote changes affect the final transfer. A full successful check saves its timestamp. A refresh after a change retains unrelated pending Flatpak and Homebrew versions if the installation is unchanged.
+Update All opens a selectable review with Flatpak access changes. Candidates from the Debian security archive are listed first. This identifies the repository, without assigning a severity to individual changes. APT launchers sharing a package and architecture count once. The estimate reports unknown sizes separately. Dependencies, caches, and remote changes affect the final transfer. A full successful check saves its timestamp. A refresh after a change retains unrelated pending Flatpak and Homebrew versions if the installation is unchanged.
 
 Package operations run sequentially. Browsing and adding jobs to the queue remain available. Queued jobs can be withdrawn. The active operation can accept a cancellation request through libflatpak or PackageKit when supported. Each job has its own result. Successful changes stay applied when a later job fails. Review and Retry reopens the exact package page or the staged Debian copy. Use normal removal or reinstall to reverse a package change when the provider allows it. There is no batch rollback.
 
-The store sends desktop notifications and atomically saves up to 100 results in the user’s application data directory as `activity.json`. Records contain package and source identifiers, versions, timestamps, outcomes, and restart flags. Raw command output and reviewed local paths are excluded. Detailed failures and staged copies for retries live in memory for the current session.
+The store sends desktop notifications and atomically saves up to 100 results in the user’s application data directory as `activity.json`. Records contain package and source identifiers, requested and observed versions, timestamps, sanitized failure categories, cleanup outcomes and restart flags. Raw command output and reviewed local paths are excluded. Detailed failures and staged copies for retries live in memory for the current session.
 
-The XDG autostart entry exits immediately under the default manual setting. The opt-in monitor uses a single session bus service and checks every six hours. It reads the local APT cache and observes the Cutefish SoftwareUpdate service to avoid competing checks and duplicate APT notices. Scheduled installation requires an error-free check, a stable Flathub app in the user installation, and identical installed and candidate metadata. The worker pins the approved commit. Flatpak may also update dependencies. Other packages and changed permissions need manual review.
+The XDG autostart entry exits immediately under the default manual setting. The opt-in monitor uses a single session bus service and checks every six hours. It reads the local APT cache and observes the Cutefish SoftwareUpdate service to avoid competing checks and duplicate APT notices. Scheduled installation requires a successful Flatpak check, a stable Flathub app in the user installation, and identical installed and candidate metadata. The worker pins the approved commit. Flatpak may also update dependencies. Other packages and changed permissions need manual review.
 
 ### Optional removal cleanup
 
