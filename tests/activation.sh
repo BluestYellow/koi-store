@@ -31,5 +31,8 @@ for attempt in $(seq 1 40); do
 done
 echo "$api" | grep -F 'activateStore('
 if echo "$api" | grep -E '(close|deleteLater|hide)\('; then exit 1; fi
+# Keep the monitor hidden through its first catalog render.
+sleep 4
+kill -0 "$pid"
 timeout 4 "$store" -- appstream://org.example.Fixture
 kill -0 "$pid"

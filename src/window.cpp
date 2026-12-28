@@ -662,7 +662,7 @@ void Window::discover(QVBoxLayout *body) {
     if (picks.top.isEmpty() && picks.daily.isEmpty()) {
         body->addWidget(label(Koi::tr("Qt 6 Apps"),14,QFont::DemiBold));
         body->addWidget(paragraph(loadingRatings ? Koi::tr("Loading ratings…") :
-            ratings->isEmpty() ? "Ratings are unavailable. Refresh to try again." :
+            (!ratings || ratings->isEmpty()) ? "Ratings are unavailable. Refresh to try again." :
                                  "No Qt 6 apps meet the rating criteria yet.",true));
     }
     auto collection = [&](const QString &title, int votesNeeded, const QList<Store::RatedApp> &apps) {
