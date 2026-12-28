@@ -926,6 +926,15 @@ bool Window::verifyStartup() {
         UI_CHECK(Design::listings().iconWorkers.waitForDone(5000));
         QApplication::processEvents();
         UI_CHECK(Design::artwork(large,36).toImage().pixelColor(18,18) == Qt::green);
+        large.id = "org.example.StableIcon";
+        large.name = "Stable icon";
+        large.flathub = true;
+        std::unique_ptr<QPushButton> row(Controls::ratedAppRow(large,"4.5","100 ratings",1));
+        row->resize(540,row->height());
+        const auto before = row->grab().toImage();
+        fixture.fill(Qt::red);
+        Design::listings().insert(large.id,{"Late summary",fixture});
+        UI_CHECK(row->grab().toImage() == before);
         if (previous.isNull()) qunsetenv("XDG_DATA_HOME");
         else qputenv("XDG_DATA_HOME",previous);
     }
@@ -1012,6 +1021,17 @@ bool Window::verifyStartup() {
 }
 
 bool Window::verifyBrowsing() {
+    discoverCache = Store::DiscoverCache::capture(catalog,picks,QDate::currentDate());
+    catalogLoaded = false;
+    render();
+    auto warm = scrollArea->findChildren<QPushButton *>("appRow");
+    UI_CHECK(!warm.isEmpty() && !scrollArea->findChild<QWidget *>("discoverLoading"));
+    if (!warm.isEmpty()) {
+        warm.first()->click();
+        UI_CHECK(!selected && pendingDiscoverKey == discoverCache.keys.first());
+        pendingDiscoverKey.clear();
+    }
+    discoverCache = {};
     const auto savedRatings = ratings;
     for (bool partial : {true,false}) {
         catalogLoaded = !partial;

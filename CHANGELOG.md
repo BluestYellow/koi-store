@@ -11,6 +11,7 @@
 
 #### Changed
 
+- Cache daily recommendations and load Flatpak inventories concurrently.
 - Improve contrast, keyboard navigation, application details and recovery when a source is unavailable.
 - Keep the catalog responsive while providers load and package jobs finish.
 - Enable update checks per account and include desktop metadata and a manual in the Debian package.
@@ -19,6 +20,9 @@
 
 - Check Flatpak revisions, APT actions and local archive integrity before applying changes.
 - Restrict cache cleanup to reviewed private directories and distinguish skipped cleanup from successful removal.
+- Require individual consent for changed or unknown Flatpak access and recheck Homebrew recipes before writing.
+- Preserve pending updates during provider outages and prevent stale search results from opening.
+- Keep recommendation artwork stable during startup and size dialogs for the available screen.
 
 ## [0.18.0](https://github.com/BluestYellow/koi-store/releases/tag/v0.18.0) - 2026-12-28
 

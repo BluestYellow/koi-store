@@ -21,7 +21,11 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
                              (catalog.monitorOnly || automatic || catalogSerial != 0);
     const bool startup = catalogSerial == 0 && !monitorOnly;
     const int serial = ++catalogSerial;
-    if (refresh) Design::listings().clear();
+    if (refresh) {
+        discoverCache = {};
+        cacheRequested = true;
+        Design::listings().clear();
+    }
     if (refresh && !selected && section == Filter::Discover && query.trimmed().isEmpty())
         requestRatings(true);
     if (!completion.isEmpty()) busy(completion + Koi::tr(" Refreshing catalog…"));
@@ -75,7 +79,16 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         syncRequests();
         const int idx = selected ? catalog.find(selected->key()) : -1;
         // Startup only adds providers. Keep an open review and its exact transaction intact.
-        if (startup) render();
+        if (!pendingDiscoverKey.isEmpty()) {
+            const int target = catalog.find(pendingDiscoverKey);
+            pendingDiscoverKey.clear();
+            notice({});
+            if (target >= 0) showApp(catalog.apps.at(catalog.preferred(target)));
+            else {
+                render();
+                notice(Koi::tr("This application is not available in the current catalog."));
+            }
+        } else if (startup) render();
         else if (idx >= 0) showApp(catalog.apps.at(idx),{},false);
         else {
             clearSelection();

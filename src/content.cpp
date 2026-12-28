@@ -206,8 +206,9 @@ public:
         }
         addChild<ui::Icon>("chevron-right",16)->setColor(Id::DisabledText);
     }
-    void bind(const Store::App &app, qreal scale, const QString &score = {}, const QString &votes = {}) {
-        pixels(icon,Design::artwork(app,36,scale));
+    void bind(const Store::App &app, qreal scale, const QString &score = {}, const QString &votes = {},
+              const QPixmap &picture = {}) {
+        pixels(icon,picture.isNull() ? Design::artwork(app,36,scale) : picture);
         name->setText(app.name.toStdString());
         auto sub = Design::summary(app);
         if (sub.isEmpty()) sub = !score.isEmpty() ? app.provider() : app.runtime.isEmpty() ? app.version : app.id;
@@ -462,7 +463,19 @@ QPushButton *collectionRow(const QString &title, const QString &caption, int ind
     return host;
 }
 
-QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QString &votes, qreal scale) {
+QPushButton *ratedAppRow(const Store::App &source, const QString &score, const QString &votes, qreal scale,
+                         const QImage &image) {
+    // Keep the same artwork across partial catalog renders and late Flathub replies.
+    auto app = source;
+    app.flathub = false;
+    QPixmap picture;
+    if (!image.isNull()) {
+        const int size = qRound(36 * scale);
+        picture = QPixmap::fromImage(image.scaled(size,size,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+        picture.setDevicePixelRatio(scale);
+    } else if (!app.icon.isEmpty() && !app.icon.startsWith('/')) {
+        picture = QIcon::fromTheme(app.icon).pixmap(QSize(36,36),scale);
+    }
     auto b = new QPushButton;
     b->setObjectName("appRow");
     b->setFixedHeight(Design::rowHeight());
@@ -472,20 +485,17 @@ QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QStr
 #ifdef STORE_CUTEFISH_CONTROLS
     auto entry = std::make_unique<AppEntry>();
     auto row = entry.get();
-    const auto update = [=] { row->bind(app,scale,score,votes); };
+    const auto update = [=] { row->bind(app,scale,score,votes,picture); };
     attachEntry(b,std::move(entry));
 #else
     const auto update = [=] {
         b->setText(app.name + " — " + subtitle + "  " + Design::summary(app));
-        b->setIcon(Design::artwork(app,36,scale));
+        b->setIcon(picture.isNull() ? Design::artwork(app,36,scale) : picture);
     };
 #endif
     update();
-    QObject::connect(&Design::listings(),&Design::Listings::iconReady,b,[=](const QString &icon) {
+    if (picture.isNull()) QObject::connect(&Design::listings(),&Design::Listings::iconReady,b,[=](const QString &icon) {
         if (app.icon == icon) { update(); b->update(); }
-    });
-    if (app.flathub) QObject::connect(&Design::listings(),&Design::Listings::changed,b,[=](const QString &id) {
-        if (app.id == id) { update(); b->update(); }
     });
     return b;
 }

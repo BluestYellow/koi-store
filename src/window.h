@@ -2,7 +2,7 @@
 #include "design.h"
 #include "activity.h"
 #include "sources.h"
-#include "ratings.h"
+#include "discovercache.h"
 #include <QLineEdit>
 #include <QLabel>
 #include <QDateTime>
@@ -190,6 +190,10 @@ private:
     bool restartNeeded = false;
     std::optional<Store::Ratings> ratings;
     Store::DiscoverPicks picks;
+    Store::DiscoverCache discoverCache;
+    QString pendingDiscoverKey;
+    bool cacheRequested = false;
+    int savedCatalog = -1;
     bool loadingRatings = false;
     Filter section = Filter::Discover;
     std::optional<App> selected;

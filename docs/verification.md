@@ -21,7 +21,7 @@ python3 tests/history.py HEAD
 ## What the checks cover
 
 - The engine checks identity, plan changes, failure states, cache boundaries and activity records. The isolated Flatpak test builds a local repository and exercises installation, updates, cancellation and removal.
-- The activation test uses a private session bus. Desktop scenarios use offscreen rendering, both color schemes, narrow layouts and simulated jobs. A separate run exercises 150 percent scaling.
+- The activation test uses a private session bus and traces a simulated Flatpak provider at idle, during the first check and after activation. In a disposable offline environment with installed packages, run `store-tests --monitor-inventory` and `store-tests --catalog-memory` to compare the two catalog modes. Desktop scenarios use offscreen rendering, both color schemes, narrow layouts and simulated jobs. A separate run exercises 150 percent scaling.
 - The package test extracts the Debian archive, checks metadata, icons, manuals, dependencies and the production binary, and exercises manual startup without installing anything. Desktop file and AppStream validation require their respective command-line tools.
 - Check `ctest --test-dir build/native -N` for all ten tests. Minimal builds can omit platform-specific checks. Earlier revisions use the suites available at that revision.
 
@@ -157,3 +157,19 @@ Verify screen reader behavior, document portals, interactive Polkit approval and
 | Persist structured diagnostics and safe exit codes. | Reload timeout and process failures, render localized recovery hints and check that private details stay out of history. |
 | Check trusted main pushes and require the complete Cutefish suite. | Check the branch and event guard, ten enabled native suites and the package lint step. |
 | Exercise the package in a disposable desktop session. | Install, upgrade and remove local DEBs with isolated APT, verify Wayland activation and run the private Flatpak lifecycle. |
+| Decode Flatpak permission lists and scalar fields with GLib before comparing them. | Reject malformed escapes, duplicate keys and invalid bus policies on either side. Preserve escaped semicolons. |
+| Block automatic and bulk approval of incomplete Flatpak comparisons. | Exercise unsupported sections, unknown grants and stale checkbox state in both themes. |
+| Treat unreadable Flatpak declarations as unknown access for catalog and file installs. | Check stale summary removal, escaped paths, valid empty access and explicit consent in the dialog. |
+| Keep read-only update records when a provider cannot return the installed inventory. | Lose all inventory twice, retain distinct pending items only in Updates and retire them after recovery or completion. |
+| Require a successful provider check before enabling retained updates. | Distinguish an offline check, an inventory-only reload and an unrelated provider check from a confirmed update. |
+| Reject inconsistent Flatpak and Homebrew update replies before applying them. | Reject unmatched references, invalid commits, duplicate rows and conflicting versions. Keep a valid empty response. |
+| Recheck the Homebrew tap and build requirements before installing or upgrading a formula. | Change the tap, runtime dependency and build dependency independently and reject missing approval or origin. |
+| Reduce resident catalog memory by avoiding duplicate metadata and returning unused worker pages. | Compare resident memory before and after an extra trim on a populated catalog and check the installed package index. |
+| Defer browsing until activation and check only installed software while the monitor is hidden. | Trace provider calls across idle startup, the first scheduled check and activation. Verify a compact unindexed inventory and check scheduled approval with valid USB filters, unsupported queries and conflicting permissions. |
+| Block ambiguous Flatpak filesystem grants and flag reordered permissions for individual review. | Compare reversed home aliases in a local Flatpak repository, block the batch checkbox and reject invalid paths in scheduled checks. |
+| Keep known updates when a provider returns an incomplete or conflicting inventory. | Simulate truncated and duplicate Flatpak and Homebrew inventories, preserve pending versions and allow a later complete check to retire them. |
+| Bind Homebrew approval to the formula source and current installation state. | Change the recipe checksum, installed versions, pinned state and update status after review and verify no upgrade starts. Exercise an unchanged formula in the isolated Homebrew lifecycle. |
+| Stabilize Discover and align window and app controls. | Delay catalog completion and ratings separately. Check the Updates header height and installed app action styles in both themes. |
+| Cache Discover and reduce Flatpak startup work. | Check same-day cache hits, invalid data, exact package keys, deferred clicks and parallel Flatpak reads with AppStream labels. |
+| Keep Discover icons stable. | Restore a cached PNG before rendering and compare row pixels before and after a late Flathub response. |
+| Load Discover icons on first launch. | Compare fresh and restored recommendations with cached Flathub images and with only local AppStream icons. Verify that a different remote cannot supply the fallback. |

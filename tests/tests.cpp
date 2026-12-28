@@ -6,6 +6,7 @@
 #include "sources.h"
 #include "removal.h"
 #include "ratings.h"
+#include "discovercache.h"
 #include "flathub.h"
 #include <QBuffer>
 #include <QJsonDocument>
@@ -360,10 +361,43 @@ static void verifyFlathub(const QString &cache) {
     const auto cached = loadFlathubListing(id,true);
     CHECK(cached.summary == "Edit documents" && cached.icon.size() == QSize(64,64));
     CHECK(cached.icon.pixelColor(0,0) == Qt::blue);
+    Catalog catalog;
+    App app;
+    app.id = id;
+    app.source = Source::Flatpak;
+    app.flathub = true;
+    catalog.apps << app;
+    DiscoverPicks picks;
+    picks.local.append(RatedApp{0,{}});
+    const auto today = QDate::currentDate();
+    const auto snapshot = dir + "/discover.json";
+    const auto first = DiscoverCache::capture(catalog,picks,today);
+    CHECK(first.listings.value(id).icon == cached.icon);
+    CHECK(first.save(snapshot));
+    const auto warm = DiscoverCache::read(snapshot,today);
+    CHECK(warm.listings.value(id).icon == cached.icon);
     record["png"] = "not a PNG";
     put(path,QJsonDocument(record).toJson());
     CHECK(loadFlathubListing(id,true).icon.isNull());
     CHECK(loadFlathubListing("../unsafe",true).summary.isEmpty());
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    const auto previous = qgetenv("FLATPAK_USER_DIR");
+    qputenv("FLATPAK_USER_DIR",root.path().toUtf8());
+    const auto icons = root.filePath("appstream/fixture/x86_64/active/icons/128x128");
+    CHECK(QDir().mkpath(icons) && icon.save(icons + "/" + id + ".png"));
+    auto &remote = catalog.apps.first();
+    remote.scope = "user";
+    remote.origin = "fixture";
+    remote.arch = "x86_64";
+    const auto local = DiscoverCache::capture(catalog,picks,today);
+    CHECK(local.listings.value(id).icon == cached.icon);
+    CHECK(local.save(snapshot));
+    CHECK(DiscoverCache::read(snapshot,today).listings.value(id).icon == cached.icon);
+    remote.origin = "another";
+    CHECK(DiscoverCache::capture(catalog,picks,today).listings.value(id).icon.isNull());
+    if (previous.isNull()) qunsetenv("FLATPAK_USER_DIR");
+    else qputenv("FLATPAK_USER_DIR",previous);
 }
 
 static void verifyRatings(const QString &cache) {
@@ -445,6 +479,19 @@ static void verifyRatings(const QString &cache) {
     }
     const auto sections = discoverApps(overlap,votes,day);
     CHECK(sections.creative.size() == 4 && sections.work.size() == 1 && sections.work.first().index == 4);
+    QTemporaryDir cacheDir;
+    const auto path = cacheDir.filePath("discover.json");
+    CHECK(DiscoverCache::capture(overlap,sections,day).save(path));
+    const auto cached = DiscoverCache::read(path,day);
+    CHECK(cached.rows.size() == 5 && cached.groups.work.size() == 1);
+    CHECK(DiscoverCache::read(path,day.addDays(1)).rows.isEmpty());
+    std::reverse(overlap.apps.begin(),overlap.apps.end());
+    const auto resolved = cached.resolve(overlap);
+    CHECK(resolved && resolved->work.first().index == 0 && resolved->creative.first().index == 4);
+    overlap.apps[0].scope = "system";
+    CHECK(!cached.resolve(overlap));
+    put(path,"{broken");
+    CHECK(DiscoverCache::read(path,day).rows.isEmpty());
     const auto mixed = discoverApps(catalog,ratings,day);
     CHECK(mixed.creative.size() == 1 && catalog.apps.at(mixed.creative.first().index).id == "Gtk");
     const auto empty = discoverQt6(catalog,{},day);
@@ -563,7 +610,14 @@ static void verifySources() {
         <bundle type="flatpak">runtime/org.example.Editor.Paint/aarch64/stable</bundle>
       </component>
     </components>)xml");
+    Catalog remote;
+    remote.apps = {system};
+    readFlatpakMetadata(remote,xml,"system","public");
+    CHECK(remote.apps.first().name == "Editor" && remote.apps.first().summary == "Draw" &&
+          remote.apps.first().version == "2");
+    c.apps[2].version = "installed";
     readFlatpakMetadata(c,xml,"system","public");
+    CHECK(c.apps.at(2).version == "installed");
     CHECK(c.warnings.isEmpty() && c.apps[2].listing && !c.apps[1].listing);
     auto plugins = c.addons(system);
     CHECK(plugins.size() == 1 && c.addons(user).isEmpty() && c.addons(beta).isEmpty());
@@ -1177,7 +1231,21 @@ case "$*" in
  list*--runtime*) printf '%s\n' "$KOI_INSTALLED_RUNTIMES" ;;
  remotes*) printf 'fixture\thttps://example.org/repo\t\n' ;;
  remote-ls*--updates*) printf '%s\n' "$KOI_UPDATE_LIST" ;;
- remote-ls*) echo cached ;;
+ remote-ls*)
+    if test -n "$KOI_BARRIER"; then
+        : > "$KOI_BARRIER/$2"
+        for n in 1 2 3 4 5 6 7 8 9 10; do
+            if test -f "$KOI_BARRIER/--user" && test -f "$KOI_BARRIER/--system"; then
+                case "$*" in *--columns=ref,runtime,origin,installed-size,download-size,commit*)
+                    printf 'app/org.example.Remote/x86_64/stable\torg.kde.Platform/x86_64/6.8\tfixture\t3 MB\t2 MB\tabcd01237890\n'; exit 0 ;;
+                esac
+                exit 1
+            fi
+            /bin/sleep 0.05
+        done
+        exit 1
+    fi
+    echo cached ;;
  *) exit 1 ;;
 esac
 )sh");
@@ -1190,6 +1258,15 @@ esac
     const QByteArray player = "app/org.example.Player/x86_64/stable\tPlayer\tSample\t1.0\t\tfixture";
     qputenv("KOI_INSTALLED_APPS",player);
     qunsetenv("KOI_INSTALLED_RUNTIMES");
+    qputenv("KOI_BARRIER",home.toUtf8());
+    Catalog parallel;
+    addFlatpaks(parallel,false,false);
+    qunsetenv("KOI_BARRIER");
+    CHECK(parallel.apps.size() == 4 && parallel.apps.first().scope == "user" &&
+          parallel.apps.last().scope == "system" && parallel.flatpaks == 4);
+    CHECK(parallel.apps.last().catalogCommit == "abcd01237890" &&
+          parallel.apps.last().origin == "fixture" && parallel.apps.last().toolkit == Toolkit::Qt6);
+    CHECK(!parallel.warnings.join(" ").contains("Flatpak cache"));
     auto baseline = listed(valid);
     CHECK(baseline.checkedSource(Source::Flatpak) && baseline.pendingUpdates().size() == 1);
     auto verifyLostInventory = [](const Catalog &before, Catalog broken, Source source) {

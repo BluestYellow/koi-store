@@ -10,6 +10,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSettings>
+#include <QStandardPaths>
 
 using namespace Widgets;
 using namespace Store;
@@ -411,6 +412,16 @@ void Window::discover(QVBoxLayout *body) {
     using Store::DiscoverPicks;
     const auto now = QDateTime::currentDateTime();
     dailyRotation.start(now.msecsTo(now.date().addDays(1).startOfDay()));
+    const auto path = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/discover.json";
+    if (!smoke && !cacheRequested && !catalogLoaded && !catalog.monitorOnly) {
+        cacheRequested = true;
+        async([path] { return DiscoverCache::read(path,QDate::currentDate()); },
+              [this](DiscoverCache cache) {
+            if (cache.rows.isEmpty() || (catalogLoaded && ratings)) return;
+            discoverCache = std::move(cache);
+            if (!selected && section == Filter::Discover && query.isEmpty()) render();
+        });
+    }
     if (!ratings) requestRatings(false);
     auto browseRow = row(body,8);
     auto categories = Controls::picker();
@@ -440,7 +451,35 @@ void Window::discover(QVBoxLayout *body) {
     all->setObjectName("showAllApps");
     connect(all,&QPushButton::clicked,this,[this] { navigate(Filter::AllApps); });
     browseRow->addWidget(all);
-    if (!catalogLoaded || !ratings) {
+    const bool cached = !catalogLoaded || !ratings;
+    if (discoverCache.day.isValid() && discoverCache.day != now.date()) {
+        discoverCache = {};
+        savedCatalog = -1;
+    }
+    bool waitForIcons = false;
+    if (!cached) {
+        // Retain today's visible order only if every exact package still exists.
+        const auto previous = discoverCache.resolve(catalog);
+        if (previous) picks = *previous;
+        else picks = Store::discoverApps(catalog,*ratings,now.date());
+        if (!smoke && savedCatalog != catalogSerial) {
+            savedCatalog = catalogSerial;
+            if (!previous) discoverCache = {};
+            // Resolve local artwork off the GUI thread before exposing new rows.
+            async([data=catalog,selection=picks,day=now.date(),path] {
+                auto snapshot = DiscoverCache::capture(data,selection,day);
+                if (data.incomplete.isEmpty()) snapshot.save(path);
+                return snapshot;
+            },[this,serial=catalogSerial](DiscoverCache snapshot) {
+                if (serial != catalogSerial) return;
+                const bool waiting = !discoverCache.day.isValid();
+                if (waiting) discoverCache = std::move(snapshot);
+                if (waiting && !selected && section == Filter::Discover && query.isEmpty()) render();
+            },&catalogs);
+        }
+        waitForIcons = !smoke && !discoverCache.day.isValid();
+    }
+    if ((cached && discoverCache.rows.isEmpty()) || waitForIcons) {
         auto indicator = Controls::progress();
         indicator->setObjectName("discoverLoading");
         indicator->setRange(0,0);
@@ -449,9 +488,9 @@ void Window::discover(QVBoxLayout *body) {
         body->addWidget(indicator);
         return;
     }
-    picks = Store::discoverApps(catalog,*ratings,now.date());
-    if (picks.local.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty() &&
-        picks.creative.isEmpty() && picks.work.isEmpty())
+    const auto &visible = cached ? discoverCache.groups : picks;
+    if (visible.local.isEmpty() && visible.top.isEmpty() && visible.daily.isEmpty() &&
+        visible.creative.isEmpty() && visible.work.isEmpty())
         body->addWidget(paragraph(Koi::tr("No apps to display yet. Check Software Sources or refresh the catalog.")));
     auto collection = [&](const QString &title, int votesNeeded, const QList<Store::RatedApp> &apps) {
         if (apps.isEmpty()) return;
@@ -467,22 +506,31 @@ void Window::discover(QVBoxLayout *body) {
         group->setSpacing(0);
         group->setContentsMargins(0,0,0,0);
         for (const auto &[index,rating] : apps) {
-            const auto &app = catalog.apps.at(index);
+            auto app = cached ? discoverCache.rows.at(index) : catalog.apps.at(index);
+            const auto key = cached ? discoverCache.keys.at(index) : app.key();
             const auto score = !votesNeeded ? app.provider() : QString("★ %1").arg(rating.average,0,'f',2);
             const auto votes = !votesNeeded ? (app.installed ? Koi::tr("Installed") : app.toolkitEstimate()) : QLocale().toString(rating.count) + Koi::tr(" ratings");
             if (group->count()) group->addWidget(rule());
-            auto entry = Controls::ratedAppRow(app,score,votes,devicePixelRatioF());
-            connect(entry,&QPushButton::clicked,this,[this,app] {
-                const auto i = catalog.find(app.key());
+            const auto listing = app.flathub ? discoverCache.listings.value(app.id) : FlathubListing{};
+            if (!listing.summary.isEmpty()) app.summary = listing.summary;
+            auto entry = Controls::ratedAppRow(app,score,votes,devicePixelRatioF(),listing.icon);
+            connect(entry,&QPushButton::clicked,this,[this,key] {
+                if (!catalogLoaded) {
+                    pendingDiscoverKey = key;
+                    notice(Koi::tr("Loading app details…"));
+                    return;
+                }
+                const auto i = catalog.find(key);
                 if (i >= 0) showApp(catalog.apps.at(catalog.preferred(i)));
+                else notice(Koi::tr("This application is not available in the current catalog."));
             });
             group->addWidget(entry);
         }
     };
-    collection(Koi::tr("Explore the Catalog"),0,picks.local);
-    collection(Koi::tr("Top-Rated Qt 6 Apps"),DiscoverPicks::topVotes,picks.top);
-    collection(Koi::tr("Create and Edit"),DiscoverPicks::dailyVotes,picks.creative);
-    collection(Koi::tr("Work and Learn"),DiscoverPicks::dailyVotes,picks.work);
-    collection(Koi::tr("Today’s Qt 6 Picks"),DiscoverPicks::dailyVotes,picks.daily);
+    collection(Koi::tr("Explore the Catalog"),0,visible.local);
+    collection(Koi::tr("Top-Rated Qt 6 Apps"),DiscoverPicks::topVotes,visible.top);
+    collection(Koi::tr("Create and Edit"),DiscoverPicks::dailyVotes,visible.creative);
+    collection(Koi::tr("Work and Learn"),DiscoverPicks::dailyVotes,visible.work);
+    collection(Koi::tr("Today’s Qt 6 Picks"),DiscoverPicks::dailyVotes,visible.daily);
     sourceSuggestions(body);
 }

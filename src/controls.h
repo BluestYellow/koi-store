@@ -29,7 +29,7 @@ void usePanel(QWidget *panel);
 void useList(QListView *list);
 QPushButton *sidebar(const QString &title, const QString &icon);
 QPushButton *collectionRow(const QString &title, const QString &caption, int index);
-QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QString &votes, qreal scale);
+QPushButton *ratedAppRow(const Store::App &app, const QString &score, const QString &votes, qreal scale, const QImage &image = {});
 void setPicture(QWidget *widget, const QPixmap &pixmap);
 QPushButton *picture(const QPixmap &pixmap);
 

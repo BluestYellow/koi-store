@@ -347,7 +347,7 @@ static bool mergeFlatpak(Catalog &catalog, QSet<QString> &refs, const QString &s
     for (const auto &line : output.split('\n', Qt::SkipEmptyParts)) {
         const auto f = line.split('\t');
         if (installed && (f.size() != 6 || !validId(f[5]) || invalid.match(line).hasMatch())) return false;
-        if (f.size() < 6) continue;
+        if (f.size() != 6) continue;
         App app;
         app.source = Source::Flatpak;
         app.scope = scope;
@@ -367,13 +367,15 @@ static bool mergeFlatpak(Catalog &catalog, QSet<QString> &refs, const QString &s
             if (installations.contains(app.ref)) return false;
             installations.insert(app.ref);
         }
-        app.name = f[1].isEmpty() ? app.id.section('.', -1) : f[1];
+        app.name = !installed || f[1].isEmpty() ? app.id.section('.', -1) : f[1];
         if (app.name.isEmpty()) app.name = app.id;
         app.name[0] = app.name[0].toUpper();
-        app.summary = f[2];
-        app.version = f[3];
-        app.runtime = f[4];
-        app.origin = f[5];
+        if (installed) {
+            app.summary = f[2];
+            app.version = f[3];
+        }
+        app.runtime = f[installed ? 4 : 1];
+        app.origin = f[installed ? 5 : 2];
         app.flathub = !runtime && flathub.contains(app.origin) && app.ref.endsWith("/stable");
         app.toolkit = runtimeToolkit(app.runtime);
         app.icon = app.id;
@@ -382,9 +384,9 @@ static bool mergeFlatpak(Catalog &catalog, QSet<QString> &refs, const QString &s
         if (refs.contains(app.key())) continue;
         if (!installed) {
             app.listing = std::make_shared<Listing>();
-            app.listing->installedSize = f.value(6).simplified();
-            app.listing->downloadSize = f.value(7).simplified();
-            app.catalogCommit = f.value(8).trimmed();
+            app.listing->installedSize = f[3].simplified();
+            app.listing->downloadSize = f[4].simplified();
+            app.catalogCommit = f[5].trimmed();
         }
         refs.insert(app.key());
         catalog.apps.append(app);
@@ -426,6 +428,29 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         catalog.warnings << Koi::tr("Flatpak was not found. Open Software Sources for setup instructions.");
         return;
     }
+    // Only overlap read-only startup queries. Keep refresh and update checks serialized.
+    if (!refresh && !checkUpdates && !catalog.monitorOnly && scopes.size() == 2) {
+        auto read = [](QString scope) {
+            Catalog data;
+            addFlatpaks(data,false,false,{scope});
+            return data;
+        };
+        auto second = std::async(std::launch::async,read,scopes.last());
+        auto first = read(scopes.first());
+        auto other = second.get();
+        catalog.apps += std::move(first.apps);
+        catalog.apps += std::move(other.apps);
+        catalog.flatpaks += first.flatpaks + other.flatpaks;
+        catalog.warnings += first.warnings + other.warnings;
+        for (auto state : {FlatpakState::Configured, FlatpakState::Unavailable,
+                           FlatpakState::Disabled, FlatpakState::NoSources, FlatpakState::Missing}) {
+            if (first.flatpakState == state || other.flatpakState == state) {
+                catalog.flatpakState = state;
+                break;
+            }
+        }
+        return;
+    }
     bool failed = false, configured = false, disabled = false;
     const QString columns = "--columns=ref,name,description,version,runtime,origin";
     for (const QString &scope : scopes) {
@@ -462,7 +487,9 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         catalog.apps += std::move(inventory.apps);
         catalog.flatpaks += inventory.flatpaks;
         if (!catalog.monitorOnly) {
-            QStringList args{"remote-ls", flag, "--app", columns + ",installed-size,download-size,commit"};
+            // Avoid making the CLI parse AppStream again for display fields.
+            QStringList args{"remote-ls", flag, "--app",
+                             "--columns=ref,runtime,origin,installed-size,download-size,commit"};
             if (!refresh) args << "--cached";
             auto remote = run("flatpak", args, 45000);
             if (!remote.ok) {

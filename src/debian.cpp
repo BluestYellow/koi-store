@@ -254,6 +254,18 @@ void readFlatpakMetadata(Catalog &catalog, const QString &path, const QString &s
         auto &app = catalog.apps[index];
         if (!app.listing) app.listing = std::make_shared<Listing>();
         describe(*app.listing,component);
+        if (!app.installed && !app.isRuntime) {
+            const auto name = QString::fromUtf8(as_component_get_name(component));
+            if (!name.isEmpty()) app.name = name;
+            app.summary = QString::fromUtf8(as_component_get_summary(component));
+            auto releases = as_component_get_releases_plain(component);
+            for (uint i = 0; releases && i < as_release_list_len(releases); ++i) {
+                auto release = as_release_list_index(releases,i);
+                if (as_release_get_kind(release) == AS_RELEASE_KIND_DEVELOPMENT) continue;
+                app.version = QString::fromUtf8(as_release_get_version(release));
+                break;
+            }
+        }
     }
 }
 

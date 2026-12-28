@@ -24,6 +24,10 @@ static QString shortPath(QString path) {
 }
 
 void Window::clearSelection() {
+    if (!pendingDiscoverKey.isEmpty()) {
+        pendingDiscoverKey.clear();
+        notice({});
+    }
     ++generation;
     previews.clear();
     selected.reset();
