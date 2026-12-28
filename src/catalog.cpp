@@ -26,8 +26,8 @@ QString App::componentId() const {
     QString component;
     if (source == Source::Flatpak) component = id;
     else if (source == Source::Apt) {
-        if (!desktop.isEmpty()) component = desktop.section('/',-1);
-        else if (listing) component = listing->component;
+        if (listing && !listing->component.isEmpty()) component = listing->component;
+        else if (!desktop.isEmpty()) component = desktop.section('/',-1);
     }
     if (component.endsWith(".desktop")) component.chop(8);
     return component;
@@ -91,16 +91,17 @@ QList<int> Catalog::addons(const App &parent) const {
     return items;
 }
 
-int Catalog::rank(const App &app) const {
-    return (app.installed ? 16 : 0)
+int Catalog::rank(const App &app, const QString &requested) const {
+    return (!requested.isEmpty() && !app.id.compare(requested,Qt::CaseInsensitive) ? 32 : 0)
+        + (app.installed ? 16 : 0)
         + (app.source != Source::Flatpak || app.ref.endsWith("/stable") ? 8 : 0)
         + (!preferredChannel.isEmpty() && preferredChannel == app.channel() ? 4 : 0)
         + (app.source == Source::Flatpak ? 2 : 0) + (app.scope == "user" ? 1 : 0);
 }
 
-int Catalog::preferred(int index) const {
+int Catalog::preferred(int index, const QString &requested) const {
     for (int other : alternatives(apps.at(index)))
-        if (rank(apps.at(other)) > rank(apps.at(index))) index = other;
+        if (rank(apps.at(other),requested) > rank(apps.at(index),requested)) index = other;
     return index;
 }
 
@@ -168,7 +169,7 @@ QList<int> Catalog::search(Filter filter, QString query) const {
     query = query.simplified();
     if (query.isEmpty() && indexedSize == apps.size() && inventories.contains(filter))
         return inventories.value(filter);
-    if (filter == Filter::Discover && !query.isEmpty()) return groupComponents(discoverMatches(query));
+    if (filter == Filter::Discover && !query.isEmpty()) return groupComponents(discoverMatches(query),query);
     const auto words = query.toLower().split(' ', Qt::SkipEmptyParts);
     QList<int> exact, matches;
     QSet<QString> seenUpdates;
@@ -219,10 +220,10 @@ QList<int> Catalog::search(Filter filter, QString query) const {
     exact.append(matches);
     if (filter != Filter::Discover && filter != Filter::AllApps) return exact;
 
-    return groupComponents(exact);
+    return groupComponents(exact,query);
 }
 
-QList<int> Catalog::groupComponents(const QList<int> &matches) const {
+QList<int> Catalog::groupComponents(const QList<int> &matches, const QString &requested) const {
     // A query matching only one package should still offer all variants on
     // the detail page. Compute the default once per component in a single pass.
     QHash<QString,int> positions;
@@ -237,13 +238,13 @@ QList<int> Catalog::groupComponents(const QList<int> &matches) const {
     }
     if (indexedSize == apps.size()) {
         for (int &index : grouped)
-            if (apps.at(index).graphical) index = preferred(index);
+            if (apps.at(index).graphical) index = preferred(index,requested);
         return grouped;
     }
     for (int i = 0; i < apps.size(); ++i) {
         if (!apps[i].graphical) continue;
         auto pos = positions.constFind(apps[i].componentId());
-        if (pos != positions.cend() && rank(apps[i]) > rank(apps[grouped[*pos]])) grouped[*pos] = i;
+        if (pos != positions.cend() && rank(apps[i],requested) > rank(apps[grouped[*pos]],requested)) grouped[*pos] = i;
     }
     return grouped;
 }

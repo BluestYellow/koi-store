@@ -61,7 +61,7 @@ void describe(Listing &listing, AsComponent *component) {
     }
 }
 
-void metadata(Catalog &catalog, const Index &packages) {
+void metadata(Catalog &catalog, const Index &packages, Index &launchers) {
     g_autoptr(AsPool) pool = as_pool_new();
     as_pool_set_locale(pool, "en_US");
     g_autoptr(GError) error = nullptr;
@@ -83,6 +83,11 @@ void metadata(Catalog &catalog, const Index &packages) {
         const auto slot = catalog.addComponent(index,QString::fromUtf8(as_component_get_id(component)));
         App &app = catalog.apps[slot];
         describe(*app.listing,component);
+        if (auto desktop = as_component_get_launchable(component,AS_LAUNCHABLE_KIND_DESKTOP_ID)) {
+            for (const auto &file : strings(as_launchable_get_entries(desktop)))
+                if (file.endsWith(".desktop") && !file.contains('/'))
+                    launchers.insert(package + "/" + file.chopped(8),slot);
+        }
         const auto name = QString::fromUtf8(as_component_get_name(component));
         if (!name.isEmpty()) app.name = name;
         app.summary = QString::fromUtf8(as_component_get_summary(component));
@@ -106,7 +111,7 @@ void metadata(Catalog &catalog, const Index &packages) {
 
 }
 
-void desktops(Catalog &catalog, const Index &packages) {
+void desktops(Catalog &catalog, const Index &packages, Index &launchers) {
     QStringList files;
     QSet<QString> seen;
     for (const auto &root : QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
@@ -131,10 +136,12 @@ void desktops(Catalog &catalog, const Index &packages) {
             }
         }
     }
-    Index launchers;
     for (int i = 0; i < catalog.apps.size(); ++i) {
         const auto &app = catalog.apps.at(i);
-        if (app.installed && app.graphical) launchers.insert(app.id + "/" + app.componentId(),i);
+        if (app.installed && app.graphical) {
+            const auto key = app.id + "/" + app.componentId();
+            if (!launchers.contains(key)) launchers.insert(key,i);
+        }
     }
     for (const auto &path : files) {
         g_autoptr(GKeyFile) file = g_key_file_new();
@@ -158,7 +165,7 @@ void desktops(Catalog &catalog, const Index &packages) {
         }
         if (!catalog.apps.at(idx).desktop.isEmpty() ||
             (catalog.apps.at(idx).listing && !catalog.apps.at(idx).listing->component.isEmpty() &&
-             catalog.apps.at(idx).componentId() != component)) {
+             !launchers.contains(owner + "/" + component))) {
             // One package can ship multiple independently launchable applications.
             App extra = catalog.apps.at(idx);
             extra.listing.reset();
@@ -308,8 +315,9 @@ void addDebian(Catalog &catalog) {
         catalog.warnings << "APT catalog unavailable. " + QString::fromStdString(message);
     }
     file.Close();
-    metadata(catalog, packages);
-    desktops(catalog, packages);
+    Index launchers;
+    metadata(catalog,packages,launchers);
+    desktops(catalog,packages,launchers);
 }
 
 bool App::matchesArchive() const {

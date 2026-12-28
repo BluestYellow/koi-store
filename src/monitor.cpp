@@ -57,7 +57,7 @@ void Window::openNextRequest() {
         const auto &app = catalog.apps.at(i);
         if (app.isRuntime) continue;
         if (app.id == component || app.componentId() == component) {
-            showApp(catalog.apps.at(catalog.preferred(i)));
+            showApp(catalog.apps.at(catalog.preferred(i,component)));
             return;
         }
     }

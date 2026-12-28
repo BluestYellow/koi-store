@@ -69,8 +69,8 @@ struct Catalog {
     QList<int> addons(const App &app) const;
     QString preferredChannel;
     QList<int> alternatives(const App &app) const;
-    int preferred(int index) const;
-    int rank(const App &app) const;
+    int preferred(int index, const QString &requested = {}) const;
+    int rank(const App &app, const QString &requested = {}) const;
     QPair<QList<int>,QList<int>> groupResults(const QList<int> &results) const;
     QList<int> search(Filter filter, QString query) const;
     int find(const QString &key) const;
@@ -78,7 +78,7 @@ private:
     std::shared_ptr<const SearchIndex> searchIndex;
     void indexSearch();
     QList<int> discoverMatches(const QString &query) const;
-    QList<int> groupComponents(const QList<int> &matches) const;
+    QList<int> groupComponents(const QList<int> &matches, const QString &requested) const;
 };
 
 enum class Cleanup { None, Skipped, Trashed };
