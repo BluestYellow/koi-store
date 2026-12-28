@@ -108,6 +108,10 @@ void Window::setupHomebrew() {
 }
 
 void Window::sourceSetup(QVBoxLayout *body) {
+    if (!catalogLoaded) {
+        body->addWidget(paragraph(Koi::tr("Checking software sources…")));
+        return;
+    }
     auto check = [&](const QString &text, bool refresh) {
         auto retry = button(text,"action");
         whenIdle(retry);
@@ -118,7 +122,10 @@ void Window::sourceSetup(QVBoxLayout *body) {
         auto box = panel(body);
         if (!catalog.brew.isEmpty()) {
             box->addWidget(label(Koi::tr("Homebrew is installed"),17,QFont::DemiBold));
-            box->addWidget(paragraph(Koi::tr("No formulae were loaded. Retry the inventory or update Homebrew above.")));
+            const bool hasFormulae = std::any_of(catalog.apps.cbegin(),catalog.apps.cend(),
+                [](const App &app) { return app.source == Source::Brew; });
+            box->addWidget(paragraph(hasFormulae ? Koi::tr("Search Discover for a formula by name or description.") :
+                Koi::tr("No formulae were loaded. Retry the inventory or update Homebrew above.")));
             box->addWidget(check(Koi::tr("Retry Inventory"),false),0,Qt::AlignRight);
             return;
         }
@@ -256,7 +263,20 @@ void Window::sourcesDialog(const Sources &available) {
         if (enabled) requestRatings(true);
         render();
     });
-    items->addWidget(label(Koi::tr("Flatpak"),15,QFont::DemiBold));
+    auto sourceAction = [&](const QString &title, const QString &action, Filter target) {
+        auto line = row(items);
+        line->addWidget(label(title,15,QFont::DemiBold),1);
+        if (action.isEmpty()) return;
+        auto manage = button(action,"secondary");
+        line->addWidget(manage);
+        connect(manage,&QPushButton::clicked,&dialog,[this,&dialog,target] {
+            dialog.accept();
+            navigate(target);
+        });
+    };
+    sourceAction(Koi::tr("Homebrew"),catalog.brew.isEmpty() ? Koi::tr("Set Up Homebrew") :
+                 Koi::tr("Manage Homebrew"),Filter::Brew);
+    sourceAction(Koi::tr("Flatpak"),catalog.flatpaks ? QString() : Koi::tr("Set Up Flatpak"),Filter::Flatpak);
     for (const auto &error : available.errors) items->addWidget(paragraph(error));
     for (const auto &remote : available.remotes) {
         const auto title = remote.name + (remote.scope == "user" ? Koi::tr("  ·  Current user") : Koi::tr("  ·  All users"));

@@ -57,8 +57,9 @@ void Catalog::prepareIndex() {
             if (items.isEmpty() || items.last() != i) items.append(i);
         }
     }
-    for (auto filter : {Filter::Installed,Filter::System,Filter::Packages,Filter::Debian,Filter::Brew,Filter::Flatpak})
+    for (auto filter : {Filter::Installed,Filter::System,Filter::Packages})
         inventories.insert(filter,search(filter,{}));
+    indexSearch();
     indexedSize = apps.size();
 }
 
@@ -167,6 +168,7 @@ QList<int> Catalog::search(Filter filter, QString query) const {
     query = query.simplified();
     if (query.isEmpty() && indexedSize == apps.size() && inventories.contains(filter))
         return inventories.value(filter);
+    if (filter == Filter::Discover && !query.isEmpty()) return groupComponents(discoverMatches(query));
     const auto words = query.toLower().split(' ', Qt::SkipEmptyParts);
     QList<int> exact, matches;
     QSet<QString> seenUpdates;
@@ -217,17 +219,26 @@ QList<int> Catalog::search(Filter filter, QString query) const {
     exact.append(matches);
     if (filter != Filter::Discover && filter != Filter::AllApps) return exact;
 
+    return groupComponents(exact);
+}
+
+QList<int> Catalog::groupComponents(const QList<int> &matches) const {
     // A query matching only one package should still offer all variants on
     // the detail page. Compute the default once per component in a single pass.
     QHash<QString,int> positions;
     QList<int> grouped;
-    for (int index : std::as_const(exact)) {
+    for (int index : matches) {
         const auto id = apps[index].componentId();
         if (!id.isEmpty()) {
             if (positions.contains(id)) continue;
             positions.insert(id,grouped.size());
         }
         grouped << index;
+    }
+    if (indexedSize == apps.size()) {
+        for (int &index : grouped)
+            if (apps.at(index).graphical) index = preferred(index);
+        return grouped;
     }
     for (int i = 0; i < apps.size(); ++i) {
         if (!apps[i].graphical) continue;
@@ -348,7 +359,7 @@ static void mergeFlatpak(Catalog &catalog, QHash<QString, int> &refs, const QStr
 void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStringList &scopes) {
     if (QStandardPaths::findExecutable("flatpak").isEmpty()) {
         catalog.flatpakState = FlatpakState::Missing;
-        catalog.warnings << "Flatpak was not found. Open Flatpak for setup instructions.";
+        catalog.warnings << "Flatpak was not found. Open Software Sources for setup instructions.";
         return;
     }
     bool failed = false, configured = false, disabled = false;
@@ -490,13 +501,12 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
     }
 }
 
-Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady first) {
+Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady progress) {
     using namespace std::chrono_literals;
     auto start = [](Reader reader) {
         return std::async(std::launch::async,[reader] {
             Catalog result;
             reader(result);
-            sortCatalog(result);
             return result;
         });
     };
@@ -506,10 +516,6 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
         for (auto job : {&fp,&apt,&brew}) {
             if (!job->valid() || job->wait_for(10ms) != std::future_status::ready) continue;
             auto result = job->get();
-            if (--pending && first && !result.apps.isEmpty()) {
-                first(result);
-                first = {};
-            }
             if (job == &fp) {
                 catalog.flatpaks = result.flatpaks;
                 catalog.flatpakState = result.flatpakState;
@@ -517,7 +523,14 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
             if (!result.warnings.isEmpty())
                 catalog.incomplete.insert(job == &fp ? Source::Flatpak : job == &apt ? Source::Apt : Source::Brew);
             catalog.warnings += result.warnings;
+            const bool publish = --pending && progress && !result.apps.isEmpty();
             catalog.apps += std::move(result.apps);
+            if (publish) {
+                Catalog partial = catalog;
+                sortCatalog(partial);
+                partial.prepareIndex();
+                progress(std::move(partial));
+            }
         }
     }
     QHash<QString,int> ids;
@@ -548,7 +561,7 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
     return catalog;
 }
 
-Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background, CatalogReady first) {
+Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background, CatalogReady progress) {
     const auto includes = [&](Source source) { return !only || source == *only; };
     return readSources([&](Catalog &data) {
         addFlatpaks(data, refresh && includes(Source::Flatpak), checkUpdates && includes(Source::Flatpak));
@@ -560,7 +573,7 @@ Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool b
         addDebian(data);
     },[&](Catalog &data) {
         addBrew(data, checkUpdates && includes(Source::Brew), brewPath());
-    },std::move(first));
+    },std::move(progress));
 }
 
 void sortCatalog(Catalog &catalog) {

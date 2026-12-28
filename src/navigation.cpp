@@ -7,6 +7,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QMouseEvent>
+#include <QKeyEvent>
 #include <QSettings>
 
 using namespace Widgets;
@@ -18,7 +19,6 @@ QString Window::titleFor(Filter section) {
     case Filter::AllApps: return Koi::tr("All Apps");
     case Filter::Updates: return Koi::tr("Updates");
     case Filter::Flatpak: return Koi::tr("Flatpak");
-    case Filter::Debian: return Koi::tr("Debian & APT");
     case Filter::Brew: return Koi::tr("Homebrew");
     default: return Koi::tr("Discover");
     }
@@ -61,8 +61,11 @@ void Window::build() {
         query = text;
         searchGroup = -1;
         scrollPosition = 0;
-        if (section == Filter::Updates) section = Filter::Discover;
-        debounce.start();
+        if (section == Filter::Updates || section == Filter::Flatpak || section == Filter::Brew) section = Filter::Discover;
+        if (section == Filter::Discover && query.trimmed().isEmpty()) {
+            debounce.stop();
+            render();
+        } else debounce.start();
     });
     connect(search,&QLineEdit::returnPressed,this,[this] {
         debounce.stop();
@@ -95,12 +98,6 @@ void Window::build() {
     auto timeline = sidebarButton(Koi::tr("Activity"),"activity");
     timeline->setToolTip(Koi::tr("Activity (Ctrl+J)"));
     connect(timeline,&QPushButton::clicked,this,&Window::activityDialog);
-    side->addSpacing(19);
-    side->addWidget(label(Koi::tr("  Sources"),12,QFont::DemiBold,true));
-    side->addSpacing(4);
-    nav(Filter::Flatpak,"flatpak");
-    nav(Filter::Debian,"debian");
-    nav(Filter::Brew,"brew");
     side->addStretch();
     auto manage = sidebarButton(Koi::tr("Software Sources"),"sources");
     whenIdle(manage);
@@ -131,6 +128,20 @@ void Window::build() {
         sidebarWidth = width;
     });
     if (integrated) Chrome::addResizeGrips(root);
+}
+
+void Window::keyPressEvent(QKeyEvent *event) {
+    // Focused controls handle their own shortcuts, navigation and text input first.
+    const auto text = event->text();
+    if (section == Filter::Discover && !selected && !search->hasFocus() &&
+        !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) &&
+        !text.isEmpty() && text.front().isPrint() && !text.front().isSpace()) {
+        search->setFocus(Qt::ShortcutFocusReason);
+        search->insert(text);
+        event->accept();
+        return;
+    }
+    QMainWindow::keyPressEvent(event);
 }
 
 void Window::mousePressEvent(QMouseEvent *event) {
@@ -166,6 +177,7 @@ void Window::navigate(Filter next, const QString &topic) {
     query.clear();
     search->clear();
     render();
+    if (next == Filter::Discover) search->setFocus(Qt::OtherFocusReason);
 }
 
 void Window::travel(QList<Page> &from, QList<Page> &to) {

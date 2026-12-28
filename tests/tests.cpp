@@ -119,9 +119,12 @@ static void verifyPreviews() {
     }
     {
         auto read = [](Catalog &part) { part.apps.append(App{}); };
-        int firstCount = 0;
-        auto all = readSources(read,read,read,[&](Catalog first){ firstCount += first.apps.size(); });
-        CHECK(firstCount == 1 && all.apps.size() == 3);
+        QList<int> sizes;
+        auto all = readSources(read,read,read,[&](Catalog partial) {
+            CHECK(partial.indexedSize == partial.apps.size());
+            sizes.append(partial.apps.size());
+        });
+        CHECK(sizes == QList<int>({1,2}) && all.apps.size() == 3);
         auto unavailable = [](Catalog &part) { part.warnings << "Offline"; };
         auto mixed = readSources(read,read,unavailable);
         CHECK(mixed.checkedSource(Source::Flatpak) && mixed.checkedSource(Source::Apt));
@@ -609,7 +612,68 @@ static void verifyBrewSetup() {
     CHECK(!installHomebrew(blocked,{}).ok);
 }
 
+static void verifyDiscoverSearch() {
+    auto graphical = [](QString name, QString summary) {
+        App app;
+        app.name = name;
+        app.id = name.toLower();
+        app.summary = summary;
+        app.graphical = true;
+        app.listing = std::make_shared<Listing>();
+        app.listing->component = "org.example." + name;
+        return app;
+    };
+    auto firmware = graphical("Firmware","System image editor");
+    firmware.listing->categories = {"System","Development"};
+    auto viewer = graphical("Album","View images");
+    auto editor = graphical("Canvas","Retouch pictures");
+    auto browser = graphical("Orbit","Explore the web");
+    browser.listing->categories = {"WebBrowser"};
+    auto recorder = graphical("Studio","Share videos");
+    recorder.listing->keywords = "screencast";
+    auto player = graphical("Café","Audio player");
+    auto variant = editor;
+    variant.source = Source::Flatpak;
+    variant.id = editor.componentId();
+    variant.origin = "sample";
+    variant.scope = "user";
+    variant.arch = "aarch64";
+    variant.ref = variant.id + "/aarch64/stable";
+    variant.summary.clear();
+    variant.listing.reset();
+    App cli;
+    cli.source = Source::Brew;
+    cli.name = cli.id = "photo";
+    auto runtime = recorder;
+    runtime.isRuntime = true;
+    runtime.id = runtime.name = "Photos";
+    Catalog catalog;
+    catalog.apps = {viewer,editor,browser,recorder,player,variant,cli,runtime,
+                    graphical("Photobook","Organize albums"),graphical("Video","Edit films"),firmware};
+    for (bool indexed : {false,true}) {
+        if (indexed) catalog.prepareIndex();
+        auto find = [&](QString query) { return catalog.search(Filter::Discover,query); };
+        CHECK(find("  EDITAR   fot  ") == QList<int>{5});
+        CHECK(find("editor de fotos") == QList<int>{5});
+        CHECK(find("photo editor") == QList<int>{5});
+        CHECK(find("app para editar fotos") == QList<int>{5});
+        CHECK(find("firmware image").contains(10));
+        CHECK(find("photo").mid(0,2) == QList<int>({6,8}));
+        CHECK(!find("photo").contains(7));
+        CHECK(find("naveg") == QList<int>{2});
+        CHECK(find("browser") == QList<int>{2});
+        CHECK(find("gravar tela") == QList<int>{3});
+        CHECK(find("ouvir música") == QList<int>{4});
+        CHECK(find("cafe") == QList<int>{4});
+        CHECK(find("editor de música").isEmpty());
+        CHECK(find("org.example.Canvas") == QList<int>{5});
+        CHECK(catalog.apps.at(find("editor de fotos").first()).key() == variant.key());
+        CHECK(catalog.search(Filter::Installed,"photo").isEmpty());
+    }
+}
+
 static void verify() {
+    verifyDiscoverSearch();
     verifyBrewSetup();
     verifyUpdates();
     verifySources();

@@ -90,6 +90,8 @@ void Window::verifyAbout(const QString &name) {
 }
 
 void Window::verifySidebar() {
+    UI_CHECK(navigation.size() == 3 && navigation.at(0).first == Filter::Discover &&
+             navigation.at(1).first == Filter::Installed && navigation.at(2).first == Filter::Updates);
     for (const auto &[filter,b] : std::as_const(navigation)) {
         UI_CHECK(b->focusPolicy() == Qt::TabFocus);
         UI_CHECK(b->isChecked() == (filter == section));
@@ -336,8 +338,19 @@ void Window::verifySetup(const QString &suffix) {
     catalog.brew = "/example/bin/brew";
     render();
     UI_CHECK(findAction("Check Flatpak") != nullptr);
-    navigate(Filter::Brew);
-    UI_CHECK(findAction("Retry Inventory") && !findAction("Install Homebrew…"));
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(dialog); return; }
+        for (auto action : dialog->findChildren<QPushButton *>()) {
+            if (action->text() == "Manage Homebrew") { action->click(); return; }
+        }
+        dialog->reject();
+        UI_CHECK(false);
+    });
+    sourcesDialog({});
+    activateWindow();
+    QApplication::processEvents();
+    UI_CHECK(section == Filter::Brew && findAction("Retry Inventory") && !findAction("Install Homebrew…"));
     back();
     UI_CHECK(!findAction("Set Up Homebrew") && !findAction("Set Up Flatpak"));
     catalog = saved;
@@ -707,22 +720,70 @@ void Window::verifyUi() {
         }
     }
     UI_CHECK(capture("system"));
-    navigate(Filter::Flatpak);
-    UI_CHECK(capture("flatpak"));
     navigate(Filter::Discover);
+    UI_CHECK(search->hasFocus());
+    const auto loadedCatalog = catalog;
+    catalog = {};
+    catalogLoaded = false;
+    render();
+    container->setFocus();
+    auto typeKey = [&](int code, const QString &text, Qt::KeyboardModifiers modifiers = {}) {
+        QKeyEvent event(QEvent::KeyPress,code,modifiers,text);
+        QApplication::sendEvent(focusWidget(),&event);
+    };
+    typeKey(Qt::Key_K,"k",Qt::ControlModifier);
+    UI_CHECK(query.isEmpty());
+    typeKey(Qt::Key_K,"k");
+    UI_CHECK(query == "k" && search->hasFocus() && debounce.isActive());
+    auto settleSearch = [&] {
+        QElapsedTimer timer;
+        timer.start();
+        while (debounce.isActive() && timer.elapsed() < 2000)
+            QApplication::processEvents(QEventLoop::AllEvents,10);
+        UI_CHECK(!debounce.isActive() && searches.waitForDone(8000));
+        QApplication::processEvents();
+    };
+    settleSearch();
+    UI_CHECK(search->hasFocus() && query == "k" && !list);
+    App photo;
+    photo.graphical = true;
+    photo.name = "Sketch";
+    photo.id = "sketch";
+    photo.summary = "Retouch pictures";
+    catalog.apps.append(photo);
+    catalog.prepareIndex();
+    render();
+    settleSearch();
+    UI_CHECK(search->hasFocus() && query == "k" && list && model && model->rowCount() == 1);
+    search->setText("editar fot");
+    settleSearch();
+    UI_CHECK(model && model->rowCount() == 1 && model->app(0).key() == photo.key());
+    typeKey(Qt::Key_Return,"\r");
+    settleSearch();
+    UI_CHECK(list && list->hasFocus() && list->currentIndex().row() == 0);
+    navigate(Filter::Discover);
+    catalog = loadedCatalog;
+    catalogLoaded = true;
+    render();
     search->setText("stale-query");
     debounce.stop();
     render();
     const auto firstSearch = searchSerial;
-    search->setText("kate");
-    debounce.stop();
-    render();
-    search->setFocus();
-    UI_CHECK(searchSerial > firstSearch && searches.waitForDone(8000));
-    QApplication::processEvents();
+    search->selectAll();
+    typeKey(Qt::Key_K,"k");
+    typeKey(Qt::Key_A,"a");
+    typeKey(Qt::Key_T,"t");
+    typeKey(Qt::Key_E,"e");
+    settleSearch();
+    UI_CHECK(searchSerial > firstSearch && search->hasFocus());
     UI_CHECK(query == "kate" && !container->findChildren<QLabel *>().isEmpty());
     UI_CHECK(capture("search"));
-    navigate(Filter::Brew);
+    search->setText("editar fot");
+    settleSearch();
+    UI_CHECK(search->hasFocus() && capture("semantic-search"));
+    search->setText("kate");
+    settleSearch();
+    navigate(Filter::Installed);
     back();
     UI_CHECK(query == "kate" && search->text() == query);
     historyButton("next",true);
@@ -731,14 +792,11 @@ void Window::verifyUi() {
         clear->click();
         UI_CHECK(query.isEmpty() && clear->isHidden());
     } else search->clear();
-    debounce.stop();
-    render();
+    UI_CHECK(!debounce.isActive() && scrollArea && !list);
     historyButton("next",false);
-    navigate(Filter::Debian);
-    UI_CHECK(capture("debian"));
-    navigate(Filter::Brew);
+    navigate(Filter::Discover);
     container->setFocus();
-    UI_CHECK(capture("brew"));
+    UI_CHECK(capture("sidebar"));
     verifySidebar();
     const auto searchTop = search->mapTo(this,QPoint()).y();
     navigate(Filter::Updates);

@@ -21,7 +21,7 @@ sha256sum -c SHA256SUMS && sudo apt install ./koi-store_0.18.0-1_amd64.deb
 
 Open **Koi Store** from the launcher or run `koi-store` as your regular user.
 
-APT installs Flatpak with Koi Store. To add Flathub for your account, open **Flatpak** and choose **Add Flathub…**. To install Homebrew without opening a terminal, choose **Homebrew → Install Homebrew…** and review any required Debian packages. Both sources are optional. See [Set up software sources](docs/user-guide.md#set-up-software-sources).
+APT installs Flatpak with Koi Store. To add Flathub for your account, open **Software Sources → Set Up Flatpak** and choose **Add Flathub…**. To install Homebrew without opening a terminal, choose **Software Sources → Set Up Homebrew → Install Homebrew…** and review any required Debian packages. Both sources are optional. See [Set up software sources](docs/user-guide.md#set-up-software-sources).
 
 ## Review changes before installing
 

@@ -4,6 +4,7 @@
 
 #### Added
 
+- Start searching by typing in Discover and rank applications by task.
 - Choose whether to load optional online content. Discover can show daily local picks offline.
 - Sort the catalog by name, rating, rating count or release date.
 - Review permissions, versions and package details before installing. Identify Debian security updates and retry failed operations from Activity.

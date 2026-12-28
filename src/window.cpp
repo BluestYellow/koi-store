@@ -5,6 +5,7 @@
 #include <QApplication>
 #include "chrome.h"
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -28,6 +29,7 @@ Window::Window(bool test, const QString &deb, const QString &appId)
     if (!deb.isEmpty() || !appId.isEmpty()) requests.append({deb,appId});
     if (integrated) setWindowFlag(Qt::FramelessWindowHint);
     searches.setMaxThreadCount(1);
+    catalogs.setMaxThreadCount(1);
     pool.setMaxThreadCount(2);
     previews.setMaxThreadCount(2);
     listingWorkers.setMaxThreadCount(4);
@@ -46,8 +48,8 @@ Window::Window(bool test, const QString &deb, const QString &appId)
     resize(1120,770);
     setAcceptDrops(true);
     debounce.setSingleShot(true);
-    debounce.setInterval(150);
-    connect(&debounce, &QTimer::timeout, this, &Window::render);
+    debounce.setInterval(60);
+    connect(&debounce, &QTimer::timeout, this, &Window::searchAsYouType);
     new QShortcut(QKeySequence("Ctrl+J"), this, [this] { activityDialog(); });
     new QShortcut(QKeySequence::Find, this, [this] { search->setFocus(); search->selectAll(); });
     new QShortcut(QKeySequence::Back, this, [this] { back(); });
@@ -72,8 +74,14 @@ Window::Window(bool test, const QString &deb, const QString &appId)
     }
     configureMonitor();
     updateTheme();
-    container->setFocus(Qt::OtherFocusReason);
+    search->setFocus(Qt::OtherFocusReason);
     reload();
+#ifdef STORE_UI_TESTS
+    if (smoke) {
+        uiPassed &= !loading && footer->isHidden() && search->isEnabled()
+            && container->findChild<QComboBox *>("categories");
+    }
+#endif
 }
 
 void Window::updateTheme() {
@@ -91,7 +99,7 @@ void Window::updateTheme() {
 }
 
 void Window::applyTheme(const QVariantMap &properties) {
-    const bool searching = search && search->hasFocus();
+    const bool searching = search && focusWidget() == search;
     if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
     theme = Design::appearance(darkPreview,smoke,properties);
     QPixmapCache::clear();

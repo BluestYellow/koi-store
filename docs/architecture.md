@@ -2,7 +2,7 @@
 
 ## Catalog
 
-The C++20 engine reads the three inventories concurrently off the GUI thread. The first nonempty inventory supports browsing before the full snapshot arrives. Package changes stay disabled during refresh. A bounded Qt thread pool also handles directory inspection and package commands. The window serializes writes and catalog refreshes. A generation counter discards directory results that belong to a previous selection.
+The C++20 engine reads the three inventories concurrently off the GUI thread. Discover accepts input on the first frame. Each provider adds its results to an indexed snapshot. New snapshots preserve open reviews and the active query. AppStream links wait for the full catalog. Package changes stay disabled during explicit refreshes. A bounded Qt thread pool also handles directory inspection and package commands. A single catalog worker serializes reads. An explicit refresh supersedes pending startup results. The window serializes writes. A generation counter discards directory results that belong to a previous selection.
 
 The catalog reads the APT cache in read-only mode through libapt-pkg. AppStream supplies localized names, summaries, and cached icons when present. Desktop entries use US English with the default value as a fallback. The engine matches launchers to package owners through dpkg-query. Multiple launchers may belong to one package. A package action affects that entire package.
 
@@ -39,7 +39,9 @@ Opening a package starts a read-only lookup. Available packages use a separate t
 
 ## Ranking and interface
 
-The main result lists place exact matches first, then prioritize graphical apps over non-graphical packages. Installed views sort by natural name. All Apps supports name, rating count and release date. The default catalog order uses these toolkit estimates.
+Discover builds a read-only search index with each snapshot. Names, identifiers, summaries, component IDs, keywords and categories are case-folded and stripped of combining marks. Graphical apps also receive a set of concepts from a small bilingual vocabulary. The last query term can match a vocabulary prefix of three or more characters. The worker requires every meaningful term to match, then ranks exact names and IDs, prefixes, substrings, metadata, summaries and related concepts in that order. Ties preserve catalog order. Component grouping keeps the preferred package and all alternatives. Tools and libraries retain literal matching. Search text stays local. Optional listing requests for visible apps still follow the online content preference.
+
+Installed views sort by natural name. All Apps supports name, rating count and release date. The default catalog order uses these toolkit estimates.
 
 1. Qt 6
 2. Qt 5
@@ -59,7 +61,7 @@ A background worker downloads the public [Open Desktop Ratings Service](https://
 
 The detail page calculates the average and five-star histogram from the aggregate counts. Read Reviews requests up to 20 written reviews from GNOME ODRS for the selected component using a new random identifier each time. The request includes a generic platform and locale. The response is displayed as text with the version and date if supplied. Reviews are read-only.
 
-Cutefish ListView renders the visible catalog rows. Qt supplies the accessible item model, keyboard selection, and scroll position. Both views use the same row height and pixel offset. Discover uses the same Cutefish row layout and images with a disclosure arrow for each app. Search waits 150 ms after editing and reuses catalog entries by index. A pixmap cache avoids decoding artwork for every repaint. The window follows the Cutefish appearance service over session D-Bus and uses the desktop's icon theme, Qt platform integration, and file chooser. Cutefish's librsvg reader handles icon masks and shadows when available. Missing artwork uses a themed MIME type icon for the package or executable.
+Cutefish ListView renders the visible catalog rows. Qt supplies the accessible item model, keyboard selection, and scroll position. Both views use the same row height and pixel offset. Discover uses the same Cutefish row layout and images with a disclosure arrow for each app. Search coalesces edits for 60 ms and reuses catalog entries by index. Discover keeps the current page visible until the worker returns results for the latest query. A pixmap cache avoids decoding artwork for every repaint. The window follows the Cutefish appearance service over session D-Bus and uses the desktop's icon theme, Qt platform integration, and file chooser. Cutefish's librsvg reader handles icon masks and shadows when available. Missing artwork uses a themed MIME type icon for the package or executable.
 
 ### Cutefish window controls
 

@@ -62,7 +62,19 @@ static void clearPageLayout(QLayout *layout) {
     }
 }
 
-void Window::render() {
+void Window::searchAsYouType() {
+    if (section != Filter::Discover || selected || query.trimmed().isEmpty()) return render();
+    // Leave the current page on screen until the next results are ready.
+    searches.clear();
+    async([data=catalog,text=query] { return data.search(Filter::Discover,text); },
+          [this,serial=searchSerial](QList<int> matches) {
+        if (serial == searchSerial) render(std::move(matches));
+    },&searches);
+}
+
+void Window::render(std::optional<QList<int>> matches) {
+    debounce.stop();
+    if (section == Filter::Flatpak && catalog.flatpaks) section = Filter::Discover;
     ++searchSerial;
     searches.clear();
     changeButton = nullptr;
@@ -75,7 +87,7 @@ void Window::render() {
         layout->removeWidget(list);
         list->hide();
     }
-    const bool showTabs = !selected && installedSection(section) && !catalog.apps.isEmpty();
+    const bool showTabs = !selected && installedSection(section);
     if (installedTabs) {
         layout->removeWidget(installedTabs);
         installedTabs->setVisible(showTabs);
@@ -167,16 +179,7 @@ void Window::render() {
         connect(refresh,&QPushButton::clicked,this,[this] { reload(true); });
         bar->addWidget(refresh);
     }
-    const bool setup = catalogLoaded && ((section == Filter::Brew &&
-                       (catalog.brew.isEmpty() || std::none_of(catalog.apps.cbegin(),catalog.apps.cend(),
-                        [](const App &app) { return app.source == Source::Brew; }))) ||
-                       (section == Filter::Flatpak && !catalog.flatpaks));
-    if (!selected && ((!catalogLoaded && catalog.apps.isEmpty()) || (catalog.apps.isEmpty() && !home && !setup))) {
-        auto empty = paragraph(loading || catalog.warnings.isEmpty() ? Koi::tr("Reading local catalogs…") : Koi::tr("No catalog is available. Refresh to retry."));
-        empty->setAlignment(Qt::AlignCenter);
-        layout->addWidget(empty,1);
-        return;
-    }
+    const bool setup = section == Filter::Brew || section == Filter::Flatpak;
     if (selected || home || setup) {
         auto area = new QScrollArea;
         area->setWidgetResizable(true);
@@ -248,6 +251,7 @@ void Window::render() {
         });
         filters->addWidget(sort);
     }
+    if (matches) return showResults(std::move(*matches));
     auto filter = [data=catalog,section=section,ratings=ratings,collection=collection,query=query,order=order] {
         const static Ratings empty;
         if (section != Filter::AllApps) return data.search(section,query);
@@ -269,8 +273,9 @@ void Window::render() {
 }
 
 void Window::showResults(QList<int> indices) {
-    const bool activate = std::exchange(focusResults,false);
-    if (!query.trimmed().isEmpty() && (section == Filter::Discover || section == Filter::Debian)) {
+    const bool activate = focusResults;
+    if (catalogLoaded || !indices.isEmpty()) focusResults = false;
+    if (!query.trimmed().isEmpty() && section == Filter::Discover) {
         auto [apps,tools] = catalog.groupResults(indices);
         if (!apps.isEmpty() && !tools.isEmpty()) {
             const auto &first = catalog.apps.at(indices.first());
@@ -292,9 +297,9 @@ void Window::showResults(QList<int> indices) {
         auto center = new QVBoxLayout(empty);
         center->addStretch();
         QString heading = Koi::tr("No matches"), info = Koi::tr("Try another name or search in Discover.");
-        if (section == Filter::Brew && query.trimmed().isEmpty()) {
-            heading = Koi::tr("No Homebrew formulae available");
-            info = Koi::tr("Koi found Homebrew but couldn’t load any formulae. Check your internet connection and refresh the catalog.");
+        if (!catalogLoaded) {
+            heading = query.trimmed().isEmpty() ? Koi::tr("Finding apps…") : Koi::tr("Searching…");
+            info.clear();
         } else if (section == Filter::Updates) {
             heading = checked ? Koi::tr("No updates available") : Koi::tr("Check for updates");
             info = checked ? Koi::tr("Your package managers reported no available updates.") :
@@ -392,7 +397,7 @@ void Window::discover(QVBoxLayout *body) {
         connect(choice,&QPushButton::clicked,this,[this,title] { navigate(Filter::AllApps,title); });
         featured->addWidget(choice,i/2,i%2);
     }
-    if (picks.local.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty() &&
+    if (catalogLoaded && picks.local.isEmpty() && picks.top.isEmpty() && picks.daily.isEmpty() &&
         picks.creative.isEmpty() && picks.work.isEmpty())
         body->addWidget(paragraph(Koi::tr("No apps to display yet. Check Software Sources or refresh the catalog.")));
     auto collection = [&](const QString &title, int votesNeeded, const QList<Store::RatedApp> &apps) {

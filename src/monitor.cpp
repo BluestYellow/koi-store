@@ -28,12 +28,13 @@ void Window::activateStore(const QString &file,const QString &component) {
 void Window::syncRequests() {
     if (!nextRequest) return;
     nextRequest->setText(Koi::tr("Next request (%1)").arg(requests.size()));
-    nextRequest->setEnabled(!loading);
+    const bool ready = !loading && (catalogLoaded || requests.isEmpty() || !requests.first().first.isEmpty());
+    nextRequest->setEnabled(ready);
     nextRequest->setVisible(!smoke && !requests.isEmpty());
     if (requests.isEmpty()) {
         requestTimer.stop();
         holdNextRequest = false;
-    } else if (!smoke && !loading && !holdNextRequest && !requestTimer.isActive()) {
+    } else if (!smoke && ready && !holdNextRequest && !requestTimer.isActive()) {
         requestTimer.start(0);
     }
 }
@@ -42,6 +43,7 @@ void Window::openNextRequest() {
     // A button click and a queued activation can arrive in the same event loop.
     requestTimer.stop();
     if (requests.isEmpty() || smoke) return;
+    if (!catalogLoaded && requests.first().first.isEmpty()) return;
     if (loading || QApplication::activeModalWidget()) {
         requestTimer.start(200);
         return;

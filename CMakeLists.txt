@@ -16,7 +16,7 @@ option(KOI_REQUIRE_NATIVE "Require Cutefish controls and the Wayland integration
 find_package(CutefishToolkit CONFIG QUIET)
 pkg_check_modules(DESKTOP REQUIRED IMPORTED_TARGET appstream>=1.0 apt-pkg packagekit-glib2>=1.3)
 
-add_library(store STATIC src/packagepolicy.cpp src/brewsetup.cpp src/catalog.cpp src/updates.cpp src/jobs.cpp src/sources.cpp src/files.cpp src/ratings.cpp src/flathub.cpp src/preview.cpp src/debian.cpp src/storage.cpp src/removal.cpp src/transactions.cpp)
+add_library(store STATIC src/packagepolicy.cpp src/brewsetup.cpp src/catalog.cpp src/search.cpp src/updates.cpp src/jobs.cpp src/sources.cpp src/files.cpp src/ratings.cpp src/flathub.cpp src/preview.cpp src/debian.cpp src/storage.cpp src/removal.cpp src/transactions.cpp)
 find_path(FLATPAK_INCLUDE_DIR flatpak.h PATH_SUFFIXES flatpak REQUIRED)
 find_library(FLATPAK_LIBRARY flatpak REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS packaging/org.koi.Store.Monitor.desktop)

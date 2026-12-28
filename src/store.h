@@ -47,6 +47,8 @@ struct App {
     bool managed() const { return source != Source::Desktop; }
 };
 
+struct SearchIndex;
+
 struct Catalog {
     QList<App> apps;
     void prepareIndex();
@@ -71,6 +73,11 @@ struct Catalog {
     QPair<QList<int>,QList<int>> groupResults(const QList<int> &results) const;
     QList<int> search(Filter filter, QString query) const;
     int find(const QString &key) const;
+private:
+    std::shared_ptr<const SearchIndex> searchIndex;
+    void indexSearch();
+    QList<int> discoverMatches(const QString &query) const;
+    QList<int> groupComponents(const QList<int> &matches) const;
 };
 
 enum class Cleanup { None, Skipped, Trashed };
@@ -118,8 +125,8 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
 void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable);
 using CatalogReady = std::function<void(Catalog)>;
 using Reader = std::function<void(Catalog &)>;
-Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady first = {});
-Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false, CatalogReady first = {});
+Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady progress = {});
+Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false, CatalogReady progress = {});
 void sortCatalog(Catalog &catalog);
 Deb inspectDeb(const QString &path);
 Result refreshApt();

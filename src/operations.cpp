@@ -16,34 +16,41 @@ using namespace Store;
 
 void Window::reload(bool refresh, bool updates, QString completion, bool automatic) {
     if (loading) return;
+    const bool startup = catalogSerial == 0;
+    const int serial = ++catalogSerial;
     if (refresh) Design::listings().clear();
     if (refresh && !selected && section == Filter::Discover && query.trimmed().isEmpty())
         requestRatings(true);
     if (!completion.isEmpty()) busy(completion + Koi::tr(" Refreshing catalog…"));
-    else busy(updates ? Koi::tr("Checking installed software for updates…") : Koi::tr("Reading app catalogs…"));
+    else if (!startup) busy(updates ? Koi::tr("Checking installed software for updates…") : Koi::tr("Refreshing catalog…"));
     const QString checking = !automatic && updates && selected ? selected->key() : QString();
     const auto scope = !automatic && updates && selected ? std::optional(selected->source) : std::nullopt;
-    CatalogReady first;
-    if (!catalogLoaded && !smoke) first = [this](Catalog partial) {
-        QMetaObject::invokeMethod(this,[this,partial=std::move(partial)]() mutable {
-            if (catalogLoaded || !loading) return;
+    CatalogReady progress;
+    if (startup && !smoke) progress = [this,serial](Catalog partial) {
+        QMetaObject::invokeMethod(this,[this,serial,partial=std::move(partial)]() mutable {
+            if (serial != catalogSerial || catalogLoaded) return;
+            if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
+            if (resultView) static_cast<Design::Model *>(resultView->model())->reset(nullptr,{});
             catalog = std::move(partial);
             catalog.preferredChannel = QSettings().value("preferredChannel").toString();
             render();
         },Qt::QueuedConnection);
     };
-    async([refresh,updates,scope,automatic,mode=autoMode,first] {
-        auto data = Store::load(refresh,updates,scope,automatic,first);
+    async([refresh,updates,scope,automatic,mode=autoMode,progress] {
+        auto data = Store::load(refresh,updates,scope,automatic,progress);
         if (automatic && mode == 2 && data.checkedSource(Source::Flatpak)) checkAutomaticAccess(data);
         return data;
-    },[this,updates,completion,checking,scope,automatic](Store::Catalog data) {
-        busy({});
+    },[this,updates,completion,checking,scope,automatic,serial,startup](Store::Catalog data) {
+        if (serial != catalogSerial) return;
+        if (!startup) busy({});
         if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
         if (resultView) static_cast<Design::Model *>(resultView->model())->reset(nullptr,{});
         const bool recheckBrew = catalogLoaded && section == Filter::Brew && catalog.brew.isEmpty();
         catalogLoaded = true;
-        data.retainUpdates(catalog,updates,scope,completedUpdates);
-        completedUpdates.clear();
+        if (!startup) {
+            data.retainUpdates(catalog,updates,scope,completedUpdates);
+            completedUpdates.clear();
+        }
         catalog = std::move(data);
         if (!smoke) catalog.preferredChannel = QSettings().value("preferredChannel").toString();
         if (updates && !scope) {
@@ -54,13 +61,16 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
             }
         } else if (!catalog.warnings.isEmpty() || scope) checked = false;
         restartNeeded |= QFileInfo::exists("/run/reboot-required");
+        syncRequests();
         const int idx = selected ? catalog.find(selected->key()) : -1;
-        if (idx >= 0) showApp(catalog.apps.at(idx),{},false);
+        // Startup only adds providers. Keep an open review and its exact transaction intact.
+        if (startup) render();
+        else if (idx >= 0) showApp(catalog.apps.at(idx),{},false);
         else {
             clearSelection();
             render();
         }
-        if (!catalog.warnings.isEmpty()) catalogWarning(completion,updates);
+        if (!loading && !catalog.warnings.isEmpty()) catalogWarning(completion,updates);
         else if (!completion.isEmpty()) notice(completion);
         else if (selected && selected->key() == checking)
             notice((selected->next.isEmpty() ? Koi::tr("No update found for %1.") : Koi::tr("An update is available for %1.")).arg(selected->name));
@@ -72,7 +82,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         if (smoke) { QTimer::singleShot(120,this,&Window::verifyUi); return; }
 #endif
         if (automatic && requests.isEmpty()) finishScheduledCheck();
-    });
+    },&catalogs);
 }
 
 void Window::change(App app, Action action, Store::Deb deb) {

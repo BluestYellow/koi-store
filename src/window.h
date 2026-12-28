@@ -24,9 +24,10 @@ class Window final : public QMainWindow {
     Q_OBJECT
 public:
     Window(bool smoke, const QString &localDeb, const QString &appId);
-    ~Window() override { Design::listings().iconWorkers.waitForDone(); searches.clear(); searches.waitForDone(); listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
+    ~Window() override { Design::listings().iconWorkers.waitForDone(); searches.clear(); searches.waitForDone(); catalogs.waitForDone(); listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
     void activateStore(const QString &file,const QString &component);
 protected:
+    void keyPressEvent(QKeyEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
@@ -71,11 +72,13 @@ private:
     Store::Order order = Store::Order::Default;
     int searchGroup = -1;
     QPointer<QAbstractScrollArea> scrollArea;
-    void render();
+    void render(std::optional<QList<int>> matches = {});
+    void searchAsYouType();
     void showResults(QList<int> indices);
     int searchSerial = 0, themeSerial = 0;
     bool focusResults = false;
-    QThreadPool searches;
+    QThreadPool searches, catalogs;
+    int catalogSerial = 0;
     void applyTheme(const QVariantMap &properties);
     void discover(QVBoxLayout *body);
     void requestRatings(bool refresh);
