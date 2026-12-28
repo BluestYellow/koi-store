@@ -64,7 +64,7 @@ static void clearPageLayout(QLayout *layout) {
 
 void Window::searchAsYouType() {
     if (section != Filter::Discover || selected || query.trimmed().isEmpty()) return render();
-    // Leave the current page on screen until the next results are ready.
+    // Keep the previous page inert until the current search finishes.
     searches.clear();
     async([data=catalog,text=query] { return data.search(Filter::Discover,text); },
           [this,serial=searchSerial](QList<int> matches) {
@@ -74,6 +74,7 @@ void Window::searchAsYouType() {
 
 void Window::render(std::optional<QList<int>> matches) {
     debounce.stop();
+    container->setEnabled(true);
     if (section == Filter::Flatpak && catalog.flatpaks) section = Filter::Discover;
     ++searchSerial;
     searches.clear();
@@ -284,6 +285,7 @@ void Window::showResults(QList<int> indices) {
             const int group = searchGroup < 0 ? int(exactTool) : searchGroup;
             auto tabs = Controls::tabs({Koi::tr("Apps (%1)").arg(apps.size()),
                                         Koi::tr("Tools and libraries (%1)").arg(tools.size())},[this](int i) {
+                resultKey.clear();
                 searchGroup = i;
                 scrollPosition = 0;
                 render();
@@ -320,6 +322,9 @@ void Window::showResults(QList<int> indices) {
     if (!resultView) {
         resultView = new QListView(container);
         resultView->setModel(new Design::Model(resultView));
+        connect(resultView->selectionModel(),&QItemSelectionModel::currentChanged,this,[this](const QModelIndex &index) {
+            if (index.isValid() && model && list && list->isEnabled()) resultKey = model->app(index.row()).key();
+        });
         Controls::useList(resultView);
         Controls::useScrollBar(resultView);
         resultView->setUniformItemSizes(true);
@@ -327,10 +332,10 @@ void Window::showResults(QList<int> indices) {
         resultView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         resultView->setMouseTracking(true);
         connect(resultView,&QListView::clicked,this,[this](QModelIndex i) {
-            if (model && i.isValid() && i.model() == model) showApp(model->app(i.row()));
+            if (list && list->isEnabled() && model && i.isValid() && i.model() == model && i.row() < model->rowCount()) showApp(model->app(i.row()));
         });
         new QShortcut(QKeySequence(Qt::Key_Return),resultView,[this] {
-            if (list && list->currentIndex().isValid()) showApp(model->app(list->currentIndex().row()));
+            if (list && list->isEnabled() && list->currentIndex().isValid()) showApp(model->app(list->currentIndex().row()));
         },Qt::WidgetShortcut);
         auto scroll = resultView->verticalScrollBar();
         connect(scroll,&QScrollBar::valueChanged,&listingDelay,qOverload<>(&QTimer::start));
@@ -339,11 +344,14 @@ void Window::showResults(QList<int> indices) {
     list = resultView;
     model = static_cast<Design::Model *>(list->model());
     list->setAccessibleName(titleFor(section));
+    const int restored = resultKey.isEmpty() ? -1 : indices.indexOf(catalog.find(resultKey));
     model->reset(&catalog,std::move(indices));
     layout->addWidget(list,1);
     list->show();
     if (restoreListFocus || activate) list->setFocus();
-    if (activate) list->setCurrentIndex(model->index(0));
+    if (restored >= 0) list->setCurrentIndex(model->index(restored));
+    else if (activate) list->setCurrentIndex(model->index(0));
+    else if (catalogLoaded) resultKey.clear();
     listingDelay.start();
     restoreScroll(list);
 }

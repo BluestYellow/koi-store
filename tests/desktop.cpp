@@ -671,6 +671,8 @@ void Window::verifyUi() {
         }
         if (list) {
             UI_CHECK(list->verticalScrollBar()->value() == position);
+            const auto row = list->currentIndex();
+            UI_CHECK(row.isValid() && model->app(row.row()).key() == app.key());
             const auto image = list->grab().toImage();
             UI_CHECK(image.pixelColor(image.width()/2,0) != theme.accent);
         }
@@ -795,12 +797,25 @@ void Window::verifyUi() {
     render();
     settleSearch();
     UI_CHECK(search->hasFocus() && query == "k" && list && model && model->rowCount() == 1);
+    search->setText("unrelated");
+    UI_CHECK(list && !list->isEnabled() && search->isEnabled());
+    if (list && model) list->clicked(model->index(0));
+    UI_CHECK(!selected);
     search->setText("editar fot");
     settleSearch();
     UI_CHECK(model && model->rowCount() == 1 && model->app(0).key() == photo.key());
+    UI_CHECK(list && list->isEnabled());
     typeKey(Qt::Key_Return,"\r");
     settleSearch();
     UI_CHECK(list && list->hasFocus() && list->currentIndex().row() == 0);
+    App earlier = photo;
+    earlier.id = earlier.name = "Earlier";
+    catalog.apps.append(earlier);
+    catalog.prepareIndex();
+    render(QList<int>{1,0});
+    UI_CHECK(list && list->currentIndex().row() == 1 && model->app(1).key() == photo.key());
+    render(QList<int>{1});
+    UI_CHECK(list && (!list->currentIndex().isValid() || list->currentIndex().row() == 0));
     navigate(Filter::Discover);
     catalog = loadedCatalog;
     catalogLoaded = true;

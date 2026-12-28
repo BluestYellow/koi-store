@@ -58,6 +58,7 @@ void Window::build() {
         clearSelection();
         ++searchSerial;
         focusResults = false;
+        resultKey.clear();
         query = text;
         searchGroup = -1;
         scrollPosition = 0;
@@ -65,7 +66,10 @@ void Window::build() {
         if (section == Filter::Discover && query.trimmed().isEmpty()) {
             debounce.stop();
             render();
-        } else debounce.start();
+        } else {
+            container->setEnabled(false);
+            debounce.start();
+        }
     });
     connect(search,&QLineEdit::returnPressed,this,[this] {
         debounce.stop();
@@ -152,7 +156,7 @@ void Window::mousePressEvent(QMouseEvent *event) {
 
 Window::Page Window::currentPage() const {
     return {section,query,selected ? selected->key() : QString(),collection,
-            scrollArea ? scrollArea->verticalScrollBar()->value() : scrollPosition,reviewed,order,searchGroup};
+            scrollArea ? scrollArea->verticalScrollBar()->value() : scrollPosition,reviewed,order,searchGroup,resultKey};
 }
 
 void Window::rememberPage() {
@@ -168,6 +172,7 @@ void Window::navigate(Filter next, const QString &topic) {
     debounce.stop();
     if (selected || next != section || !query.isEmpty() || collection != topic) rememberPage();
     focusResults = false;
+    resultKey.clear();
     collection = topic;
     searchGroup = -1;
     order = Store::Order::Default;
@@ -185,6 +190,7 @@ void Window::travel(QList<Page> &from, QList<Page> &to) {
     debounce.stop();
     to.append(currentPage());
     const auto page = from.takeLast();
+    resultKey = page.resultKey;
     section = page.section;
     focusResults = false;
     collection = page.collection;
@@ -202,6 +208,7 @@ void Window::travel(QList<Page> &from, QList<Page> &to) {
         notice(Koi::tr("This package is no longer in the catalog."));
     }
     clearSelection();
+    focusResults = !resultKey.isEmpty();
     render();
     if (list) list->setFocus();
 }

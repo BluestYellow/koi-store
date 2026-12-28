@@ -40,6 +40,7 @@ void Window::showApp(App app, Store::Deb local, bool remember) {
     }
     debounce.stop();
     clearSelection();
+    resultKey.clear();
     selected = app;
     paths.clear();
     reviewed = std::move(local);

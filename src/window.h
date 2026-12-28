@@ -60,6 +60,7 @@ private:
         Store::Deb local;
         Store::Order order;
         int searchGroup;
+        QString resultKey;
     };
     Page currentPage() const;
     void rememberPage();
@@ -195,6 +196,7 @@ private:
     QProgressBar *progress = nullptr;
     QPushButton *retryCatalog = nullptr, *showDetails = nullptr, *dismiss = nullptr, *stopButton = nullptr;
     QListView *list = nullptr, *resultView = nullptr;
+    QString resultKey;
     bool restoreListFocus = false;
     Design::Model *model = nullptr;
     QList<QPair<Filter,QPushButton *>> navigation;
