@@ -232,6 +232,8 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     auto buttons = row(body,8);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     auto confirm = button(verb,removal || cache ? "remove" : "action");
+    if (installing && app.source == Source::Flatpak && !app.isRuntime && preview.permissions.isEmpty())
+        requireAccessConsent(layout,confirm);
     if (cleanup) QObject::connect(cleanup,&QCheckBox::toggled,confirm,[confirm](bool enabled) {
         confirm->setText(enabled ? Koi::tr("Remove and Clean Up") : Koi::tr("Remove"));
     });
@@ -268,9 +270,17 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     };
     fit(false);
     if (toggle) QObject::connect(toggle,&QPushButton::toggled,&dialog,fit);
-    if (dialog.exec() != QDialog::Accepted) return Decision::Cancel;
+    if (dialog.exec() != QDialog::Accepted || !confirm->isEnabled()) return Decision::Cancel;
     return cleanup && cleanup->isChecked() ? Decision::ConfirmWithData : Decision::Confirm;
 }
+}
+
+void requireAccessConsent(QVBoxLayout *layout, QPushButton *confirm) {
+    auto consent = Controls::checkBox(Koi::tr("Install with unknown permissions"));
+    consent->setObjectName("unknownPermissions");
+    layout->addWidget(consent);
+    confirm->setEnabled(false);
+    QObject::connect(consent,&QCheckBox::toggled,confirm,&QPushButton::setEnabled);
 }
 
 QWidget *technicalDetails(const Store::PackageReview &review, const Store::Preview &p) {

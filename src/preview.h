@@ -73,7 +73,14 @@ Fields controlFields(const QString &control);
 Preview debianPreview(const Fields &fields);
 bool applyFlathub(Preview &p, const QString &id, const QByteArray &json);
 void readPermissions(Preview &p, const QString &id, const QString &metadata);
-QString permissionDiff(const QString &id, const QString &installed, const QString &candidate);
+struct PermissionComparison {
+    QString text;
+    bool verified = false, changed = false;
+};
+PermissionComparison comparePermissions(const QString &id, const QString &installed, const QString &candidate);
+inline QString permissionDiff(const QString &id, const QString &installed, const QString &candidate) {
+    return comparePermissions(id,installed,candidate).text;
+}
 Preview preview(const App &app, const QString &brew, bool offline = false);
 bool onlineExtras();
 void setOnlineExtras(bool enabled);

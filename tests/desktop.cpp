@@ -198,6 +198,19 @@ void Window::verifyInstall(const QString &name, bool local) {
         } else cancel->click();
     });
     UI_CHECK(!installDialog(this,sample,info));
+    if (!local) {
+        QTimer::singleShot(0,this,[&] {
+            auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!modal) { UI_CHECK(false); return; }
+            auto consent = modal->findChild<QCheckBox *>("unknownPermissions");
+            auto apply = modal->findChild<QPushButton *>("action");
+            UI_CHECK(consent && apply && !apply->isEnabled());
+            if (consent) consent->click();
+            UI_CHECK(apply && apply->isEnabled());
+            modal->reject();
+        });
+        UI_CHECK(!installDialog(this,sample,{}));
+    }
     busy("Installing " + sample.name,true,&sample);
     int idleActions = 0;
     for (auto button : centralWidget()->findChildren<QPushButton *>()) {
@@ -374,7 +387,18 @@ void Window::verifyBatch(const QString &name) {
     two.arch = "x86_64";
     two.ref = two.id + "/x86_64/stable";
     two.revision = QString(64,'a');
-    two.accessChanges = "Added access to your home folder.";
+    QTimer::singleShot(0,this,[&] {
+        auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!modal) { UI_CHECK(false); return; }
+        const auto choices = modal->findChildren<QCheckBox *>("updateChoice");
+        UI_CHECK(choices.size() == 2 && !choices.last()->isEnabled() && !choices.last()->isChecked());
+        auto apply = modal->findChild<QPushButton *>("action");
+        UI_CHECK(apply && apply->text() == "Update Selected");
+        modal->accept();
+    });
+    const auto safe = reviewUpdates({one,two});
+    UI_CHECK(safe.size() == 1 && safe.first().id == one.id);
+    two.accessChanges = {"Added access to your home folder.",true,true};
     QTimer::singleShot(0,this,[&] {
         auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (!modal) { UI_CHECK(false); return; }
@@ -383,11 +407,15 @@ void Window::verifyBatch(const QString &name) {
         auto apply = modal->findChild<QPushButton *>("action");
         if (choices.size() != 2 || !toggle || !apply) { UI_CHECK(false); modal->reject(); return; }
         auto warning = modal->findChild<QLabel *>("accessChanges");
-        UI_CHECK(warning && warning->isVisible() && warning->text() == two.accessChanges);
-        UI_CHECK(apply->text() == "Update All" && choices.last()->accessibleDescription().contains("flathub"));
+        UI_CHECK(warning && warning->isVisible() && warning->text() == two.accessChanges.text);
+        UI_CHECK(!choices.last()->isChecked() && choices.last()->isEnabled());
+        UI_CHECK(apply->text() == "Update Selected" && choices.last()->accessibleDescription().contains("flathub"));
         toggle->click();
         UI_CHECK(!apply->isEnabled() && !choices.first()->isChecked() && !choices.last()->isChecked());
         toggle->click();
+        UI_CHECK(!choices.last()->isChecked());
+        choices.last()->click();
+        UI_CHECK(apply->text() == "Update All");
         choices.first()->click();
         UI_CHECK(apply->isEnabled() && apply->text() == "Update Selected");
         if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/" + name + ".png"));

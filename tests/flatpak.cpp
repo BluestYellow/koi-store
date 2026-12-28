@@ -314,7 +314,7 @@ int main(int argc, char **argv) {
         auto manual = fixture(true,true);
         require(!manual.next.isEmpty(),"The revision with new access needs manual review");
         reviewFlatpakAccess(manual);
-        require(manual.accessChanges.contains("home"),"Missing manual access change");
+        require(manual.accessChanges.verified && manual.accessChanges.changed && manual.accessChanges.text.contains("home"),"Missing manual access change");
         change(manual,Action::Update);
         auto updated = fixture(true,true);
         require(updated.next.isEmpty(),"The update is still pending");

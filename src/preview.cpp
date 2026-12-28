@@ -310,6 +310,7 @@ bool applyFlathub(Preview &p, const QString &id, const QByteArray &json) {
 }
 
 void readPermissions(Preview &p, const QString &id, const QString &metadata) {
+    if (metadata.contains(QChar::Null) || metadata.contains(QChar::ReplacementCharacter)) return;
     g_autoptr(GKeyFile) config = g_key_file_new();
     if (!g_key_file_load_from_data(config, metadata.toUtf8(), -1, G_KEY_FILE_NONE, nullptr)) return;
     g_autofree char *name = g_key_file_get_string(config,"Application","name",nullptr);
@@ -522,34 +523,44 @@ QString Preview::accessLevel() const {
     return Koi::tr("Sandboxed application");
 }
 
-QString permissionDiff(const QString &id, const QString &installed, const QString &candidate) {
-    auto grants = [&](const QString &text) -> std::optional<QSet<QString>> {
+PermissionComparison comparePermissions(const QString &id, const QString &installed, const QString &candidate) {
+    auto grants = [&](const QString &text) -> std::optional<QMap<QString,QString>> {
         g_autoptr(GKeyFile) metadata = g_key_file_new();
+        if (id.isEmpty() || text.contains(QChar::Null) || text.contains(QChar::ReplacementCharacter)) return {};
         if (!g_key_file_load_from_data(metadata,text.toUtf8(),-1,G_KEY_FILE_NONE,nullptr)) return {};
         g_autofree auto name = g_key_file_get_string(metadata,"Application","name",nullptr);
         if (QString::fromUtf8(name) != id) return {};
-        QSet<QString> result;
+        QMap<QString,QString> result;
         for (const auto group : {"Context","Session Bus Policy","System Bus Policy","USB Devices","Environment"}) {
             g_auto(GStrv) keys = g_key_file_get_keys(metadata,group,nullptr,nullptr);
             for (int i = 0; keys && keys[i]; ++i) {
                 g_autofree auto raw = g_key_file_get_value(metadata,group,keys[i],nullptr);
                 if (QString::fromLatin1(group) == "Environment") {
-                    result.insert("Environment variable · " + QString::fromUtf8(keys[i]));
+                    result.insert(Koi::tr("Environment variable · %1").arg(QString::fromUtf8(keys[i])),QString::fromUtf8(raw));
                     continue;
                 }
                 for (auto value : QString::fromUtf8(raw).split(';',Qt::SkipEmptyParts))
-                    result.insert(QString::fromLatin1(group) + " · " + QString::fromUtf8(keys[i]) + " · " + value);
+                    result.insert(QString::fromLatin1(group) + " · " + QString::fromUtf8(keys[i]) + " · " + value,{});
             }
         }
         return result;
     };
     auto before = grants(installed), after = grants(candidate);
-    if (!before || !after) return Koi::tr("Permission comparison unavailable.");
+    if (!before || !after) return {Koi::tr("Permission comparison unavailable.")};
     QStringList changes;
-    for (const auto &value : *after - *before) changes << "Added  ·  " + value;
-    for (const auto &value : *before - *after) changes << "Removed  ·  " + value;
+    for (auto it = after->cbegin(); it != after->cend(); ++it) {
+        if (!before->contains(it.key())) {
+            changes << (it.key() == "Context · filesystems · home" ? Koi::tr("Added access to your home folder.")
+                : Koi::tr("Added  ·  %1").arg(it.key()));
+        } else if (before->value(it.key()) != it.value()) {
+            changes << Koi::tr("Changed  ·  %1").arg(it.key());
+        }
+    }
+    for (const auto &key : before->keys())
+        if (!after->contains(key)) changes << Koi::tr("Removed  ·  %1").arg(key);
     changes.sort();
-    return changes.isEmpty() ? Koi::tr("No changes to the reviewed permissions.") : changes.join("\n");
+    return {changes.isEmpty() ? Koi::tr("No changes to the reviewed permissions.") : changes.join("\n"),
+            true, !changes.isEmpty()};
 }
 
 Preview preview(const App &app, const QString &brew, bool offline) {
@@ -597,7 +608,9 @@ Preview preview(const App &app, const QString &brew, bool offline) {
             if (access.ok) p.effectiveAccess = access.text.trimmed();
             if (!app.next.isEmpty()) {
                 auto candidate = run("flatpak",remote,6000);
-                p.permissionChanges = permissionDiff(app.id,p.permissions,candidate.ok ? candidate.text : QString());
+                const auto changes = comparePermissions(app.id,p.permissions,candidate.ok ? candidate.text : QString());
+                p.permissionChanges = changes.text;
+                if (!changes.verified && p.plan.blocked.isEmpty()) p.plan.blocked = changes.text;
             }
         } else {
             auto result = run("flatpak",remote,6000);

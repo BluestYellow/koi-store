@@ -258,6 +258,9 @@ static void verifyPreviews() {
     const auto delta = permissionDiff("org.example.App",metadata,
         "[Application]\nname=org.example.App\n[Context]\nsockets=pulseaudio;\n");
     CHECK(delta.contains("Added") && delta.contains("pulseaudio") && delta.contains("Removed"));
+    const auto changed = comparePermissions("org.example.App",
+        QString(metadata) + "[Environment]\nTOKEN=old\n",QString(metadata) + "[Environment]\nTOKEN=secret\n");
+    CHECK(changed.verified && changed.changed && changed.text.contains("TOKEN") && !changed.text.contains("secret"));
     CHECK(permissionDiff("bad",metadata,metadata).contains("unavailable"));
     CHECK(permissionDiff("org.example.App",metadata,metadata).startsWith("No changes"));
     readPermissions(project,"different",metadata);
@@ -817,10 +820,37 @@ esac;;)brew"
     addFlatpaks(missing,false,false);
     CHECK(missing.flatpakState == FlatpakState::Missing && missing.warnings.size() == 1);
     put(home + "/flatpak","#!/bin/sh\nexit 1\n");
-    CHECK(QFile::setPermissions(home + "/flatpak",QFile::ReadOwner | QFile::ExeOwner));
+    CHECK(QFile::setPermissions(home + "/flatpak",QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
     Catalog broken;
     addFlatpaks(broken,false,false);
     CHECK(broken.flatpakState == FlatpakState::Unavailable);
+    App candidate;
+    candidate.id = "org.example.Player";
+    candidate.name = "Player";
+    candidate.source = Source::Flatpak;
+    candidate.arch = "x86_64";
+    candidate.ref = candidate.id + "/x86_64/stable";
+    candidate.flathub = candidate.installed = candidate.graphical = true;
+    candidate.next = "2";
+    candidate.origin = "flathub";
+    candidate.scope = "user";
+    put(home + "/flatpak",R"sh(#!/bin/sh
+case "$*" in
+  *--show-commit*) printf '%064d\n' 0 ;;
+  *--show-metadata*) printf '%s\n' "$KOI_TEST_MANIFEST" ;;
+  *) exit 1 ;;
+esac
+)sh");
+    for (auto data : {"invalid", "[Application]\nname=org.example.Wrong", "[Application]\nname=org.example.Player"}) {
+        qputenv("KOI_TEST_MANIFEST",data);
+        Catalog check;
+        check.apps << candidate;
+        checkAutomaticAccess(check);
+        const bool valid = QByteArray(data).endsWith("Player");
+        CHECK(check.apps.first().unchangedAccess == valid);
+        CHECK(check.apps.first().revision.size() == (valid ? 64 : 0));
+    }
+    qunsetenv("KOI_TEST_MANIFEST");
     CHECK(qputenv("PATH",pathBefore));
     Catalog catalog;
     addBrew(catalog, true, fake);

@@ -82,7 +82,7 @@ void reviewFlatpakAccess(App &app) {
     }
     app.unchangedAccess = false;
     app.revision.clear();
-    app.accessChanges = "Permission comparison unavailable.";
+    app.accessChanges = {Koi::tr("Permission comparison unavailable.")};
     if (!validId(app.origin) || flatpakArgs(app,Action::Update).isEmpty()) return;
     const auto scope = "--" + app.scope;
     const auto installed = run("flatpak",{"info",scope,"--show-metadata",app.flatpakRef()},3000);
@@ -92,8 +92,9 @@ void reviewFlatpakAccess(App &app) {
     const auto next = run("flatpak",{"remote-info",scope,"--commit="+revision,"--show-metadata",
         app.origin,app.flatpakRef()},8000);
     if (!installed.ok || !next.ok || installed.text.isEmpty()) return;
-    app.accessChanges = permissionDiff(app.id,installed.text,next.text);
-    app.unchangedAccess = installed.text == next.text;
+    const auto comparison = comparePermissions(app.id,installed.text,next.text);
+    app.accessChanges = comparison;
+    app.unchangedAccess = comparison.verified && installed.text == next.text;
 }
 
 void checkAutomaticAccess(Catalog &catalog) {

@@ -33,7 +33,8 @@ struct App {
     InstallPlan approvedPlan;
     QString archiveDigest;
     bool matchesArchive() const;
-    QString revision, accessChanges, catalogCommit;
+    QString revision, catalogCommit;
+    PermissionComparison accessChanges;
     QString reviewedCommit(bool offline = false) const;
     QString updateId() const;
     QString flatpakRef() const;

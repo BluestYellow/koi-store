@@ -386,11 +386,13 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     cancel->setDefault(true);
     cancel->setFocus();
     auto apply = button(repo ? Koi::tr("Add Source") : Koi::tr("Install"),"action");
+    if (file.ref.startsWith("app/") && file.preview.permissions.isEmpty())
+        requireAccessConsent(body,apply);
     buttons->addWidget(cancel,1);
     buttons->addWidget(apply,1);
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     connect(apply,&QPushButton::clicked,&dialog,&QDialog::accept);
-    if (dialog.exec() != QDialog::Accepted || loading) return;
+    if (dialog.exec() != QDialog::Accepted || !apply->isEnabled() || loading) return;
     if (repo) file.name = name->text().trimmed();
     const QString target = scope->currentIndex() ? "system" : "user";
     if (flatpakFileArgs(file,target).isEmpty()) { notice(Koi::tr("Invalid source name or installation.")); return; }
