@@ -62,6 +62,21 @@ void verifyRemoval(const App &app) {
     require(QDir().mkpath(folder + "/data") && QDir().mkpath(sibling),"Private test folders");
     writeFile(saved,"my saved file");
     writeFile(other,"unrelated");
+    const auto temp = folder + "/cache";
+    require(QDir().mkpath(temp+"/nested") && QDir().mkpath(folder+"/tmp"),"Create private cache");
+    writeFile(temp+"/nested/blob","old");
+    writeFile(folder+"/tmp/.hidden","temp");
+    const auto approved = folders(app);
+    writeFile(temp+"/nested/blob","changed");
+    require(!clearCache(app,approved).ok,"Cache changed after review");
+    require(QFile::link(saved,temp+"/link") && cacheFingerprint(app,temp).isEmpty() &&
+            QFile::remove(temp+"/link"),"Unsafe cache link");
+    require(!::link(QFile::encodeName(saved),QFile::encodeName(temp+"/hard")) &&
+            cacheFingerprint(app,temp).isEmpty() && QFile::remove(temp+"/hard"),"Shared file");
+    require(clearCache(app,folders(app)).ok && !QFile::exists(temp+"/nested") &&
+            !QFile::exists(folder+"/tmp/.hidden") && QFile::exists(saved),"Clear verified cache only");
+    require(QFile::rename(temp,temp+".old") && QFile::link(folder+"/data",temp) &&
+            cacheFingerprint(app,temp).isEmpty() && QFile::remove(temp),"Reject replaced cache root");
     const auto cache = folder + "/.ld.so";
     const auto active = cache + "/active";
     const auto first = QString(64,'a');
@@ -308,6 +323,7 @@ int main(int argc, char **argv) {
         require(!dirs.isEmpty() && dirs.first().path.startsWith(root + "/"),"Expected an isolated installation path");
         command({"build-export",repo,app,"beta"});
         command({"install","--user","--noninteractive","--assumeyes","fixture","app/"+updated.id+"/"+arch+"/beta"});
+        require(cacheFingerprint(updated,root+"/HOME/.var/app/"+updated.id+"/cache").isEmpty(),"Shared branch cache");
         require(reviewRemoval(updated).reason.contains("Another installation"),"Did not detect a second branch");
         command({"uninstall","--user","--noninteractive","--assumeyes","app/"+updated.id+"/"+arch+"/beta"});
         verifyRemoval(updated);

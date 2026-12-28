@@ -9,75 +9,11 @@
 
 namespace Store {
 namespace {
-constexpr int directoryFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
-
-// Resolve every component relative to an open directory. Never follow a link,
-// including one substituted between the preview and the cleanup.
-int openOwned(const QString &path) {
-    const auto home = QDir::homePath();
-    if (!path.startsWith(home + "/") || path != QDir::cleanPath(path)) return -1;
-    int fd = open(QFile::encodeName(home), directoryFlags);
-    if (fd < 0) return -1;
-    for (const auto &part : path.mid(home.size() + 1).split('/')) {
-        int next = openat(fd, QFile::encodeName(part), directoryFlags);
-        close(fd);
-        if (next < 0) return -1;
-        struct stat s{};
-        if (fstat(next, &s) || s.st_uid != geteuid()) {
-            close(next);
-            return -1;
-        }
-        fd = next;
-    }
-    return fd;
-}
-
-bool emptyDirectory(int fd, int depth = 0) {
-    struct stat parent{};
-    if (depth > 64 || fstat(fd, &parent) || parent.st_uid != geteuid()) {
-        close(fd);
-        return false;
-    }
-    DIR *dir = fdopendir(fd);
-    if (!dir) {
-        close(fd);
-        return false;
-    }
-    bool ok = true;
-    while (true) {
-        errno = 0;
-        const dirent *entry = readdir(dir);
-        if (!entry) {
-            if (errno) ok = false;
-            break;
-        }
-        const char *name = entry->d_name;
-        if (!qstrcmp(name, ".") || !qstrcmp(name, "..")) continue;
-        struct stat s{};
-        if (fstatat(fd, name, &s, AT_SYMLINK_NOFOLLOW) || s.st_uid != geteuid() ||
-            s.st_dev != parent.st_dev || S_ISLNK(s.st_mode)) {
-            ok = false;
-            continue;
-        }
-        if (S_ISDIR(s.st_mode)) {
-            int child = openat(fd, name, directoryFlags);
-            if (child < 0 || !emptyDirectory(child, depth + 1) || unlinkat(fd, name, AT_REMOVEDIR)) ok = false;
-        } else if (!S_ISREG(s.st_mode) || unlinkat(fd, name, 0)) ok = false;
-    }
-    closedir(dir);
-    return ok;
-}
-
 QList<Folder> userFolders(const App &app) {
     QList<Folder> paths;
     if (!app.installed || !validId(app.id)) return paths;
     auto add = [&](const QString &label, const QString &path, bool clean = false) {
         if (!QFileInfo(path).isDir()) return;
-        if (clean) {
-            const int fd = openOwned(path);
-            clean = fd != -1;
-            if (clean) close(fd);
-        }
         paths << Folder{label, path, clean};
     };
     if (app.source == Source::Flatpak) {
@@ -112,16 +48,8 @@ QList<Folder> userFolders(const App &app) {
         if (QFileInfo(config + "/cutefish/" + shortName + ".conf").isFile()) add("Shared settings", config + "/cutefish");
         add("App data", data + "/cutefish/" + shortName);
     }
-    static const QSet<QString> shared{"flatpak", "fontconfig", "mesa", "thumbnails", "cutefish", "pip", "homebrew"};
-    const bool privateCache = app.source == Source::Apt && app.graphical && cache != config && cache != data &&
-        cache.startsWith(QDir::homePath() + "/") &&
-        !shared.contains(app.id.toLower()) && !profile.contains('/');
-    add("Cache and temp", cache + "/" + profile, privateCache);
-    if (app.source == Source::Apt && app.graphical &&
-        QSet<QString>{"discord","bitwarden","antigravity-app"}.contains(app.id)) {
-        for (const auto &dir : {"Cache","Code Cache","GPUCache"})
-            add("App cache", config + "/" + profile + "/" + dir, true);
-    }
+    // A package or formula name alone cannot establish exclusive ownership.
+    add("Cache", cache + "/" + profile);
     add("Local state", QDir::homePath() + "/.local/state/" + app.id);
     return paths;
 }
@@ -129,6 +57,11 @@ QList<Folder> userFolders(const App &app) {
 
 QList<Folder> folders(const App &app, const QString &brew) {
     auto result = userFolders(app);
+    for (auto &folder : result) {
+        if (!folder.disposable) continue;
+        folder.fingerprint = cacheFingerprint(app,folder.path);
+        folder.disposable = !folder.fingerprint.isEmpty();
+    }
     if (!validId(app.id) || !app.installed) return result;
     if (!app.desktop.isEmpty()) result << Folder{"Launcher", QFileInfo(app.desktop).absolutePath()};
     if (app.source == Source::Flatpak) {
@@ -158,18 +91,5 @@ QList<Folder> folders(const App &app, const QString &brew) {
         }
     }
     return result;
-}
-
-Result clearCache(const App &app, const QStringList &approved) {
-    bool found = false, ok = true;
-    for (const auto &folder : userFolders(app)) {
-        if (!folder.disposable || !approved.contains(folder.path)) continue;
-        found = true;
-        const int fd = openOwned(folder.path);
-        if (fd < 0 || !emptyDirectory(fd)) ok = false;
-    }
-    if (!found) return {false, "No private cache or temporary folder is available."};
-    if (!ok) return {false, "Some items were skipped. Links, shared files, and inaccessible items are left in place."};
-    return {true, "Cache and temporary files cleared."};
 }
 }

@@ -1146,7 +1146,7 @@ void Window::cleanup(const App &app) {
     const auto serial = generation;
     if (!cacheDialog(this,app,dirs) || serial != generation || loading) return;
     busy(Koi::tr("Clearing cache…"),true);
-    async([app,dirs] { return Store::clearCache(app,dirs); },[this](Store::Result result) {
+    async([app,approved=paths] { return Store::clearCache(app,approved); },[this](Store::Result result) {
         busy({});
         notice(result.ok ? result.text : "Cleanup incomplete.",result.ok ? QString() : result.text);
     });

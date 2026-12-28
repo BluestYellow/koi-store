@@ -68,6 +68,7 @@ struct Result {
 struct Folder {
     QString label, path;
     bool disposable = false;
+    QByteArray fingerprint = {};
 };
 
 struct Deb {
@@ -108,5 +109,6 @@ QString runtimeName(const QString &id, const QString &branch);
 TextCallback flatpakProgress(const App &app, ProgressCallback report);
 QStringList flatpakArgs(const App &app, Action action);
 QList<Folder> folders(const App &app, const QString &brew = {});
-Result clearCache(const App &app, const QStringList &approved);
+QByteArray cacheFingerprint(const App &app, const QString &path);
+Result clearCache(const App &app, const QList<Folder> &approved);
 }

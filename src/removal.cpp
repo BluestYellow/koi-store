@@ -50,6 +50,7 @@ Entries entriesOf(const Directory &dir) {
 
 struct Inspection {
     QCryptographicHash hash{QCryptographicHash::Sha256};
+    bool allowLoaderLink = true;
     int remaining = 100000;
     QString problem;
 
@@ -123,7 +124,7 @@ struct Inspection {
                 if (entry->d_type == DT_DIR)
                     return reject("A subfolder could not be verified as private and accessible.");
             }
-            const auto kind = loaderCache && !strcmp(name,"active") ? Entry::CachePointer : Entry::File;
+            const auto kind = allowLoaderLink && loaderCache && !strcmp(name,"active") ? Entry::CachePointer : Entry::File;
             if (!record(dir.fd,name,kind)) return false;
         }
     }
@@ -256,6 +257,68 @@ bool trash(const App &app, const RemovalReview &review) {
     if (identified && ownMetadata()) unlinkat(info.fd,meta.constData(),0);
     return false;
 }
+}
+
+namespace {
+// Open a fresh stream because the inspection advanced the directory offset.
+bool emptyCache(const Directory &root, int depth = 0) {
+    Directory current(root.fd,".");
+    if (depth > 64 || !current.valid()) return false;
+    auto entries = entriesOf(current);
+    if (!entries) return false;
+    Inspection check;
+    while (true) {
+        errno = 0;
+        const auto entry = readdir(entries.get());
+        if (!entry) return !errno;
+        const auto name = entry->d_name;
+        if (!strcmp(name,".") || !strcmp(name,"..")) continue;
+        Directory child(current.fd,name);
+        if (child.valid()) {
+            if (!emptyCache(child,depth+1) || !sameDirectory(current.fd,name,child) ||
+                unlinkat(current.fd,name,AT_REMOVEDIR)) return false;
+        } else if (!check.record(current.fd,name,Inspection::Entry::File) ||
+                   unlinkat(current.fd,name,0)) return false;
+    }
+}
+
+QByteArray inspectCache(const App &app, const QString &path, const QByteArray &approved = {}) {
+    if (!eligible(app) || !conflicts(app,false).isEmpty()) return {};
+    PrivateData data(app);
+    if (!data.folder.valid() || !independentRoot(data.apps)) return {};
+    const auto name = path.section('/',-1).toUtf8();
+    if ((name != "cache" && name != "tmp") || path != dataPath(app) + "/" + name) return {};
+    Directory root(data.folder.fd,name);
+    Inspection review;
+    review.allowLoaderLink = false;
+    review.hash.addData(app.key().toUtf8());
+    review.hash.addData(name);
+    if (!review.inspect(root)) return {};
+    const auto fingerprint = review.hash.result();
+    if (!approved.isEmpty() && (fingerprint != approved || !sameDirectory(data.folder.fd,name,root) ||
+        !emptyCache(root))) return {};
+    return fingerprint;
+}
+} // namespace
+
+QByteArray cacheFingerprint(const App &app,const QString &path) {
+    return inspectCache(app,path);
+}
+
+Result clearCache(const App &app, const QList<Folder> &approved) {
+    bool found = false;
+    for (const auto &folder : approved) {
+        if (!folder.disposable) continue;
+        if (folder.fingerprint.isEmpty() || inspectCache(app,folder.path) != folder.fingerprint)
+            return {false,"Cache changed or is in use. Close the app and review its folders again."};
+        found = true;
+    }
+    if (!found) return {false,"No verified cache folders."};
+    for (const auto &folder : approved) {
+        if (folder.disposable && inspectCache(app,folder.path,folder.fingerprint).isEmpty())
+            return {false,"Cleanup stopped. Some items may have been cleared. Review the app again."};
+    }
+    return {true,"Cache and temporary files cleared."};
 }
 
 RemovalReview reviewRemoval(const App &app) {
