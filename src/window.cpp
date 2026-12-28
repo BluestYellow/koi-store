@@ -486,7 +486,10 @@ void Window::render() {
                 busy(Koi::tr("Comparing update permissions…"));
                 async([pending] {
                     auto items = pending;
-                    for (auto &item : items) reviewFlatpakAccess(item);
+                    for (auto &item : items) {
+                        if (item.source == Source::Apt) item.approvedPlan = debianPlan(item);
+                        else reviewFlatpakAccess(item);
+                    }
                     return items;
                 },[this](QList<App> items) {
                     busy({});
@@ -754,6 +757,7 @@ void Window::showApp(App app, Store::Deb local, bool remember) {
 void Window::inspectFolders(const App &app) {
     async([app,brew=catalog.brew,offline=smoke && !qEnvironmentVariableIsSet("STORE_TEST_LIVE")] {
         auto info = Store::preview(app,brew,offline);
+        if (!offline && app.source == Source::Apt && !app.next.isEmpty()) info.plan = debianPlan(app);
         return std::make_pair(app.isRuntime ? QList<Folder>{} : Store::folders(app,brew),std::move(info));
     },[this,serial=generation](auto result) {
         if (serial != generation || !selected) return;
@@ -1086,6 +1090,7 @@ void Window::change(App app, Action action, Store::Deb deb) {
         if (details.revision.isEmpty()) return;
         app.revision = details.revision;
     }
+    if (app.source == Source::File || app.source == Source::Apt) app.approvedPlan = details.plan;
     const QString verb = action == Action::Install ? "Install" : "Update";
     if (action == Action::Install) {
         if (!selected || selected->key() != app.key() || inspecting) return;
@@ -1094,6 +1099,8 @@ void Window::change(App app, Action action, Store::Deb deb) {
         QString message = description(app) + "\n" + (app.ref.isEmpty() ? app.id : app.ref);
         if (!app.version.isEmpty()) message += "  " + app.version;
         message += "  →  " + app.next + "\n\nRequired dependencies may also be installed.";
+        if (!details.plan.additional.isEmpty()) message += "\nAlso installs: " + details.plan.additional.join(", ");
+        if (!details.plan.upgrades.isEmpty()) message += "\nAlso updates: " + details.plan.upgrades.join(", ");
         if (!details.permissionChanges.isEmpty()) message += "\n\n" + details.permissionChanges;
         if (!messageDialog(this,verb + " " + app.name + "?",message,verb)) return;
     }
@@ -1723,6 +1730,7 @@ void Window::verifyUi() {
         one.installed = true;
         one.next = "2.1";
         one.version = "2.0";
+        one.approvedPlan.checked = true;
         one.updateBytes = 4200000;
         two = one;
         two.id = "org.example.Player";

@@ -54,6 +54,15 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         choice->setToolTip(app.name);
         choice->setMinimumWidth(0);
         choice->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        if (app.source == Store::Source::Apt) {
+            const auto &plan = app.approvedPlan;
+            if (!plan.checked) {
+                choice->setEnabled(false);
+                rows->addWidget(paragraph(Koi::tr("Could not confirm Debian changes. Refresh and try again.")));
+            }
+            if (!plan.additional.isEmpty()) rows->addWidget(paragraph(Koi::tr("Also installs %1").arg(plan.additional.join(", "))));
+            if (!plan.upgrades.isEmpty()) rows->addWidget(paragraph(Koi::tr("Also updates %1").arg(plan.upgrades.join(", "))));
+        }
         if (app.source == Store::Source::Flatpak && app.revision.isEmpty()) {
             choice->setEnabled(false);
             rows->addWidget(paragraph(Koi::tr("Revision unavailable. Refresh this source.")));

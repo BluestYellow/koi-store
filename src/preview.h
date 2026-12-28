@@ -27,6 +27,11 @@ struct BrewDetails {
 
 struct InstallPlan {
     QStringList additional, upgrades;
+    QStringList operations = {};
+    bool matches(QStringList current) const {
+        current.sort();
+        return checked && blocked.isEmpty() && !operations.isEmpty() && operations == current;
+    }
     bool checked = false;
     QString blocked, downloadTotal, currentVersion;
 };

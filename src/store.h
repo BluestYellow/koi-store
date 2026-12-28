@@ -28,6 +28,7 @@ struct App {
     QStringList extends;
     qint64 updateBytes = -1;
     bool unchangedAccess = false;
+    InstallPlan approvedPlan;
     QString revision, accessChanges, catalogCommit;
     QString reviewedCommit(bool offline = false) const;
     QString updateId() const;

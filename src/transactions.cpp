@@ -191,6 +191,7 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
         bool removesTarget = false;
         bool foundTarget = false;
         QSet<QString> downloads;
+        QStringList operations;
         for (uint i = 0; i < plan->len; ++i) {
             auto p = PK_PACKAGE(g_ptr_array_index(plan, i));
             const auto info = pk_package_get_info(p);
@@ -207,6 +208,8 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
                 if (review) review->blocked = warning;
                 return {false,warning};
             }
+            if (action == Action::Remove) return {false,"Unexpected change during removal."};
+            operations << QString::number(int(info)) + "|" + QString::fromUtf8(pk_package_get_id(p));
             if (!review) continue;
             if (info != PK_INFO_ENUM_INSTALL && info != PK_INFO_ENUM_INSTALLING &&
                 info != PK_INFO_ENUM_UPDATING && info != PK_INFO_ENUM_REINSTALLING)
@@ -216,7 +219,7 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
             const auto version = QString::fromUtf8(pk_package_get_version(p));
             if (!validId(name) || !validId(arch) || version.isEmpty()) return {false,"Invalid package details."};
             const auto key = name + ":" + arch + "=" + version;
-            if (name == app.id && app.version == version &&
+            if (name == app.id && (action == Action::Update ? app.next : app.version) == version &&
                 (arch == app.arch || app.arch == "all" || arch == "all")) {
                 foundTarget = true;
                 if (!local) downloads.insert(key);
@@ -227,7 +230,11 @@ Result debianTransaction(const App &app, Action action, bool simulateOnly, Insta
                 if (!changes.contains(id)) changes << id;
             }
         }
+        if (!simulateOnly && action != Action::Remove && !app.approvedPlan.matches(operations))
+            return {false,"The Debian transaction changed. Review the package and dependencies again."};
         if (review && foundTarget) {
+            operations.sort();
+            review->operations = operations;
             review->checked = true;
             if (!review->additional.isEmpty() || !review->upgrades.isEmpty())
                 review->downloadTotal = downloadTotal(downloads);
@@ -248,14 +255,14 @@ Result changeDebian(const App &app, Action action, bool simulateOnly) {
 
 InstallPlan debianPlan(const App &app) {
     InstallPlan plan;
-    if (app.installed || !validId(app.id) || !validId(app.arch)) return plan;
+    if ((app.installed && app.next.isEmpty()) || !validId(app.id) || !validId(app.arch)) return plan;
     if (app.source == Source::File) {
         const auto id = app.arch == "all" ? app.id : app.id + ":" + app.arch;
         const auto installed = run("dpkg-query",{"-W","-f=${db:Status-Status}\t${Version}",id},3000);
         if (installed.ok && installed.text.startsWith("installed\t"))
             plan.currentVersion = installed.text.section('\t',1,1).trimmed();
     }
-    const auto result = debianTransaction(app,Action::Install,true,&plan);
+    const auto result = debianTransaction(app,app.installed ? Action::Update : Action::Install,true,&plan);
     if (result.ok && !plan.checked && !app.version.isEmpty() && app.version == plan.currentVersion)
         plan.blocked = "This version is already installed. APT reported no changes.";
     return plan;

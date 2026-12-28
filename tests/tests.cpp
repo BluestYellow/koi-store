@@ -27,6 +27,13 @@ static void put(const QString &path, const QByteArray &content) {
 }
 
 static void verifyPreviews() {
+    InstallPlan reviewed;
+    reviewed.checked = true;
+    reviewed.operations = {"install|editor;1;amd64;repo","update|lib;2;amd64;repo"};
+    CHECK(reviewed.matches({reviewed.operations.last(),reviewed.operations.first()}));
+    CHECK(!reviewed.matches({reviewed.operations.first()}));
+    CHECK(!reviewed.matches({reviewed.operations.first(),"update|lib;3;amd64;repo"}));
+    CHECK(!reviewed.matches(reviewed.operations + QStringList{"install|extra;1;amd64;repo"}));
     const auto data = controlFields("Package: example\nArchitecture: amd64\nVersion: 3.1\n"
         "Description-en: A utility\n First line\n continued\n .\n Next paragraph\n"
         "Installed-Size: 2500\nSize: 1500000\nPre-Depends: main\nDepends: liba,\n libb | libc\n"
