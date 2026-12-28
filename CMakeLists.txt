@@ -179,12 +179,13 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "admin")
 string(TIMESTAMP package_date "%a, %d %b %Y %H:%M:%S +0000" UTC)
 configure_file(packaging/changelog.Debian.in changelog.Debian @ONLY)
 install_compressed("${CMAKE_CURRENT_BINARY_DIR}/changelog.Debian" changelog.Debian "${CMAKE_INSTALL_DATADIR}/doc/koi-store")
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6core6t64 (>= 6.8), libqt6gui6 (>= 6.8), libqt6widgets6 (>= 6.8), libqt6dbus6, libqt6network6, apt, libqt6svg6, qt6-svg-plugins, libappstream5, libapt-pkg7.0, libpackagekit-glib2-18 (>= 1.3), packagekit (>= 1.3), flatpak, libflatpak0 (>= 1.14), libglib2.0-bin, libglib2.0-0t64, libc6, libstdc++6, libgcc-s1")
-# Some locally built toolkit packages lack shlibs data. Keep explicit
-# dependencies in that case and in minimal, isolated build environments.
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6core6t64 (>= 6.8), libqt6gui6 (>= 6.8), libqt6widgets6 (>= 6.8), libqt6dbus6, libqt6network6, apt, libqt6svg6, qt6-svg-plugins, libappstream5, libapt-pkg7.0, libpackagekit-glib2-18 (>= 1.3), packagekit (>= 1.3), flatpak, libflatpak0 (>= 1.14), libglib2.0-bin, libglib2.0-0t64")
+# Let dpkg-shlibdeps supply the C and C++ runtimes when shlibs data is available.
 find_program(DPKG_SHLIBDEPS dpkg-shlibdeps)
 if(DPKG_SHLIBDEPS AND (NOT TARGET Cutefish::Toolkit OR EXISTS "/var/lib/dpkg/info/cutefish-toolkit.shlibs"))
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+else()
+    string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", libc6, libstdc++6, libgcc-s1")
 endif()
 if(TARGET Cutefish::Toolkit)
     string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", cutefish-toolkit")

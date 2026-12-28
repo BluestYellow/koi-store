@@ -23,6 +23,10 @@ fi
 for dependency in libqt6widgets6 libflatpak0 packagekit libglib2.0-bin; do
     echo "$deps" | grep -Fwq "$dependency"
 done
+if ! echo "$deps" | tr ',' '\n' | awk '$1 == "libstdc++6" { count++ } END { exit count != 1 }'; then
+    echo "Expected exactly one libstdc++6 dependency" >&2
+    exit 1
+fi
 if test "$native" = 1; then
     echo "$deps" | grep -Fwq cutefish-toolkit
 elif echo "$deps" | grep -Fwq cutefish-toolkit; then
