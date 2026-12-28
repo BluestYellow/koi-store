@@ -97,7 +97,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         selection.clear();
         for (int i = 0; i < updates.size(); ++i)
             if (choices.at(i)->isChecked()) selection.append(updates.at(i));
-        summary->setText(QString("%1 selected  ·  %2").arg(selection.size()).arg(Store::updateSize(selection)));
+        summary->setText(Koi::tr("%1 selected  ·  %2").arg(selection.size()).arg(Store::updateSize(selection)));
         const bool all = selection.size() == eligible;
         toggle->setText(all ? Koi::tr("Deselect All") : Koi::tr("Select All"));
         apply->setText(all ? Koi::tr("Update All") : Koi::tr("Update Selected"));
@@ -160,7 +160,7 @@ void Window::perform(App app, const QString &operation, const QString &message, 
         log.append(job,result);
         busy({});
         auto summary = result.ok ? Koi::tr("%1 completed") : Koi::tr("%1 failed. Check Activity.");
-        summary = summary.arg(job.verb());
+        summary = summary.arg(Koi::tr(job.verb().toUtf8().constData()));
         if (!saved) summary += Koi::tr(" · Could not save history");
         notifyDesktop(job.app.name,summary);
         finish(result);
@@ -175,14 +175,14 @@ void Window::runNext() {
     if (queue.current) return;
     if (!queue.startNext()) {
         busy({});
-        QString summary = QString("%1 completed, %2 failed").arg(successes).arg(errors);
-        if (cancellations) summary += QString(", %1 canceled").arg(cancellations);
+        QString summary = Koi::tr("%1 completed, %2 failed").arg(successes).arg(errors);
+        if (cancellations) summary += Koi::tr(", %1 canceled").arg(cancellations);
         if (outcomes.size() == 1) summary = outcomes.first();
         else if (skippedCleanups) summary += Koi::tr(" · Data cleanup skipped for %1. Check Activity.").arg(skippedCleanups);
         skippedCleanups = 0;
-        if (!historySaved) summary += " · Could not save history";
+        if (!historySaved) summary += Koi::tr(" · Could not save history");
         historySaved = true;
-        if (restartNeeded) summary += " · Restart required";
+        if (restartNeeded) summary += Koi::tr(" · Restart required");
         notifyDesktop(Koi::tr("Koi Store"),summary);
         successes = errors = cancellations = 0;
         outcomes.clear();
@@ -191,9 +191,9 @@ void Window::runNext() {
         return;
     }
     const auto job = *queue.current;
-    const auto prefix = job.action == Action::Install ? "Installing " :
-                        job.action == Action::Update ? "Updating " : "Removing ";
-    busy(prefix + job.app.name + "…",true,&job.app);
+    const auto task = job.action == Action::Install ? Koi::tr("Installing %1…") :
+                      job.action == Action::Update ? Koi::tr("Updating %1…") : Koi::tr("Removing %1…");
+    busy(task.arg(job.app.name),true,&job.app);
     cancelJob = std::stop_source();
     async([this,job,brew=catalog.brew,path=logFile,history=log,stop=cancelJob.get_token()] {
 #ifdef STORE_UI_TESTS
@@ -218,15 +218,15 @@ void Window::runNext() {
             completedUpdates.insert(job.app.updateId());
             restartNeeded |= result.restart;
             outcomes << (job.action == Action::Remove ? result.text : job.app.name +
-                (job.action == Action::Update ? " updated." : " installed."));
+                (job.action == Action::Update ? Koi::tr(" updated.") : Koi::tr(" installed.")));
         } else if (result.canceled) {
             ++cancellations;
-            outcomes << job.app.name + " canceled.";
+            outcomes << job.app.name + Koi::tr(" canceled.");
         } else {
             ++errors;
             failures.prepend({job,result.text});
             while (failures.size() > 50) failures.removeLast();
-            outcomes << job.verb() + " failed. Open Activity for details.";
+            outcomes << Koi::tr("%1 failed. Open Activity for details.").arg(Koi::tr(job.verb().toUtf8().constData()));
         }
         historySaved &= saved;
         runNext();
@@ -282,7 +282,7 @@ void Window::activityDialog() {
             return line;
         };
         for (const auto &job : std::as_const(queue.pending)) {
-            auto line = entry(job.app.name,job.verb() + "  ·  Queued  ·  " + job.app.provider());
+            auto line = entry(job.app.name,Koi::tr(job.verb().toUtf8().constData()) + Koi::tr("  ·  Queued  ·  ") + job.app.provider());
             auto cancel = button(Koi::tr("Cancel"),"cancel");
             line->addWidget(cancel);
             connect(cancel,&QPushButton::clicked,&dialog,[this,key=job.app.updateId(),cancel] {
@@ -313,9 +313,9 @@ void Window::activityDialog() {
             if (o["cleanup"] == "skipped") fields << Koi::tr("Data cleanup skipped. Check the app folder and Trash.");
             if (o["cleanup"] == "trashed") fields << Koi::tr("Private data moved to Trash");
             if (!o["reason"].toString().isEmpty()) fields << o["reason"].toString();
-            if (o["restart"].toBool()) fields << "Restart required";
-            auto line = entry(o["name"].toString() + "  ·  " + o["action"].toString() +
-                  (o["canceled"].toBool() ? " canceled" : o["success"].toBool() ? " completed" : " failed"),fields.join("  ·  "));
+            if (o["restart"].toBool()) fields << Koi::tr("Restart required");
+            auto line = entry(o["name"].toString() + "  ·  " + Koi::tr(o["action"].toString().toUtf8().constData()) +
+                  (o["canceled"].toBool() ? Koi::tr(" canceled") : o["success"].toBool() ? Koi::tr(" completed") : Koi::tr(" failed")),fields.join("  ·  "));
             for (const auto &[job,error] : std::as_const(failures)) {
                 if (job.eventId != o["event"].toString()) continue;
                 auto details = button(Koi::tr("Details"),"text");

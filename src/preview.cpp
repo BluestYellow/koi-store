@@ -1,4 +1,5 @@
 #include "store.h"
+#include "i18n.h"
 #include "brewsetup.h"
 #include "ratings.h"
 #include <QDateTime>
@@ -286,7 +287,7 @@ bool applyFlathub(Preview &p, const QString &id, const QByteArray &json) {
         if (!system.isEmpty()) p.age += " (" + system + ")";
     }
     p.section = data["categories"].toArray().at(0).toString();
-    if (data["is_eol"].toBool()) p.warning = "Flathub marks this app as end of life. It may no longer receive updates.";
+    if (data["is_eol"].toBool()) p.warning = Koi::tr("Flathub marks this app as end of life. It may no longer receive updates.");
     for (auto entry : data["releases"].toArray()) {
         const auto release = entry.toObject();
         if (release["type"].toString("stable") != "stable" || release["version"].toString().isEmpty()) continue;
@@ -332,19 +333,19 @@ void readPermissions(Preview &p, const QString &id, const QString &metadata) {
             p.files << folders.value(path,path) + (entry.endsWith(":ro") ? " (read only)" : " (read and write)");
         }
     }
-    if (context("shared").contains("network")) p.access << "Network";
+    if (context("shared").contains("network")) p.access << QT_TRANSLATE_NOOP("Koi","Network");
     const auto sockets = context("sockets");
-    if (sockets.contains("pulseaudio")) p.access << "Audio and microphone";
-    if (sockets.contains("cups")) p.access << "Printing";
-    if (sockets.contains("x11")) p.access << "X11 display";
-    if (sockets.contains("system-bus")) p.systemAccess << "System bus";
-    if (sockets.contains("session-bus")) p.systemAccess << "Session bus";
+    if (sockets.contains("pulseaudio")) p.access << QT_TRANSLATE_NOOP("Koi","Audio and microphone");
+    if (sockets.contains("cups")) p.access << QT_TRANSLATE_NOOP("Koi","Printing");
+    if (sockets.contains("x11")) p.access << QT_TRANSLATE_NOOP("Koi","X11 display");
+    if (sockets.contains("system-bus")) p.systemAccess << QT_TRANSLATE_NOOP("Koi","System bus");
+    if (sockets.contains("session-bus")) p.systemAccess << QT_TRANSLATE_NOOP("Koi","Session bus");
     const auto devices = context("devices");
-    if (devices.contains("all")) p.access << "All devices";
-    else if (devices.contains("dri")) p.access << "Graphics acceleration";
+    if (devices.contains("all")) p.access << QT_TRANSLATE_NOOP("Koi","All devices");
+    else if (devices.contains("dri")) p.access << QT_TRANSLATE_NOOP("Koi","Graphics acceleration");
     if (g_key_file_has_key(config, "Session Bus Policy", "org.freedesktop.Flatpak", nullptr)) {
         g_autofree char *policy = g_key_file_get_string(config, "Session Bus Policy", "org.freedesktop.Flatpak", nullptr);
-        if (QString::fromUtf8(policy) == "talk") p.systemAccess << "Run commands outside the sandbox";
+        if (QString::fromUtf8(policy) == "talk") p.systemAccess << QT_TRANSLATE_NOOP("Koi","Run commands outside the sandbox");
     }
     p.broadAccess |= !p.systemAccess.isEmpty() || devices.contains("all");
     p.permissions = metadata.trimmed();
@@ -361,7 +362,7 @@ Preview brewPreview(const App &app, const QString &brew) {
     const auto info = run(brew,{"info","--json=v2","--formula",app.id},8000);
     const auto items = QJsonDocument::fromJson(info.text.toUtf8()).object()["formulae"].toArray();
     if (!info.ok || items.size() != 1 || items.first().toObject()["name"].toString() != app.id) {
-        p.warning = "Homebrew could not verify the formula details. Installation requirements are unknown.";
+        p.warning = Koi::tr("Homebrew could not verify the formula details. Installation requirements are unknown.");
         return p;
     }
     const auto formula = items.first().toObject();
@@ -404,10 +405,10 @@ Preview brewPreview(const App &app, const QString &brew) {
     if (!file.isEmpty()) {
         const bool portable = required == ":any" || required == ":any_skip_relocation";
         if (portable || (!required.isEmpty() && data.cellar == required + "/" + app.id))
-            data.bottle = "Prebuilt package available";
-        else data.bottle = "May need a source build at this location";
+            data.bottle = Koi::tr("Prebuilt package available");
+        else data.bottle = Koi::tr("May need a source build at this location");
     } else if (!files.isEmpty() || formula["versions"].toObject()["bottle"].isBool()) {
-        data.bottle = "No prebuilt package listed for this system";
+        data.bottle = Koi::tr("No prebuilt package listed for this system");
     }
     if (!app.installed && !data.disabled) {
         const auto missing = run(brew,{"deps","--formula","--missing",app.id},8000);
@@ -430,20 +431,20 @@ InstallImpact Preview::installation(const App &app) const {
         impact.replacement = plan.currentVersion + " → " + selectedVersion;
     if (app.source == Source::Flatpak) {
         const auto remote = app.flathub && app.origin == "flathub" ? "Flathub" : app.origin;
-        impact.scope = "From " + remote + (app.scope == "system" ? " for all users" : " for your account");
+        impact.scope = (app.scope == "system" ? Koi::tr("From %1 for all users") : Koi::tr("From %1 for your account")).arg(remote);
         impact.download = estimatedDownload();
         if (!runtime.name.isEmpty() && !runtime.installed) {
             impact.note = (impact.download.isEmpty() ? "Also installs " : "Includes ") + runtime.name;
             if (!runtime.downloadSize.isEmpty()) impact.note += " (" + runtime.downloadSize + ")";
         }
-        if (app.isRuntime) impact.caution = "An add-on runs with its host app’s access. Only install add-ons you trust.";
-        else if (permissions.isEmpty()) impact.caution = "The app’s permissions could not be verified.";
-        else if (broadAccess) impact.caution = "This app requests broad access. Review its permissions before installing.";
+        if (app.isRuntime) impact.caution = Koi::tr("An add-on runs with its host app’s access. Only install add-ons you trust.");
+        else if (permissions.isEmpty()) impact.caution = Koi::tr("The app’s permissions could not be verified.");
+        else if (broadAccess) impact.caution = Koi::tr("This app requests broad access. Review its permissions before installing.");
     } else if (app.source == Source::Brew) {
-        impact.scope = "With Homebrew";
+        impact.scope = Koi::tr("With Homebrew");
     } else {
-        impact.scope = local ? "From a local file for all users" : "From APT for all users";
-        if (local) impact.caution = "This file can run scripts as administrator. Install it only if you trust the publisher.";
+        impact.scope = local ? Koi::tr("From a local file for all users") : Koi::tr("From APT for all users");
+        if (local) impact.caution = Koi::tr("This file can run scripts as administrator. Install it only if you trust the publisher.");
         impact.download = plan.downloadTotal;
         if (impact.download.isEmpty() && !local && plan.checked && plan.additional.isEmpty() && plan.upgrades.isEmpty())
             impact.download = downloadSize;
@@ -474,51 +475,51 @@ PackageReview Preview::review(const App &app, const QString &digest) const {
     };
     const auto selectedVersion = version.isEmpty() ? app.version : version;
     if (app.installed) {
-        fact("Installed",app.version);
-        fact("Update",app.next);
-        if (formula && version != app.version) fact("Latest stable",version);
+        fact(Koi::tr("Installed"),app.version);
+        fact(Koi::tr("Update"),app.next);
+        if (formula && version != app.version) fact(Koi::tr("Latest stable"),version);
     } else {
-        fact("Installed",plan.currentVersion);
-        fact("Version",selectedVersion);
-        if (selectedVersion.isEmpty()) fact("Latest release",release);
-        if (local) fact("File size",downloadSize);
-        else if (flatpak && !runtime.name.isEmpty() && !runtime.installed) fact("App download",downloadSize);
+        fact(Koi::tr("Installed"),plan.currentVersion);
+        fact(Koi::tr("Version"),selectedVersion);
+        if (selectedVersion.isEmpty()) fact(Koi::tr("Latest release"),release);
+        if (local) fact(Koi::tr("File size"),downloadSize);
+        else if (flatpak && !runtime.name.isEmpty() && !runtime.installed) fact(Koi::tr("App download"),downloadSize);
         else if (debian && (!plan.checked || !plan.additional.isEmpty() || !plan.upgrades.isEmpty()))
-            fact("Package size",downloadSize);
+            fact(Koi::tr("Package size"),downloadSize);
     }
-    fact(flatpak ? "App on disk" : "On disk",installedSize);
-    fact("Architecture",app.arch.isEmpty() ? brew.architecture : app.arch);
-    fact("License",license);
-    fact("Age rating",age);
-    if (!app.installed) fact("Linux binary",brew.bottle);
-    fact("Location",brew.cellar);
-    if (debian) fact("Maintainer",maintainer);
-    fact("Developer",developer);
-    if (verified) fact("Verification","Verified on Flathub");
+    fact(flatpak ? Koi::tr("App on disk") : Koi::tr("On disk"),installedSize);
+    fact(Koi::tr("Architecture"),app.arch.isEmpty() ? brew.architecture : app.arch);
+    fact(Koi::tr("License"),license);
+    fact(Koi::tr("Age rating"),age);
+    if (!app.installed) fact(Koi::tr("Linux binary"),brew.bottle);
+    fact(Koi::tr("Location"),brew.cellar);
+    if (debian) fact(Koi::tr("Maintainer"),maintainer);
+    fact(Koi::tr("Developer"),developer);
+    if (verified) fact(Koi::tr("Verification"),Koi::tr("Verified on Flathub"));
 
-    detail(formula ? "Formula" : "Package ID",app.id);
-    if (!formula) detail("Category",section);
-    detail("Homepage",homepage.toDisplayString());
+    detail(formula ? Koi::tr("Formula") : Koi::tr("Package ID"),app.id);
+    if (!formula) detail(Koi::tr("Category"),section);
+    detail(Koi::tr("Homepage"),homepage.toDisplayString());
     if (!release.isEmpty() && !selectedVersion.isEmpty())
-        detail("Latest release",release + (date.isEmpty() ? QString() : " · " + date));
-    detail("Likely toolkit",app.technology());
+        detail(Koi::tr("Latest release"),release + (date.isEmpty() ? QString() : " · " + date));
+    detail(Koi::tr("Likely toolkit"),app.technology());
     if (flatpak) {
-        detail("Remote",app.origin);
-        detail("Reviewed commit",revision);
-        detail("Branch",app.ref.section('/',2));
-        detail("Runtime",app.runtime);
-        detail("Runtime on disk",runtime.installedSize);
+        detail(Koi::tr("Remote"),app.origin);
+        detail(Koi::tr("Reviewed commit"),revision);
+        detail(Koi::tr("Branch"),app.ref.section('/',2));
+        detail(Koi::tr("Runtime"),app.runtime);
+        detail(Koi::tr("Runtime on disk"),runtime.installedSize);
     }
-    detail("SHA-256",digest);
+    detail(Koi::tr("SHA-256"),digest);
     return result;
 }
 
 QString Preview::accessLevel() const {
-    if (permissions.isEmpty()) return "Access unknown";
-    if (broadAccess) return "Broad access requested";
+    if (permissions.isEmpty()) return Koi::tr("Access unknown");
+    if (broadAccess) return Koi::tr("Broad access requested");
     if (!files.isEmpty() || access.contains("X11 display") || access.contains("Audio and microphone"))
-        return "Review device or file access";
-    return "Sandboxed application";
+        return Koi::tr("Review device or file access");
+    return Koi::tr("Sandboxed application");
 }
 
 QString permissionDiff(const QString &id, const QString &installed, const QString &candidate) {
@@ -543,12 +544,12 @@ QString permissionDiff(const QString &id, const QString &installed, const QStrin
         return result;
     };
     auto before = grants(installed), after = grants(candidate);
-    if (!before || !after) return "Permission comparison unavailable.";
+    if (!before || !after) return Koi::tr("Permission comparison unavailable.");
     QStringList changes;
     for (const auto &value : *after - *before) changes << "Added  ·  " + value;
     for (const auto &value : *before - *after) changes << "Removed  ·  " + value;
     changes.sort();
-    return changes.isEmpty() ? "No changes to the reviewed permissions." : changes.join("\n");
+    return changes.isEmpty() ? Koi::tr("No changes to the reviewed permissions.") : changes.join("\n");
 }
 
 Preview preview(const App &app, const QString &brew, bool offline) {
@@ -557,13 +558,13 @@ Preview preview(const App &app, const QString &brew, bool offline) {
     if (app.source == Source::Brew) {
         p = brewPreview(app,brew);
         if (!app.installed && (p.version.isEmpty() || !p.plan.checked))
-            p.plan.blocked = "Homebrew could not confirm the version and dependencies. Update Homebrew and try again.";
+            p.plan.blocked = Koi::tr("Homebrew could not confirm the version and dependencies. Update Homebrew and try again.");
         return p;
     }
     if (app.source == Source::Flatpak && (!app.installed || !app.next.isEmpty())) {
         p.revision = app.reviewedCommit(offline);
         if (p.revision.isEmpty())
-            p.plan.blocked = "The Flatpak revision could not be confirmed. Refresh this source before continuing.";
+            p.plan.blocked = Koi::tr("The Flatpak revision could not be confirmed. Refresh this source before continuing.");
     }
     if (app.isRuntime || app.source == Source::Desktop) return p;
     p.version = app.version;
@@ -574,7 +575,7 @@ Preview preview(const App &app, const QString &brew, bool offline) {
         const auto fields = controlFields(result.text);
         if (result.ok && fields.value("Package") == app.id && fields.value("Version") == app.version &&
             fields.value("Architecture") == app.arch) p = debianPreview(fields);
-        else p.warning = "Package details are unavailable. Refresh the APT catalog and try again.";
+        else p.warning = Koi::tr("Package details are unavailable. Refresh the APT catalog and try again.");
         projectDetails(p,app);
 
     } else if (app.source == Source::Flatpak && !flatpakArgs(app,Action::Install).isEmpty()) {
@@ -584,7 +585,7 @@ Preview preview(const App &app, const QString &brew, bool offline) {
         }
         p.runtime = runtimeInfo(app);
         if (!offline && onlineExtras() && app.flathub && !applyFlathub(p,app.id,fetchCatalogData(QUrl("https://flathub.org/api/v2/appstream/" + app.id))))
-            p.warning = "Flathub details are unavailable. Showing the local listing.";
+            p.warning = Koi::tr("Flathub details are unavailable. Showing the local listing.");
         const auto scope = "--" + app.scope;
         QStringList remote{"remote-info", scope, "--show-metadata", app.origin, app.flatpakRef()};
         if (!p.revision.isEmpty()) remote.insert(2,"--commit="+p.revision);

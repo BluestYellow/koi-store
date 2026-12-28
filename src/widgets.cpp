@@ -81,10 +81,10 @@ QVBoxLayout *dialogBody(QDialog &dialog, const QString &title) {
     return body;
 }
 
-bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action) {
+bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action, bool destructive) {
     QDialog dialog(parent->window());
     auto body = dialogBody(dialog,action.isEmpty() ? title : QApplication::applicationDisplayName());
-    if (!action.isEmpty() && Controls::alert(dialog,body,title,message,action))
+    if (!action.isEmpty() && Controls::alert(dialog,body,title,message,action,destructive))
         return dialog.exec() == QDialog::Accepted;
     dialog.setFixedWidth(440);
     if (!action.isEmpty()) {
@@ -100,7 +100,7 @@ bool messageDialog(QWidget *parent, const QString &title, const QString &message
     QObject::connect(dismiss,&QPushButton::clicked,&dialog,&QDialog::reject);
     buttons->addWidget(dismiss,1);
     if (!action.isEmpty()) {
-        auto accept = button(action,action == "Remove" ? "remove" : "action");
+        auto accept = button(action,destructive ? "remove" : "action");
         QObject::connect(accept,&QPushButton::clicked,&dialog,&QDialog::accept);
         buttons->addWidget(accept,1);
     }

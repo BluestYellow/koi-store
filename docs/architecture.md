@@ -128,7 +128,7 @@ Inventory output and screenshots can include local application names and paths. 
 
 Press Ctrl+J to inspect Activity. Search results expose the package name, summary, provider, installation, and update information to assistive technology. The update checklist describes each row, rating bars report their vote count, and the footer announces changes through Qt accessibility events. The desktop test checks the accessible model and rating bar data. Verify the reading order with a screen reader on a desktop before release.
 
-The source language and the default build use US English. Navigation, collection names, package controls, and dialogs use the Koi translation context. Category filters store stable keys separately from their labels. Package metadata, backend diagnostics, and some status messages remain in English. Use Qt Linguist tools to extract the strings and compile a reviewed catalog under the build directory.
+The source language and the default build use US English. Navigation, collection names, package controls, and dialogs use the Koi translation context. Category filters, activity actions, access keys and storage rules use stable identifiers. Destructive prompts receive an explicit flag, independent of button text. The engine tests install a temporary translator to check that display labels change while identifiers and action codes stay intact. Package metadata, backend diagnostics, and some status messages remain in English. Use Qt Linguist tools to extract the strings and compile a reviewed catalog under the build directory.
 
 ```sh
 mkdir -p build/translations

@@ -133,9 +133,9 @@ void Window::finishScheduledCheck() {
             jobs.emplaceBack(app,Action::Update);
         else ++manual;
     }
-    if (manual) notifyDesktop(Koi::tr("Updates available"),QString("%1 updates are ready to review in Koi Store.").arg(manual));
+    if (manual) notifyDesktop(Koi::tr("Updates available"),Koi::tr("%1 updates are ready to review in Koi Store.").arg(manual));
     if (!jobs.isEmpty()) {
         if (!QApplication::activeModalWidget()) enqueue(jobs);
-        else notifyDesktop(Koi::tr("Updates available"),"Review pending Flatpak updates in Koi Store.");
+        else notifyDesktop(Koi::tr("Updates available"),Koi::tr("Review pending Flatpak updates in Koi Store."));
     }
 }

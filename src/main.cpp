@@ -54,12 +54,12 @@ int main(int argc, char **argv) {
     parser.setApplicationDescription(Koi::tr("Koi Store helps you find and manage applications on Cutefish."));
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addPositionalArgument("package", "Review a local package, Flatpak source, or AppStream link.", "[file or link]");
-    parser.addOption({"background","Monitor updates only when enabled in preferences."});
+    parser.addPositionalArgument("package", Koi::tr("Review a local package, Flatpak source, or AppStream link."), "[file or link]");
+    parser.addOption({"background",Koi::tr("Monitor updates only when enabled in preferences.")});
 #ifdef STORE_UI_TESTS
     parser.addOption({"smoke-test", "Render the interface offscreen and exit without installing software."});
 #endif
-    parser.addOption({"show-app", "Open a catalog entry by package ID.", "id"});
+    parser.addOption({"show-app", Koi::tr("Open a catalog entry by package ID."), "id"});
     parser.process(app);
     const auto path = parser.positionalArguments().value(0);
 #ifdef STORE_UI_TESTS

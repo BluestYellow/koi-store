@@ -18,7 +18,7 @@ void installMenuHost();
 QComboBox *picker();
 QLineEdit *textField(QVBoxLayout *layout, const QString &label, const QString &value);
 void useTextMenu(QWidget *widget);
-bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action);
+bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action, bool destructive);
 QCheckBox *checkBox(const QString &title);
 QWidget *document(const QString &message);
 QWidget *detailValue(const QString &value);

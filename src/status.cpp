@@ -161,7 +161,7 @@ void Window::busy(QString message, bool changing, const App *app) {
     statusMessage = message;
     statusDetails.clear();
     activeApp = app ? std::optional(*app) : std::nullopt;
-    activity = {app ? "Preparing…" : ""};
+    activity = {app ? Koi::tr("Preparing…") : ""};
     syncFooter();
     syncAction();
 }

@@ -197,7 +197,7 @@ void Window::render() {
     if (updates) {
         auto options = row(layout);
         options->addWidget(paragraph(lastCheck.isValid() ? Koi::tr("Last checked  ·  ") + lastCheck.toString("MMM d, yyyy h:mm AP")
-                                                      : "No complete check yet"),1);
+                                                      : Koi::tr("No complete check yet")),1);
         auto settings = button(autoMode ? Koi::tr("Automatic Updates…") : Koi::tr("Update Preferences…"),"text");
         connect(settings,&QPushButton::clicked,this,&Window::updateOptions);
         options->addWidget(settings);
@@ -290,14 +290,14 @@ void Window::showResults(QList<int> indices) {
         auto empty = new QWidget;
         auto center = new QVBoxLayout(empty);
         center->addStretch();
-        QString heading = "No matches", info = "Try another name or search in Discover.";
+        QString heading = Koi::tr("No matches"), info = Koi::tr("Try another name or search in Discover.");
         if (section == Filter::Brew && query.trimmed().isEmpty()) {
             heading = Koi::tr("No Homebrew formulae available");
             info = Koi::tr("Koi found Homebrew but couldn’t load any formulae. Check your internet connection and refresh the catalog.");
         } else if (section == Filter::Updates) {
-            heading = checked ? "No updates available" : "Check for updates";
-            info = checked ? "Your package managers reported no available updates." :
-                             "Refresh Flatpak, APT, and available Homebrew sources to check installed software.";
+            heading = checked ? Koi::tr("No updates available") : Koi::tr("Check for updates");
+            info = checked ? Koi::tr("Your package managers reported no available updates.") :
+                             Koi::tr("Refresh Flatpak, APT, and available Homebrew sources to check installed software.");
         }
         center->addWidget(label(heading,17,QFont::DemiBold),0,Qt::AlignCenter);
         auto msg = paragraph(info);
@@ -309,7 +309,7 @@ void Window::showResults(QList<int> indices) {
     }
     const auto count = QLocale().toString(indices.size());
     const auto sortHint = installedSection(section) ? Koi::tr("  ·  Name A–Z") : QString();
-    layout->addWidget(label(count + (indices.size()==1 ? " result" : " results") + sortHint,12,QFont::Normal,true));
+    layout->addWidget(label(count + (indices.size()==1 ? Koi::tr(" result") : Koi::tr(" results")) + sortHint,12,QFont::Normal,true));
     if (!resultView) {
         resultView = new QListView(container);
         resultView->setModel(new Design::Model(resultView));
@@ -410,7 +410,7 @@ void Window::discover(QVBoxLayout *body) {
         for (const auto &[index,rating] : apps) {
             const auto &app = catalog.apps.at(index);
             const auto score = !votesNeeded ? app.provider() : QString("★ %1").arg(rating.average,0,'f',2);
-            const auto votes = !votesNeeded ? (app.installed ? Koi::tr("Installed") : app.toolkitEstimate()) : QLocale().toString(rating.count) + " ratings";
+            const auto votes = !votesNeeded ? (app.installed ? Koi::tr("Installed") : app.toolkitEstimate()) : QLocale().toString(rating.count) + Koi::tr(" ratings");
             if (group->count()) group->addWidget(rule());
             auto entry = Controls::ratedAppRow(app,score,votes,devicePixelRatioF());
             connect(entry,&QPushButton::clicked,this,[this,app] {

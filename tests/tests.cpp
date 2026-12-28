@@ -11,6 +11,8 @@
 #include <QJsonObject>
 #include <QStandardPaths>
 #include <QCoreApplication>
+#include <QTranslator>
+#include "i18n.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -135,6 +137,25 @@ static void verifyPreviews() {
     candidate.plan.checked = true;
     candidate.plan.additional = {"liba"};
     candidate.plan.downloadTotal = "3.2 MB";
+    {
+        class FixtureTranslator final : public QTranslator {
+        public:
+            bool isEmpty() const override { return false; }
+            QString translate(const char *context,const char *source,const char *,int) const override {
+                if (qstrcmp(context,"Koi") != 0) return {};
+                if (qstrcmp(source,"Architecture") == 0) return "Processor type";
+                if (qstrcmp(source,"Remove") == 0) return "Uninstall";
+                return {};
+            }
+        } translator;
+        CHECK(QCoreApplication::installTranslator(&translator));
+        const auto localized = candidate.review(app);
+        CHECK(localized.facts.contains({"Processor type",app.arch}));
+        CHECK(localized.technical.contains({"Package ID",app.id}));
+        CHECK(Koi::tr("Remove") == "Uninstall");
+        CHECK(Job(app,Action::Remove).verb() == "Remove");
+        CHECK(QCoreApplication::removeTranslator(&translator));
+    }
     const auto apt = candidate.review(app);
     CHECK(apt.facts.contains({"Version",app.version}) && apt.facts.contains({"Architecture",app.arch}));
     CHECK(!apt.facts.contains({"Est. download","3.2 MB"}) && apt.facts.contains({"Package size",p.downloadSize}));

@@ -177,7 +177,7 @@ void Window::sourceSetup(QVBoxLayout *body) {
     if (add) {
         auto enable = button(Koi::tr("Add Flathub…"),"action");
         whenIdle(enable);
-        connect(enable,&QPushButton::clicked,this,[this] { reviewSource(flathub,RemoteAction::Add,"Add"); });
+        connect(enable,&QPushButton::clicked,this,[this] { reviewSource(flathub,RemoteAction::Add,Koi::tr("Add")); });
         actions->addWidget(enable);
     } else if (catalog.flatpakState != FlatpakState::Disabled) {
         actions->addWidget(check(Koi::tr("Refresh Catalog"),true));
@@ -195,23 +195,26 @@ void Window::manageSources() {
 
 void Window::reviewSource(Remote remote, RemoteAction action, const QString &verb, QDialog *dialog) {
     if (loading) return;
-    const auto scope = remote.scope == "user" ? "your account" : "all users";
+    const auto scope = remote.scope == "user" ? Koi::tr("your account") : Koi::tr("all users");
     const auto url = QUrl(remote.url).adjusted(QUrl::RemoveUserInfo|QUrl::RemoveQuery|QUrl::RemoveFragment).toDisplayString();
-    QString review = remote.name + " for " + scope + "\n" + url;
-    if (action == RemoteAction::Add) review += "\n\nThis source can provide software and updates. Only add sources you trust.";
+    QString review = Koi::tr("%1 for %2").arg(remote.name,scope) + "\n" + url;
+    if (action == RemoteAction::Add) review += Koi::tr("\n\nThis source can provide software and updates. Only add sources you trust.");
     if (action == RemoteAction::Disable || action == RemoteAction::Remove)
-        review += "\n\nApps from this source may stop receiving updates. Installed apps and their data will be kept.";
-    if (!messageDialog(dialog ? static_cast<QWidget *>(dialog) : this,verb + " source?",review,verb)) return;
+        review += Koi::tr("\n\nApps from this source may stop receiving updates. Installed apps and their data will be kept.");
+    if (!messageDialog(dialog ? static_cast<QWidget *>(dialog) : this,Koi::tr("%1 source?").arg(verb),review,verb,action == RemoteAction::Remove)) return;
     if (smoke || loading) return;
     if (dialog) dialog->accept();
     App source;
     source.source = Source::Flatpak;
     source.scope = remote.scope;
     source.id = source.name = remote.name;
-    perform(source,verb + " Source",Koi::tr("Updating software sources…"),
+    const auto operation = action == RemoteAction::Add ? QT_TRANSLATE_NOOP("Koi","Add Source") :
+        action == RemoteAction::Enable ? QT_TRANSLATE_NOOP("Koi","Enable Source") :
+        action == RemoteAction::Disable ? QT_TRANSLATE_NOOP("Koi","Disable Source") : QT_TRANSLATE_NOOP("Koi","Remove Source");
+    perform(source,operation,Koi::tr("Updating software sources…"),
             [remote,action] { return editRemote(remote,action); },[this](Result result) {
         if (!result.ok) notice(Koi::tr("Could not update the source."),result.text);
-        else reload(true,false,"Software sources updated.");
+        else reload(true,false,Koi::tr("Software sources updated."));
     });
 }
 
@@ -256,14 +259,14 @@ void Window::sourcesDialog(const Sources &available) {
     items->addWidget(label(Koi::tr("Flatpak"),15,QFont::DemiBold));
     for (const auto &error : available.errors) items->addWidget(paragraph(error));
     for (const auto &remote : available.remotes) {
-        const auto title = remote.name + (remote.scope == "user" ? "  ·  Current user" : "  ·  All users");
+        const auto title = remote.name + (remote.scope == "user" ? Koi::tr("  ·  Current user") : Koi::tr("  ·  All users"));
         if (!remote.disabled) preferred->addItem(title,remote.channel());
         auto box = panel(items);
         auto line = row(box);
         auto name = label(title,13,QFont::DemiBold);
         name->setWordWrap(true);
         line->addWidget(name,1);
-        const QString verb = remote.disabled ? "Enable" : "Disable";
+        const QString verb = remote.disabled ? Koi::tr("Enable") : Koi::tr("Disable");
         auto toggle = button(verb,"secondary");
         auto remove = button(Koi::tr("Remove"),"remove");
         line->addWidget(toggle);
@@ -271,7 +274,7 @@ void Window::sourcesDialog(const Sources &available) {
         connect(toggle,&QPushButton::clicked,&dialog,[&,remote,verb] {
             reviewSource(remote,remote.disabled ? RemoteAction::Enable : RemoteAction::Disable,verb,&dialog);
         });
-        connect(remove,&QPushButton::clicked,&dialog,[&,remote] { reviewSource(remote,RemoteAction::Remove,"Remove",&dialog); });
+        connect(remove,&QPushButton::clicked,&dialog,[&,remote] { reviewSource(remote,RemoteAction::Remove,Koi::tr("Remove"),&dialog); });
         box->addWidget(paragraph(QUrl(remote.url).adjusted(QUrl::RemoveUserInfo|QUrl::RemoveQuery|QUrl::RemoveFragment).toDisplayString()));
     }
     preferred->setCurrentIndex(qMax(0,preferred->findData(catalog.preferredChannel)));
@@ -311,10 +314,10 @@ void Window::sourcesDialog(const Sources &available) {
     connect(addButton,&QPushButton::clicked,&dialog,[&] {
         Remote target{scope->currentIndex() ? "system" : "user",name->text().trimmed(),url->text().trimmed()};
         if (sourceArgs(target,RemoteAction::Add).isEmpty()) {
-            messageDialog(&dialog,Koi::tr("Invalid Source"),"Enter a name and an HTTPS URL ending in .flatpakrepo.");
+            messageDialog(&dialog,Koi::tr("Invalid Source"),Koi::tr("Enter a name and an HTTPS URL ending in .flatpakrepo."));
             return;
         }
-        reviewSource(target,RemoteAction::Add,"Add",&dialog);
+        reviewSource(target,RemoteAction::Add,Koi::tr("Add"),&dialog);
     });
     items->addWidget(rule());
     items->addWidget(label(Koi::tr("Debian & APT"),15,QFont::DemiBold));
@@ -334,7 +337,7 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     const bool repo = file.kind == "flatpakrepo";
     QDialog dialog(this);
     dialog.setFixedWidth(qMin(560,width()-40));
-    auto body = dialogBody(dialog,repo ? "Review Flatpak Source" : "Review Flatpak Installation");
+    auto body = dialogBody(dialog,repo ? Koi::tr("Review Flatpak Source") : Koi::tr("Review Flatpak Installation"));
     auto scope = Controls::picker();
     scope->addItems({Koi::tr("Current user"),Koi::tr("All users")});
     scope->setAccessibleName(Koi::tr("Installation"));
@@ -349,8 +352,8 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     }
     QStringList lines;
     if (!file.ref.isEmpty()) lines << file.ref;
-    if (!file.origin.isEmpty()) lines << "Source  ·  " + file.origin;
-    if (!file.runtimeRepo.isEmpty()) lines << "Runtime source  ·  " + file.runtimeRepo;
+    if (!file.origin.isEmpty()) lines << Koi::tr("Source  ·  ") + file.origin;
+    if (!file.runtimeRepo.isEmpty()) lines << Koi::tr("Runtime source  ·  ") + file.runtimeRepo;
     if (!repo) {
         lines << file.preview.accessLevel();
         if (!file.preview.permissions.isEmpty()) lines << file.preview.permissions;
@@ -378,9 +381,9 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     item.arch = file.ref.section('/',2,2);
     item.scope = target;
     perform(item,repo ? "Add Source" : "Install Flatpak File",
-            repo ? "Adding source…" : "Installing " + file.name + "…",
+            repo ? Koi::tr("Adding source…") : Koi::tr("Installing %1…").arg(file.name),
             [file,target] { return applyFlatpakFile(file,target); },[this,repo](Result result) {
-        if (result.ok) reload(repo,false,repo ? "Source added." : "Flatpak installed.");
+        if (result.ok) reload(repo,false,repo ? Koi::tr("Source added.") : Koi::tr("Flatpak installed."));
         else notice(Koi::tr("Flatpak could not apply the file."),result.text);
     });
 }

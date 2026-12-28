@@ -13,9 +13,9 @@ using namespace Store;
 
 QString Window::description(const App &app) {
     if (app.source == Source::Flatpak)
-        return app.provider() + "  ·  " + app.origin + (app.scope == "system" ? "  ·  All users" : "  ·  Current user") +
+        return app.provider() + "  ·  " + app.origin + (app.scope == "system" ? Koi::tr("  ·  All users") : Koi::tr("  ·  Current user")) +
                "  ·  " + app.ref.section('/',2);
-    return app.provider() + (app.system ? "  ·  System app" : "");
+    return app.provider() + (app.system ? Koi::tr("  ·  System app") : "");
 }
 
 static QString shortPath(QString path) {
@@ -136,7 +136,7 @@ void Window::detail(QVBoxLayout *body, const App &app) {
             if (other.source == Source::Apt) title += "  ·  " + other.id;
             if (!other.arch.isEmpty()) title += "  ·  " + other.arch;
             if (!other.version.isEmpty()) title += "  ·  " + other.version;
-            if (other.installed) title += "  ·  Installed";
+            if (other.installed) title += Koi::tr("  ·  Installed");
             picker->addItem(title,other.key());
             if (other.key() == app.key()) picker->setCurrentIndex(picker->count()-1);
         }
@@ -175,7 +175,7 @@ void Window::detail(QVBoxLayout *body, const App &app) {
     auto clean = button(Koi::tr("Clear Cache"),"text");
     whenIdle(clean,canClean);
     clean->setToolTip(inspecting ? Koi::tr("Checking app folders…") : canClean ? Koi::tr("Clear private cache and temporary files") :
-                      "No private cache or temporary folder was found.");
+                      Koi::tr("No private cache or temporary folder was found."));
     connect(clean,&QPushButton::clicked,this,[this,app] { cleanup(app); });
     actions->addWidget(clean);
     auto remove = button(Koi::tr("Remove…"),"text");
@@ -197,7 +197,7 @@ void Window::detail(QVBoxLayout *body, const App &app) {
         auto folders = panel(body);
         for (const auto &folder : std::as_const(paths)) {
             auto h = row(folders);
-            auto key = label(folder.label,13,QFont::DemiBold,true);
+            auto key = label(Koi::tr(folder.label.toUtf8().constData()),13,QFont::DemiBold,true);
             key->setFixedWidth(136);
             key->setWordWrap(true);
             h->addWidget(key);
@@ -206,7 +206,7 @@ void Window::detail(QVBoxLayout *body, const App &app) {
             value->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
             value->setToolTip(folder.path);
             h->addWidget(value,1);
-            if (folder.path.startsWith('/') && folder.label != "Declared file access") {
+            if (folder.path.startsWith('/') && folder.directory) {
                 auto show = button(Koi::tr("Show"));
                 show->setAccessibleName(Koi::tr("Show ") + folder.path);
                 connect(show,&QPushButton::clicked,this,[this,path=folder.path] {

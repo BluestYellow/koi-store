@@ -156,7 +156,7 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
             line->addWidget(title,1);
             if (addon.installed) line->addWidget(label(Koi::tr("Installed"),12,QFont::Normal,true));
             auto view = button(Koi::tr("View"),"secondary");
-            view->setAccessibleName(Koi::tr("View ") + addon.name);
+            view->setAccessibleName(Koi::tr("View %1").arg(addon.name));
             line->addWidget(view);
             connect(view,&QPushButton::clicked,this,[this,key=addon.key()] {
                 const auto i = catalog.find(key);
@@ -209,7 +209,7 @@ void Window::previewContent(QVBoxLayout *body, const App &app, const Store::Pack
     }
     if (!p.notes.isEmpty()) {
         body->addWidget(rule());
-        excerpt(body,"What’s New in " + p.release,p.notes,280);
+        excerpt(body,Koi::tr("What’s New in %1").arg(p.release),p.notes,280);
     }
     body->addWidget(rule());
     body->addWidget(label(Koi::tr("Package information"),17,QFont::DemiBold));

@@ -49,6 +49,7 @@ void Window::aboutDialog() {
     addFact(Koi::tr("Interface"),"Qt Widgets");
 #endif
     addFact(Koi::tr("Architecture"),QSysInfo::buildCpuArchitecture());
+    addFact(Koi::tr("License"),"BSD-3-Clause");
     addFact(Koi::tr("Application ID"),QApplication::desktopFileName());
 
     const QUrl repository(QStringLiteral("https://github.com/BluestYellow/koi-store"));

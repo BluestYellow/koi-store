@@ -63,7 +63,7 @@ QCheckBox *checkBox(const QString &title) {
     return host;
 }
 
-bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action) {
+bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QString &message, const QString &action, bool destructive) {
 #ifdef STORE_CUTEFISH_CONTROLS
     // Keep long manifests, paths and checksums in a scrollable review.
     if (message.size() > 600 || title.size() > 80) return false;
@@ -78,7 +78,7 @@ bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QStri
     alert->setText(message.toStdString());
     alert->cancel()->setText(Koi::tr("Cancel").toStdString());
     alert->confirm()->setText(action.toStdString());
-    alert->confirm()->setDestructive(action == "Remove" || action == "Clear Files");
+    alert->confirm()->setDestructive(destructive);
     const auto width = ui::AlertView::kWidth;
     const auto height = qCeil(alert->heightForWidth(width));
     if (height + 64 > dialog.screen()->availableGeometry().height()) return false;
@@ -111,7 +111,7 @@ bool alert(QDialog &dialog, QVBoxLayout *body, const QString &title, const QStri
     };
     return true;
 #else
-    Q_UNUSED(dialog); Q_UNUSED(body); Q_UNUSED(title); Q_UNUSED(message); Q_UNUSED(action);
+    Q_UNUSED(dialog); Q_UNUSED(body); Q_UNUSED(title); Q_UNUSED(message); Q_UNUSED(action); Q_UNUSED(destructive);
     return false;
 #endif
 }

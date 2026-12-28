@@ -19,8 +19,8 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
     if (refresh) Design::listings().clear();
     if (refresh && !selected && section == Filter::Discover && query.trimmed().isEmpty())
         requestRatings(true);
-    if (!completion.isEmpty()) busy(completion + " Refreshing catalog…");
-    else busy(updates ? "Checking installed software for updates…" : "Reading app catalogs…");
+    if (!completion.isEmpty()) busy(completion + Koi::tr(" Refreshing catalog…"));
+    else busy(updates ? Koi::tr("Checking installed software for updates…") : Koi::tr("Reading app catalogs…"));
     const QString checking = !automatic && updates && selected ? selected->key() : QString();
     const auto scope = !automatic && updates && selected ? std::optional(selected->source) : std::nullopt;
     CatalogReady first;
@@ -63,7 +63,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         if (!catalog.warnings.isEmpty()) catalogWarning(completion,updates);
         else if (!completion.isEmpty()) notice(completion);
         else if (selected && selected->key() == checking)
-            notice(selected->next.isEmpty() ? "No update found for " + selected->name + "." : "An update is available for " + selected->name + ".");
+            notice((selected->next.isEmpty() ? Koi::tr("No update found for %1.") : Koi::tr("An update is available for %1.")).arg(selected->name));
         else if (updates) notice(Koi::tr("Update check complete."));
         else if (recheckBrew) notice(catalog.brew.isEmpty()
             ? Koi::tr("Homebrew was not found. Choose Install Homebrew to set it up.")
@@ -93,16 +93,16 @@ void Window::change(App app, Action action, Store::Deb deb) {
         app.revision = details.revision;
     }
     if (app.source == Source::File || app.source == Source::Apt) app.approvedPlan = details.plan;
-    const QString verb = action == Action::Install ? "Install" : "Update";
+    const QString verb = action == Action::Install ? Koi::tr("Install") : Koi::tr("Update");
     if (action == Action::Install) {
         if (!selected || selected->key() != app.key() || inspecting) return;
         if (!installDialog(this,app,details)) return;
     } else {
         QString message = description(app) + "\n" + (app.ref.isEmpty() ? app.id : app.ref);
         if (!app.version.isEmpty()) message += "  " + app.version;
-        message += "  →  " + app.next + "\n\nRequired dependencies may also be installed.";
-        if (!details.plan.additional.isEmpty()) message += "\nAlso installs: " + details.plan.additional.join(", ");
-        if (!details.plan.upgrades.isEmpty()) message += "\nAlso updates: " + details.plan.upgrades.join(", ");
+        message += "  →  " + app.next + Koi::tr("\n\nRequired dependencies may also be installed.");
+        if (!details.plan.additional.isEmpty()) message += Koi::tr("\nAlso installs: ") + details.plan.additional.join(", ");
+        if (!details.plan.upgrades.isEmpty()) message += Koi::tr("\nAlso updates: ") + details.plan.upgrades.join(", ");
         if (!details.permissionChanges.isEmpty()) message += "\n\n" + details.permissionChanges;
         if (!messageDialog(this,verb + " " + app.name + "?",message,verb)) return;
     }
@@ -111,8 +111,8 @@ void Window::change(App app, Action action, Store::Deb deb) {
 
 void Window::installFile(const QString &path) {
     if (loading || smoke) return;
-    const auto file = path.isEmpty() ? QFileDialog::getOpenFileName(this,"Open Package",
-        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),"Software (*.deb *.flatpak *.flatpakref *.flatpakrepo)") : path;
+    const auto file = path.isEmpty() ? QFileDialog::getOpenFileName(this,Koi::tr("Open Package"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),Koi::tr("Software") + " (*.deb *.flatpak *.flatpakref *.flatpakrepo)") : path;
     if (file.isEmpty()) return;
     busy(Koi::tr("Reading package metadata…"));
     if (!file.endsWith(".deb",Qt::CaseInsensitive)) {
@@ -175,6 +175,6 @@ void Window::cleanup(const App &app) {
     if (!cacheDialog(this,app,dirs) || serial != generation || loading) return;
     perform(app,"Clear Cache",Koi::tr("Clearing cache…"),
             [app,approved=paths] { return Store::clearCache(app,approved); },[this](Store::Result result) {
-        notice(result.ok ? result.text : "Cleanup incomplete.",result.ok ? QString() : result.text);
+        notice(result.ok ? result.text : Koi::tr("Cleanup incomplete."),result.ok ? QString() : result.text);
     });
 }

@@ -16,7 +16,7 @@ void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Previ
 QWidget *technicalDetails(const Store::PackageReview &review, const Store::Preview &preview);
 bool installDialog(QWidget *parent, const Store::App &app, const Store::Preview &preview);
 QVBoxLayout *dialogBody(QDialog &dialog, const QString &title);
-bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action = {});
+bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action = {}, bool destructive = false);
 QLabel *label(const QString &text, int pixels, int weight = QFont::Normal, bool muted = false);
 QPushButton *button(const QString &text, const QString &kind = {});
 QFrame *rule();

@@ -110,7 +110,7 @@ void Window::verifyDialog(const QString &name) {
         if (cancel && cancel->width() > 40 && cancel->height() > 20) cancel->click();
         else { UI_CHECK(false); dialog->reject(); }
     });
-    UI_CHECK(!messageDialog(this,"Remove Example?","Example package for testing. No software will change.","Remove"));
+    UI_CHECK(!messageDialog(this,"Remove Example?","Example package for testing. No software will change.","Remove",true));
     // The offscreen platform has no compositor to reactivate the owner.
     activateWindow();
     QApplication::processEvents();

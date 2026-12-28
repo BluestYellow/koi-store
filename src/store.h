@@ -86,6 +86,7 @@ struct Folder {
     QString label, path;
     bool disposable = false;
     QByteArray fingerprint = {};
+    bool directory = true;
 };
 
 struct Deb {
