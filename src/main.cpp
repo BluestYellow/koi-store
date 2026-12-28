@@ -56,11 +56,17 @@ int main(int argc, char **argv) {
     parser.addVersionOption();
     parser.addPositionalArgument("package", "Review a local package, Flatpak source, or AppStream link.", "[file or link]");
     parser.addOption({"background","Monitor updates only when enabled in preferences."});
+#ifdef STORE_UI_TESTS
     parser.addOption({"smoke-test", "Render the interface offscreen and exit without installing software."});
+#endif
     parser.addOption({"show-app", "Open a catalog entry by package ID.", "id"});
     parser.process(app);
     const auto path = parser.positionalArguments().value(0);
+#ifdef STORE_UI_TESTS
     const bool smoke = parser.isSet("smoke-test");
+#else
+    constexpr bool smoke = false;
+#endif
     const bool background = !smoke && parser.isSet("background");
     const int mode = QSettings().value("updates/mode",0).toInt();
     if (background && (mode < 1 || mode > 2)) return 0;

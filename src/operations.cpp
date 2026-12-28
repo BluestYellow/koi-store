@@ -68,7 +68,9 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         else if (recheckBrew) notice(catalog.brew.isEmpty()
             ? Koi::tr("Homebrew was not found. Choose Install Homebrew to set it up.")
             : Koi::tr("Homebrew detected."));
+#ifdef STORE_UI_TESTS
         if (smoke) { QTimer::singleShot(120,this,&Window::verifyUi); return; }
+#endif
         if (automatic && requests.isEmpty()) finishScheduledCheck();
     });
 }

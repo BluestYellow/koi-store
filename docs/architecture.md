@@ -115,7 +115,7 @@ Run the following commands after a release build for additional local checks.
 ./build/release/store-tests --inventory
 ./build/release/store-tests --simulate ./build/packages/koi-store_0.18.0-1_amd64.deb
 mkdir -p build/screens
-QT_QPA_PLATFORM=offscreen STORE_TEST_OUTPUT="$PWD/build/screens" ./build/release/koi-store --smoke-test
+QT_QPA_PLATFORM=offscreen STORE_TEST_OUTPUT="$PWD/build/screens" ./build/release/koi-store-ui-tests --smoke-test
 ```
 
 Inventory output and screenshots can include local application names and paths. Keep them private. The simulation uses PackageKit to preview the local file and the ninja-build package when it is available and not installed. It does not approve either transaction. Before a public release, verify the Polkit dialog, cancellation, real APT changes, and a real Linux Homebrew installation in a disposable desktop session.

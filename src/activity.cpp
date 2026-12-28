@@ -132,7 +132,10 @@ void Window::notifyDesktop(const QString &summary, const QString &message) {
 }
 
 void Window::enqueue(const QList<Store::Job> &jobs) {
-    if ((smoke && !simulateJob) || (loading && !queue.current) || jobs.isEmpty()) return;
+#ifdef STORE_UI_TESTS
+    if (smoke && !simulateJob) return;
+#endif
+    if ((loading && !queue.current) || jobs.isEmpty()) return;
     for (const auto &job : jobs) {
         if (completedUpdates.contains(job.app.updateId()) || !queue.enqueue(job)) continue;
         failures.removeIf([&](const auto &failure) { return failure.first.app.updateId() == job.app.updateId(); });
@@ -166,7 +169,10 @@ void Window::perform(App app, const QString &operation, const QString &message, 
 }
 
 void Window::runNext() {
-    if ((smoke && !simulateJob) || queue.current) return;
+#ifdef STORE_UI_TESTS
+    if (smoke && !simulateJob) return;
+#endif
+    if (queue.current) return;
     if (!queue.startNext()) {
         busy({});
         QString summary = QString("%1 completed, %2 failed").arg(successes).arg(errors);
@@ -190,7 +196,9 @@ void Window::runNext() {
     busy(prefix + job.app.name + "…",true,&job.app);
     cancelJob = std::stop_source();
     async([this,job,brew=catalog.brew,path=logFile,history=log,stop=cancelJob.get_token()] {
+#ifdef STORE_UI_TESTS
         if (smoke) return std::make_pair(simulateJob(job),true);
+#endif
         const auto report = [this](const Store::Progress &event) {
             QMetaObject::invokeMethod(this,[this,event] { updateProgress(event); },Qt::QueuedConnection);
         };

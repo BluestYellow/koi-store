@@ -94,6 +94,7 @@ void Window::setupHomebrew() {
             reload(false,false,result.ok ? Koi::tr("Homebrew installed.") : Koi::tr("Homebrew setup incomplete."));
         });
     };
+#ifdef STORE_UI_TESTS
     if (smoke) {
         BrewSetup sample;
         sample.prefix = "/home/user/.linuxbrew";
@@ -101,6 +102,7 @@ void Window::setupHomebrew() {
         review(sample);
         return;
     }
+#endif
     busy(Koi::tr("Checking Homebrew prerequisites…"));
     async([data=catalog] { return prepareHomebrew(data); },review);
 }

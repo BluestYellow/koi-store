@@ -30,50 +30,394 @@
 using namespace Widgets;
 using namespace Store;
 
+// Report the exact predicate even when several checks fail in the same run.
+#define UI_CHECK(...) do { \
+    if (!(__VA_ARGS__)) { \
+        qCritical().noquote() << __FILE__ << __LINE__ << Q_FUNC_INFO << #__VA_ARGS__; \
+        uiPassed = false; \
+    } \
+} while (false)
+
+bool Window::capture(const QString &name) {
+    QApplication::processEvents();
+    auto image = grab();
+    const auto dir = qEnvironmentVariable("STORE_TEST_OUTPUT");
+    if (!dir.isEmpty() && !image.save(dir + "/" + name + ".png")) return false;
+    return !image.isNull();
+}
+
+void Window::verifyAbout(const QString &name) {
+    QPushButton *about = nullptr;
+    for (auto b : centralWidget()->findChildren<QPushButton *>("nav"))
+        if (b->accessibleName() == Koi::tr("About")) about = b;
+    if (!about || !about->isVisible() || about->focusPolicy() != Qt::TabFocus) {
+        UI_CHECK(false);
+        return;
+    }
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(dialog); return; }
+        UI_CHECK(dialog->windowTitle() == Koi::tr("About %1").arg(QApplication::applicationDisplayName()));
+        bool versionShown = false;
+        for (auto text : dialog->findChildren<QLabel *>())
+            if (text->isVisible() && text->text() == Koi::tr("Version %1").arg(QApplication::applicationVersion()))
+                versionShown = text->width() > text->fontMetrics().horizontalAdvance(text->text());
+        UI_CHECK(versionShown);
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
+        const auto url = QStringLiteral("https://github.com/BluestYellow/koi-store");
+        QPushButton *copy = nullptr;
+        QPushButton *github = nullptr;
+        for (auto b : dialog->findChildren<QPushButton *>("text")) {
+            if (b->text() == Koi::tr("Copy Details")) copy = b;
+            if (b->text() == Koi::tr("View on GitHub")) github = b;
+        }
+        UI_CHECK(github && github->isVisible() && github->isEnabled() && github->toolTip() == url);
+        if (copy) {
+            copy->click();
+            const auto details = QApplication::clipboard()->text();
+            UI_CHECK(copy->text() == Koi::tr("Copied") && details.contains(QApplication::applicationVersion())
+                && details.contains(QT_VERSION_STR) && details.contains(QApplication::desktopFileName())
+                && details.endsWith(url));
+        } else UI_CHECK(false);
+        QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+        QApplication::sendEvent(dialog,&escape);
+        if (dialog->isVisible()) { UI_CHECK(false); dialog->reject(); }
+    });
+    about->click();
+}
+
+void Window::verifySidebar() {
+    for (const auto &[filter,b] : std::as_const(navigation)) {
+        UI_CHECK(b->focusPolicy() == Qt::TabFocus);
+        UI_CHECK(b->isChecked() == (filter == section));
+        if (!b->isChecked()) continue;
+        const auto image = b->grab().toImage();
+        UI_CHECK(image.pixelColor(image.width()/2,0) != theme.accent);
+        UI_CHECK(image.pixelColor(image.width()*4/5,image.height()/2) != theme.rail);
+    }
+}
+
+void Window::verifyDialog(const QString &name) {
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(dialog); return; }
+        auto cancel = dialog->findChild<QPushButton *>("cancel");
+        UI_CHECK(cancel && cancel->isDefault());
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
+        if (cancel && cancel->width() > 40 && cancel->height() > 20) cancel->click();
+        else { UI_CHECK(false); dialog->reject(); }
+    });
+    UI_CHECK(!messageDialog(this,"Remove Example?","Example package for testing. No software will change.","Remove"));
+    // The offscreen platform has no compositor to reactivate the owner.
+    activateWindow();
+    QApplication::processEvents();
+}
+
+// Expand the disclosure and check what the user can actually read.
+static bool showsDetails(QDialog *dialog, const QStringList &expected) {
+    auto toggle = dialog->findChild<QPushButton *>("technicalDetails");
+    if (!toggle || !toggle->isVisible() || !toggle->isEnabled()) return false;
+    toggle->click();
+    QApplication::processEvents();
+    QStringList shown;
+    for (auto field : dialog->findChildren<QWidget *>("detailValue"))
+        if (field->isVisible()) shown << field->accessibleName();
+    for (auto caption : dialog->findChildren<QLabel *>())
+        if (caption->isVisible()) shown << caption->text();
+    toggle->click();
+    for (const auto &item : expected) {
+        if (item.isEmpty() || !shown.contains(item)) {
+            qWarning() << "Missing reviewed field" << item;
+            return false;
+        }
+    }
+    return true;
+}
+
+void Window::verifyInstall(const QString &name, bool local) {
+    App sample;
+    sample.source = local ? Source::File : Source::Flatpak;
+    sample.name = local ? "Example" : "Amberol";
+    sample.id = local ? "example" : "io.bassi.Amberol";
+    sample.arch = local ? "amd64" : "x86_64";
+    sample.version = "1.2.3";
+    if (!local) sample.icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+        "icons/Cutefish/apps/scalable/cutefish-music.svg");
+    Store::Preview info;
+    info.downloadSize = "5.5 MB";
+    if (local) sample.archiveDigest = QString(64,'b');
+    else info.revision = QString(64,'a');
+    info.summary = "Description shown on the package page";
+    info.license = "GPL-3.0-or-later";
+    if (!local) {
+        sample.origin = "flathub";
+        sample.flathub = true;
+        sample.scope = "system";
+        sample.ref = sample.id + "/x86_64/stable";
+        sample.runtime = "org.gnome.Platform/x86_64/51";
+        info.installedSize = "11.8 MB";
+        info.runtime = {"GNOME Platform 51","435.0 MB","1.1 GB"};
+        Store::readPermissions(info,sample.id,"[Application]\nname=" + sample.id +
+            "\n[Context]\nfilesystems=xdg-music:ro;\nsockets=pulseaudio;\ndevices=dri;\n");
+    }
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(dialog); return; }
+        auto cancel = dialog->findChild<QPushButton *>("cancel");
+        auto install = dialog->findChild<QPushButton *>("action");
+        UI_CHECK(cancel && cancel->isDefault() && install && !install->isDefault());
+        if (!install || !cancel) { UI_CHECK(false); dialog->reject(); return; }
+        auto review = dialog->findChild<QScrollArea *>();
+        if (!review) { UI_CHECK(false); dialog->reject(); return; }
+        UI_CHECK(!cancel->hasFocus() && !install->hasFocus() && dialog->findChild<QPushButton *>("technicalDetails") != nullptr);
+        UI_CHECK(!dialog->findChildren<QWidget *>("detailValue").isEmpty());
+        QStringList labels;
+        for (auto item : dialog->findChildren<QLabel *>())
+            if (item->isVisible()) labels << item->text();
+        UI_CHECK(labels.contains("Version 1.2.3"));
+        if (!local) UI_CHECK(labels.contains("Permissions") && labels.contains("Audio and microphone"));
+        if (local) UI_CHECK(labels.join(" ").contains("administrator") &&
+            showsDetails(dialog,{"File size",info.downloadSize,"SHA-256",sample.archiveDigest}));
+        else UI_CHECK(labels.contains("440.5 MB") && labels.join(" ").contains("GNOME Platform 51") &&
+            showsDetails(dialog,{"Remote","flathub","Branch","stable","Reviewed commit",info.revision}));
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
+        if (local) {
+            QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+            QApplication::sendEvent(dialog,&escape);
+            if (dialog->isVisible()) { UI_CHECK(false); dialog->reject(); }
+        } else if (!darkPreview) {
+            QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+            QApplication::sendEvent(review,&enter);
+            if (dialog->isVisible()) { UI_CHECK(false); dialog->reject(); }
+        } else cancel->click();
+    });
+    UI_CHECK(!installDialog(this,sample,info));
+    busy("Installing " + sample.name,true,&sample);
+    int idleActions = 0;
+    for (auto button : centralWidget()->findChildren<QPushButton *>()) {
+        if (!button->property("idleAction").toBool()) continue;
+        ++idleActions;
+        UI_CHECK(!button->isEnabled());
+    }
+    UI_CHECK(idleActions >= 2);
+    QCloseEvent close;
+    closeEvent(&close);
+    UI_CHECK(!close.isAccepted() && !isVisible() && writing);
+    show();
+    UI_CHECK(progress->maximum() == 0 && percent->isHidden());
+    updateProgress({local ? "Downloading packages…" : "GNOME Platform 51 (1 of 2)",63,"4.2 MB/s"});
+    QApplication::processEvents();
+    UI_CHECK(footer->isVisible() && progress->value() == 63 && percent->text() == "63%");
+    UI_CHECK(stage->text().contains(sample.provider()) && rate->isVisible() && dismiss->isHidden());
+    if (!saveDir.isEmpty()) {
+        UI_CHECK(capture(name + "-activity"));
+        UI_CHECK(centralWidget()->grab(footer->geometry()).save(saveDir + "/" + name + "-progress.png"));
+    }
+    updateProgress({"Finishing up…"});
+    UI_CHECK(progress->maximum() == 0 && percent->isHidden() && rate->isHidden());
+    busy({});
+    UI_CHECK(footer->isHidden());
+    for (auto button : centralWidget()->findChildren<QPushButton *>())
+        if (button->property("idleAction").toBool()) UI_CHECK(button->isEnabled());
+    activateWindow();
+    QApplication::processEvents();
+}
+
+void Window::verifyRemoval(const QString &name, bool available, RemovalChoice expected, Source provider) {
+    App sample;
+    sample.name = "Amberol";
+    sample.icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+        "icons/Cutefish/apps/scalable/cutefish-music.svg");
+    sample.id = "io.bassi.Amberol";
+    sample.arch = "x86_64";
+    sample.installed = true;
+    sample.source = Source::Flatpak;
+    sample.scope = "system";
+    sample.flathub = true;
+    sample.origin = "flathub";
+    sample.ref = sample.id + "/x86_64/stable";
+    Store::RemovalReview review;
+    if (provider != Source::Flatpak) {
+        sample = {};
+        sample.source = provider;
+        sample.name = sample.id = provider == Source::Brew ? "jq" : "example-player";
+        sample.installed = true;
+        sample.version = "1.2.3";
+        sample.arch = "amd64";
+        review = Store::reviewRemoval(sample);
+    } else if (available) review = {QDir::homePath()+"/.var/app/"+sample.id,{},"sample"};
+    else review.reason = "Another installation or branch may use this folder.";
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(dialog); return; }
+        auto cancel = dialog->findChild<QPushButton *>("cancel");
+        auto remove = dialog->findChild<QPushButton *>("remove");
+        auto deep = dialog->findChild<QCheckBox *>("deepCleanup");
+        UI_CHECK(cancel && cancel->isDefault() && !cancel->hasFocus() && remove && !remove->isDefault());
+        UI_CHECK(bool(deep) == available && (!deep || !deep->isChecked()));
+        if (provider != Source::Flatpak) {
+            QStringList captions;
+            for (auto field : dialog->findChildren<QLabel *>()) captions << field->text();
+            UI_CHECK(captions.contains(review.reason) && !captions.join(" ").contains("Deep cleanup"));
+        }
+        if (deep && expected != RemovalChoice::Remove) {
+            deep->click();
+            UI_CHECK(remove && remove->text() == "Remove and Clean Up");
+        }
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
+        if (expected == RemovalChoice::Cancel) {
+            QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+            QApplication::sendEvent(dialog,&enter);
+            if (dialog->isVisible()) { UI_CHECK(false); dialog->reject(); }
+        } else if (remove) remove->click();
+        else dialog->reject();
+    });
+    UI_CHECK(removalDialog(this,sample,review) == expected);
+    activateWindow();
+    QApplication::processEvents();
+}
+
+void Window::verifySetup(const QString &suffix) {
+    const auto saved = catalog;
+    catalog = {};
+    catalog.flatpakState = FlatpakState::NoSources;
+    auto findAction = [&](const QString &text) -> QPushButton * {
+        if (scrollArea) for (auto b : scrollArea->findChildren<QPushButton *>())
+            if (b->text() == text) return b;
+        return nullptr;
+    };
+    auto click = [&](const QString &text) {
+        if (auto b = findAction(text)) b->click();
+        else { qWarning() << "Missing setup action" << text; UI_CHECK(false); }
+    };
+    navigate(Filter::Discover);
+    UI_CHECK(capture("setup" + suffix));
+    click("Set Up Flatpak");
+    UI_CHECK(section == Filter::Flatpak && capture("setup-flatpak" + suffix));
+    auto cancelReview = [&](const QString &action, const QString &file) {
+        auto add = findAction(action);
+        if (!add) { UI_CHECK(false); return; }
+        QTimer::singleShot(0,add,[&] {
+            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) { UI_CHECK(dialog); return; }
+            auto cancel = dialog->findChild<QPushButton *>("cancel");
+            UI_CHECK(cancel && cancel->isDefault());
+            if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + file + suffix + ".png"));
+            dialog->reject();
+        });
+        add->click();
+        UI_CHECK(!loading);
+        activateWindow();
+    };
+    cancelReview("Add Flathub…","setup-review");
+    for (auto state : {FlatpakState::Disabled,FlatpakState::Configured,FlatpakState::Unavailable}) {
+        catalog.flatpakState = state;
+        render();
+        UI_CHECK(!findAction("Add Flathub…") && findAction("Software Sources"));
+    }
+    catalog.flatpakState = FlatpakState::Missing;
+    render();
+    click("Copy Command");
+    UI_CHECK(QApplication::clipboard()->text() == "sudo apt install flatpak");
+    back();
+    click("Set Up Homebrew");
+    UI_CHECK(section == Filter::Brew && capture("setup-brew" + suffix));
+    UI_CHECK(!findAction("Copy Command") && findAction("Check Again"));
+    cancelReview("Install Homebrew…","setup-brew-review");
+    back();
+    click("Dismiss");
+    UI_CHECK(!findAction("Set Up Homebrew") && !findAction("Set Up Flatpak"));
+    suggestionsDismissed = false;
+    catalog.flatpakState = FlatpakState::Configured;
+    catalog.brew = "/example/bin/brew";
+    render();
+    UI_CHECK(findAction("Check Flatpak") != nullptr);
+    navigate(Filter::Brew);
+    UI_CHECK(findAction("Retry Inventory") && !findAction("Install Homebrew…"));
+    back();
+    UI_CHECK(!findAction("Set Up Homebrew") && !findAction("Set Up Flatpak"));
+    catalog = saved;
+    render();
+}
+
+void Window::verifyBatch(const QString &name) {
+    App one, two;
+    one.id = one.name = "Editor";
+    one.installed = true;
+    one.next = "2.1";
+    one.version = "2.0";
+    one.approvedPlan.checked = true;
+    one.updateBytes = 4200000;
+    two = one;
+    two.id = "org.example.Player";
+    two.name = "Player";
+    two.source = Source::Flatpak;
+    two.origin = "flathub";
+    two.scope = "user";
+    two.arch = "x86_64";
+    two.ref = two.id + "/x86_64/stable";
+    two.revision = QString(64,'a');
+    two.accessChanges = "Added access to your home folder.";
+    QTimer::singleShot(0,this,[&] {
+        auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!modal) { UI_CHECK(false); return; }
+        const auto choices = modal->findChildren<QCheckBox *>("updateChoice");
+        auto toggle = modal->findChild<QPushButton *>("toggleSelection");
+        auto apply = modal->findChild<QPushButton *>("action");
+        if (choices.size() != 2 || !toggle || !apply) { UI_CHECK(false); modal->reject(); return; }
+        auto warning = modal->findChild<QLabel *>("accessChanges");
+        UI_CHECK(warning && warning->isVisible() && warning->text() == two.accessChanges);
+        UI_CHECK(apply->text() == "Update All" && choices.last()->accessibleDescription().contains("flathub"));
+        toggle->click();
+        UI_CHECK(!apply->isEnabled() && !choices.first()->isChecked() && !choices.last()->isChecked());
+        toggle->click();
+        choices.first()->click();
+        UI_CHECK(apply->isEnabled() && apply->text() == "Update Selected");
+        if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/" + name + ".png"));
+        modal->accept();
+    });
+    const auto chosen = reviewUpdates({one,two});
+    UI_CHECK(chosen.size() == 1 && chosen.first().id == two.id);
+}
+
 void Window::verifyUi() {
     if (loadingRatings || listingDelay.isActive() || !fetching.isEmpty()) {
         QTimer::singleShot(20,this,&Window::verifyUi);
         return;
     }
-    auto capture = [this](const QString &name) {
-        QApplication::processEvents();
-        auto image = grab();
-        const auto dir = qEnvironmentVariable("STORE_TEST_OUTPUT");
-        if (!dir.isEmpty() && !image.save(dir + "/" + name + ".png")) return false;
-        return !image.isNull();
-    };
-    bool ok = capture(integrated ? "controls-hover" : "discover");
+    saveDir = qEnvironmentVariable("STORE_TEST_OUTPUT");
+    UI_CHECK(capture(integrated ? "controls-hover" : "discover"));
     bool finished = false;
     auto verifyContrast = [&] {
-        ok &= Design::contrast(theme.muted,theme.panel) >= 4.5;
-        ok &= Design::contrast(theme.muted,theme.rail) >= 4.5;
-        ok &= Design::contrast(Qt::white,theme.accent) >= 4.5;
+        UI_CHECK(Design::contrast(theme.muted,theme.panel) >= 4.5);
+        UI_CHECK(Design::contrast(theme.muted,theme.rail) >= 4.5);
+        UI_CHECK(Design::contrast(Qt::white,theme.accent) >= 4.5);
 #ifdef STORE_CUTEFISH_CONTROLS
-        ok &= Design::contrast(Qt::white,theme.danger) >= 4.5;
+        UI_CHECK(Design::contrast(Qt::white,theme.danger) >= 4.5);
 #endif
     };
     verifyContrast();
     const auto unavailable = catalog.incomplete;
     catalog.incomplete = {Source::Apt,Source::Brew};
     catalogWarning({},true);
-    ok &= statusMessage.contains("APT") && statusMessage.contains("Homebrew") && retryCatalog->isVisible();
+    UI_CHECK(statusMessage.contains("APT") && statusMessage.contains("Homebrew") && retryCatalog->isVisible());
     catalog.incomplete = unavailable;
     notice({});
-    ok &= retryCatalog->isHidden();
+    UI_CHECK(retryCatalog->isHidden());
     const auto priorLog = log;
     perform(App{},"Clear Cache","Cleanup fixture",[] { return Result{false,"Timeout"}; },
             [&finished](Result result) { finished = !result.ok; });
-    ok &= writing && pool.waitForDone(5000);
+    UI_CHECK(writing && pool.waitForDone(5000));
     QApplication::processEvents();
-    ok &= finished && !writing && !log.records.isEmpty() &&
-          log.records.first().toObject()["auxiliary"].toBool();
+    UI_CHECK(finished && !writing && !log.records.isEmpty() &&
+          log.records.first().toObject()["auxiliary"].toBool());
     log = priorLog;
     const auto originalRequests = requests;
     busy("Loading fixture");
     activateStore("first.deb",{});
     activateStore({},"org.example.Second");
-    ok &= requests.size() == originalRequests.size()+2 && !nextRequest->isEnabled();
-    ok &= requests.at(originalRequests.size()).first == "first.deb" && requests.last().second == "org.example.Second";
+    UI_CHECK(requests.size() == originalRequests.size()+2 && !nextRequest->isEnabled());
+    UI_CHECK(requests.at(originalRequests.size()).first == "first.deb" && requests.last().second == "org.example.Second");
     requests = originalRequests;
     busy({});
     const auto priorStatus = statusMessage;
@@ -83,95 +427,46 @@ void Window::verifyUi() {
         deadline.start();
         while (!statusMessage.contains("Launch fixture") && deadline.elapsed() < 2000)
             QApplication::processEvents(QEventLoop::AllEvents,10);
-        ok &= statusMessage.contains("Launch fixture");
+        UI_CHECK(statusMessage.contains("Launch fixture"));
         notice(priorStatus);
     }
-    const auto saveDir = qEnvironmentVariable("STORE_TEST_OUTPUT");
-    if (!saveDir.isEmpty()) ok &= windowIcon().pixmap(128,128).save(saveDir + "/icon.png");
+
+    if (!saveDir.isEmpty()) UI_CHECK(windowIcon().pixmap(128,128).save(saveDir + "/icon.png"));
     if (integrated) {
         auto close = centralWidget()->findChild<QAbstractButton *>("captionClose");
         auto minimize = centralWidget()->findChild<QAbstractButton *>("captionMinimize");
         auto maximize = centralWidget()->findChild<QAbstractButton *>("captionMaximize");
         auto header = centralWidget()->findChild<QWidget *>("pageHeader");
         if (!close || !minimize || !maximize || !header) { QCoreApplication::exit(1); return; }
-        ok &= windowFlags().testFlag(Qt::FramelessWindowHint);
-        ok &= close->mapTo(this,QPoint(11,11)) == QPoint(19,20);
-        ok &= maximize->x() - minimize->x() == 23;
-        ok &= header->mapTo(this,QPoint(0,20)).y() == 20;
+        UI_CHECK(windowFlags().testFlag(Qt::FramelessWindowHint));
+        UI_CHECK(close->mapTo(this,QPoint(11,11)) == QPoint(19,20));
+        UI_CHECK(maximize->x() - minimize->x() == 23);
+        UI_CHECK(header->mapTo(this,QPoint(0,20)).y() == 20);
         maximize->click();
         QApplication::processEvents();
-        ok &= isMaximized() && maximize->accessibleName() == "Restore";
+        UI_CHECK(isMaximized() && maximize->accessibleName() == "Restore");
         maximize->click();
         QApplication::processEvents();
-        ok &= !isMaximized() && maximize->accessibleName() == "Maximize";
+        UI_CHECK(!isMaximized() && maximize->accessibleName() == "Maximize");
         minimize->click();
         QApplication::processEvents();
-        ok &= isMinimized();
+        UI_CHECK(isMinimized());
         showNormal();
         QApplication::processEvents();
-        ok &= !isMinimized();
+        UI_CHECK(!isMinimized());
         theme.coloredControls = false;
         build();
         render();
-        ok &= capture("monochrome");
+        UI_CHECK(capture("monochrome"));
         maximize = centralWidget()->findChild<QAbstractButton *>("captionMaximize");
         minimize = centralWidget()->findChild<QAbstractButton *>("captionMinimize");
-        ok &= maximize && minimize && maximize->x() - minimize->x() == 28;
+        UI_CHECK(maximize && minimize && maximize->x() - minimize->x() == 28);
         theme.coloredControls = true;
         build();
         render();
-        ok &= capture("discover");
+        UI_CHECK(capture("discover"));
     }
-    auto verifyAbout = [&](const QString &name) {
-        QPushButton *about = nullptr;
-        for (auto b : centralWidget()->findChildren<QPushButton *>("nav"))
-            if (b->accessibleName() == Koi::tr("About")) about = b;
-        if (!about || !about->isVisible() || about->focusPolicy() != Qt::TabFocus) {
-            ok = false;
-            return;
-        }
-        QTimer::singleShot(70,this,[&] {
-            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
-            ok &= dialog->windowTitle() == Koi::tr("About %1").arg(QApplication::applicationDisplayName());
-            bool versionShown = false;
-            for (auto text : dialog->findChildren<QLabel *>())
-                if (text->isVisible() && text->text() == Koi::tr("Version %1").arg(QApplication::applicationVersion()))
-                    versionShown = text->width() > text->fontMetrics().horizontalAdvance(text->text());
-            ok &= versionShown;
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + ".png");
-            const auto url = QStringLiteral("https://github.com/BluestYellow/koi-store");
-            QPushButton *copy = nullptr;
-            QPushButton *github = nullptr;
-            for (auto b : dialog->findChildren<QPushButton *>("text")) {
-                if (b->text() == Koi::tr("Copy Details")) copy = b;
-                if (b->text() == Koi::tr("View on GitHub")) github = b;
-            }
-            ok &= github && github->isVisible() && github->isEnabled() && github->toolTip() == url;
-            if (copy) {
-                copy->click();
-                const auto details = QApplication::clipboard()->text();
-                ok &= copy->text() == Koi::tr("Copied") && details.contains(QApplication::applicationVersion())
-                    && details.contains(QT_VERSION_STR) && details.contains(QApplication::desktopFileName())
-                    && details.endsWith(url);
-            } else ok = false;
-            QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
-            QApplication::sendEvent(dialog,&escape);
-            if (dialog->isVisible()) { ok = false; dialog->reject(); }
-        });
-        about->click();
-    };
     verifyAbout("about");
-    auto verifySidebar = [&] {
-        for (const auto &[filter,b] : std::as_const(navigation)) {
-            ok &= b->focusPolicy() == Qt::TabFocus;
-            ok &= b->isChecked() == (filter == section);
-            if (!b->isChecked()) continue;
-            const auto image = b->grab().toImage();
-            ok &= image.pixelColor(image.width()/2,0) != theme.accent;
-            ok &= image.pixelColor(image.width()*4/5,image.height()/2) != theme.rail;
-        }
-    };
     auto historyButton = [&](const QString &id, bool enabled, bool click = false) {
         QApplication::processEvents();
         auto group = layout->itemAt(0)->widget()->findChild<QWidget *>("history");
@@ -179,7 +474,7 @@ void Window::verifyUi() {
         if (!b || !b->isVisible() || b->isEnabled() != enabled || b->width() < 24 || b->height() < 24 ||
             group->childAt(b->geometry().center()) != b) {
             qWarning() << "Unexpected navigation button state" << id << b << (b ? b->geometry() : QRect());
-            ok = false;
+            UI_CHECK(false);
             return;
         }
         if (click) b->click();
@@ -196,16 +491,16 @@ void Window::verifyUi() {
         drag(QEvent::MouseButtonPress,188);
         drag(QEvent::MouseMove,232);
         drag(QEvent::MouseButtonRelease,232);
-        ok &= rail->width() == 232 && sidebarWidth == 232;
+        UI_CHECK(rail->width() == 232 && sidebarWidth == 232);
         drag(QEvent::MouseButtonDblClick,232);
         drag(QEvent::MouseButtonRelease,232);
-        ok &= rail->width() == 188 && sidebarWidth == 188;
-    } else ok = false;
+        UI_CHECK(rail->width() == 188 && sidebarWidth == 188);
+    } else UI_CHECK(false);
     historyButton("previous",false);
     historyButton("next",false);
 #ifdef STORE_CUTEFISH_CONTROLS
     auto checkPicker = [&](QComboBox *box,const QString &name,bool select) {
-        if (!box) { ok = false; return; }
+        if (!box) { UI_CHECK(false); return; }
         auto press = [](QWidget *widget,Qt::Key code) {
             QKeyEvent key(QEvent::KeyPress,code,Qt::NoModifier);
             QApplication::sendEvent(widget,&key);
@@ -218,10 +513,10 @@ void Window::verifyUi() {
         if (!menu || menu->objectName() != "cutefishMenu") {
             qWarning() << "Missing Cutefish menu" << name;
             box->hidePopup();
-            ok = false;
+            UI_CHECK(false);
             return;
         }
-        if (!saveDir.isEmpty()) ok &= menu->grab().save(saveDir + "/" + name + ".png");
+        if (!saveDir.isEmpty()) UI_CHECK(menu->grab().save(saveDir + "/" + name + ".png"));
         if (select) {
             press(menu,Qt::Key_Down);
             press(menu,Qt::Key_Return);
@@ -230,46 +525,46 @@ void Window::verifyUi() {
         if (QApplication::activePopupWidget() || box->currentIndex() != previous + int(select)) {
             qWarning() << "Unexpected selection" << name << box->currentIndex();
             box->hidePopup();
-            ok = false;
+            UI_CHECK(false);
         }
     };
 #endif
     for (auto title : scrollArea->findChildren<QLabel *>("collectionTitle"))
-        ok &= !title->toolTip().isEmpty() && title->accessibleDescription() == title->toolTip() &&
-              !title->text().contains("+ ratings");
+        UI_CHECK(!title->toolTip().isEmpty() && title->accessibleDescription() == title->toolTip() &&
+              !title->text().contains("+ ratings"));
     const auto rows = scrollArea->findChildren<QPushButton *>("collectionRow");
-    ok &= rows.size() == 4;
-    for (auto choice : rows) ok &= !choice->accessibleName().isEmpty() && !choice->accessibleDescription().isEmpty();
+    UI_CHECK(rows.size() == 4);
+    for (auto choice : rows) UI_CHECK(!choice->accessibleName().isEmpty() && !choice->accessibleDescription().isEmpty());
     auto topics = scrollArea ? scrollArea->findChild<QComboBox *>("categories") : nullptr;
     if (!topics || topics->count() != 11) { QCoreApplication::exit(1); return; }
 #ifdef STORE_CUTEFISH_CONTROLS
     checkPicker(topics,"categories-menu",false);
 #endif
     topics->activated(5);
-    ok &= section == Filter::AllApps && collection == "Development";
-    ok &= capture("development");
+    UI_CHECK(section == Filter::AllApps && collection == "Development");
+    UI_CHECK(capture("development"));
     QPointer<QComboBox> oldFilter = container->findChild<QComboBox *>("catalogFilter");
-    ok &= oldFilter && oldFilter->isVisible();
+    UI_CHECK(oldFilter && oldFilter->isVisible());
     back();
-    ok &= !oldFilter || !oldFilter->isVisible();
-    ok &= collection.isEmpty() && section == Filter::Discover;
+    UI_CHECK(!oldFilter || !oldFilter->isVisible());
+    UI_CHECK(collection.isEmpty() && section == Filter::Discover);
     QApplication::processEvents();
     auto all = scrollArea ? scrollArea->findChild<QPushButton *>("showAllApps") : nullptr;
     if (!all || !all->isVisible() || all->text() != "Show All Apps") { QCoreApplication::exit(1); return; }
     all->click();
-    ok &= section == Filter::AllApps;
+    UI_CHECK(section == Filter::AllApps);
     QApplication::processEvents();
     listingDelay.stop();
     loadVisibleListings();
     while (!fetching.isEmpty()) {
-        if (!listingWorkers.waitForDone(12000)) { ok = false; break; }
+        if (!listingWorkers.waitForDone(12000)) { UI_CHECK(false); break; }
         QApplication::processEvents();
     }
-    ok &= capture("all-apps");
+    UI_CHECK(capture("all-apps"));
     historyButton("previous",true,true);
-    ok &= section == Filter::Discover;
+    UI_CHECK(section == Filter::Discover);
     historyButton("next",true,true);
-    ok &= section == Filter::AllApps;
+    UI_CHECK(section == Filter::AllApps);
     back();
     auto verifyListReturn = [&](const QString &name) {
         if (!model || !model->rowCount()) return;
@@ -279,9 +574,9 @@ void Window::verifyUi() {
         const int position = bar->value();
         const QPoint point(40,Design::rowHeight()/2);
         const auto index = list->indexAt(point);
-        if (!index.isValid()) { ok = false; return; }
-        ok &= list->visualRect(index).height() == Design::rowHeight();
-        ok &= index.row() == (position + point.y())/Design::rowHeight();
+        if (!index.isValid()) { UI_CHECK(false); return; }
+        UI_CHECK(list->visualRect(index).height() == Design::rowHeight());
+        UI_CHECK(index.row() == (position + point.y())/Design::rowHeight());
         const auto app = model->app(index.row());
         auto viewport = list->viewport();
         for (auto type : {QEvent::MouseButtonPress,QEvent::MouseButtonRelease}) {
@@ -289,173 +584,21 @@ void Window::verifyUi() {
                               type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,Qt::NoModifier);
             QApplication::sendEvent(viewport,&click);
         }
-        ok &= selected && selected->key() == app.key();
+        UI_CHECK(selected && selected->key() == app.key());
         historyButton("previous",true,true);
-        ok &= capture(name);
+        UI_CHECK(capture(name));
         if (!list || selected || !list->hasFocus()) {
             qWarning() << "List focus after navigation" << name << focusWidget() << isActiveWindow();
-            ok = false;
+            UI_CHECK(false);
         }
         if (list) {
-            ok &= list->verticalScrollBar()->value() == position;
+            UI_CHECK(list->verticalScrollBar()->value() == position);
             const auto image = list->grab().toImage();
-            ok &= image.pixelColor(image.width()/2,0) != theme.accent;
+            UI_CHECK(image.pixelColor(image.width()/2,0) != theme.accent);
         }
         historyButton("next",true,true);
-        ok &= selected && selected->key() == app.key();
+        UI_CHECK(selected && selected->key() == app.key());
         back();
-    };
-    auto verifyDialog = [&](const QString &name) {
-        QTimer::singleShot(40,this,[&] {
-            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
-            auto cancel = dialog->findChild<QPushButton *>("cancel");
-            ok &= cancel && cancel->isDefault();
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + ".png");
-            if (cancel && cancel->width() > 40 && cancel->height() > 20) cancel->click();
-            else { ok = false; dialog->reject(); }
-        });
-        ok &= !messageDialog(this,"Remove Example?","Example package for testing. No software will change.","Remove");
-        // The offscreen platform has no compositor to reactivate the owner.
-        activateWindow();
-        QApplication::processEvents();
-    };
-    auto verifyInstall = [&](const QString &name, bool local = false) {
-        App sample;
-        sample.source = local ? Source::File : Source::Flatpak;
-        sample.name = local ? "Example" : "Amberol";
-        sample.id = local ? "example" : "io.bassi.Amberol";
-        sample.arch = local ? "amd64" : "x86_64";
-        sample.version = "1.2.3";
-        if (!local) sample.icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-            "icons/Cutefish/apps/scalable/cutefish-music.svg");
-        Store::Preview info;
-        info.downloadSize = "5.5 MB";
-        info.summary = "Description shown on the package page";
-        info.license = "GPL-3.0-or-later";
-        if (!local) {
-            sample.origin = "flathub";
-            sample.flathub = true;
-            sample.scope = "system";
-            sample.ref = sample.id + "/x86_64/stable";
-            sample.runtime = "org.gnome.Platform/x86_64/51";
-            info.installedSize = "11.8 MB";
-            info.runtime = {"GNOME Platform 51","435.0 MB","1.1 GB"};
-            Store::readPermissions(info,sample.id,"[Application]\nname=" + sample.id +
-                "\n[Context]\nfilesystems=xdg-music:ro;\nsockets=pulseaudio;\ndevices=dri;\n");
-        }
-        QTimer::singleShot(50,this,[&] {
-            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
-            auto cancel = dialog->findChild<QPushButton *>("cancel");
-            auto install = dialog->findChild<QPushButton *>("action");
-            ok &= cancel && cancel->isDefault() && install && !install->isDefault();
-            if (!install || !cancel) { ok = false; dialog->reject(); return; }
-            auto review = dialog->findChild<QScrollArea *>();
-            if (!review) { ok = false; dialog->reject(); return; }
-            ok &= !cancel->hasFocus() && !install->hasFocus() && dialog->findChild<QPushButton *>("technicalDetails") != nullptr;
-            ok &= !dialog->findChildren<QWidget *>("detailValue").isEmpty();
-            QStringList labels;
-            for (auto item : dialog->findChildren<QLabel *>())
-                if (item->isVisible()) labels << item->text();
-            ok &= labels.contains("Version 1.2.3");
-            if (!local) ok &= labels.contains("Permissions") && labels.contains("Audio and microphone");
-            if (local) ok &= !labels.contains(info.downloadSize) && labels.join(" ").contains("administrator");
-            else ok &= labels.contains("440.5 MB") && labels.join(" ").contains("GNOME Platform 51");
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + ".png");
-            if (local) {
-                QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
-                QApplication::sendEvent(dialog,&escape);
-                if (dialog->isVisible()) { ok = false; dialog->reject(); }
-            } else if (!darkPreview) {
-                QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
-                QApplication::sendEvent(review,&enter);
-                if (dialog->isVisible()) { ok = false; dialog->reject(); }
-            } else cancel->click();
-        });
-        ok &= !installDialog(this,sample,info);
-        busy("Installing " + sample.name,true,&sample);
-        int idleActions = 0;
-        for (auto button : centralWidget()->findChildren<QPushButton *>()) {
-            if (!button->property("idleAction").toBool()) continue;
-            ++idleActions;
-            ok &= !button->isEnabled();
-        }
-        ok &= idleActions >= 2;
-        QCloseEvent close;
-        closeEvent(&close);
-        ok &= !close.isAccepted() && !isVisible() && writing;
-        show();
-        ok &= progress->maximum() == 0 && percent->isHidden();
-        updateProgress({local ? "Downloading packages…" : "GNOME Platform 51 (1 of 2)",63,"4.2 MB/s"});
-        QApplication::processEvents();
-        ok &= footer->isVisible() && progress->value() == 63 && percent->text() == "63%";
-        ok &= stage->text().contains(sample.provider()) && rate->isVisible() && dismiss->isHidden();
-        if (!saveDir.isEmpty()) {
-            ok &= capture(name + "-activity");
-            ok &= centralWidget()->grab(footer->geometry()).save(saveDir + "/" + name + "-progress.png");
-        }
-        updateProgress({"Finishing up…"});
-        ok &= progress->maximum() == 0 && percent->isHidden() && rate->isHidden();
-        busy({});
-        ok &= footer->isHidden();
-        for (auto button : centralWidget()->findChildren<QPushButton *>())
-            if (button->property("idleAction").toBool()) ok &= button->isEnabled();
-        activateWindow();
-        QApplication::processEvents();
-    };
-    auto verifyRemoval = [&](const QString &name, bool available, RemovalChoice expected, Source provider = Source::Flatpak) {
-        App sample;
-        sample.name = "Amberol";
-        sample.icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-            "icons/Cutefish/apps/scalable/cutefish-music.svg");
-        sample.id = "io.bassi.Amberol";
-        sample.arch = "x86_64";
-        sample.installed = true;
-        sample.source = Source::Flatpak;
-        sample.scope = "system";
-        sample.flathub = true;
-        sample.origin = "flathub";
-        sample.ref = sample.id + "/x86_64/stable";
-        Store::RemovalReview review;
-        if (provider != Source::Flatpak) {
-            sample = {};
-            sample.source = provider;
-            sample.name = sample.id = provider == Source::Brew ? "jq" : "example-player";
-            sample.installed = true;
-            sample.version = "1.2.3";
-            sample.arch = "amd64";
-            review = Store::reviewRemoval(sample);
-        } else if (available) review = {QDir::homePath()+"/.var/app/"+sample.id,{},"sample"};
-        else review.reason = "Another installation or branch may use this folder.";
-        QTimer::singleShot(50,this,[&] {
-            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
-            auto cancel = dialog->findChild<QPushButton *>("cancel");
-            auto remove = dialog->findChild<QPushButton *>("remove");
-            auto deep = dialog->findChild<QCheckBox *>("deepCleanup");
-            ok &= cancel && cancel->isDefault() && !cancel->hasFocus() && remove && !remove->isDefault();
-            ok &= bool(deep) == available && (!deep || !deep->isChecked());
-            if (provider != Source::Flatpak) {
-                QStringList captions;
-                for (auto field : dialog->findChildren<QLabel *>()) captions << field->text();
-                ok &= captions.contains(review.reason) && !captions.join(" ").contains("Deep cleanup");
-            }
-            if (deep && expected != RemovalChoice::Remove) {
-                deep->click();
-                ok &= remove && remove->text() == "Remove and Clean Up";
-            }
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + ".png");
-            if (expected == RemovalChoice::Cancel) {
-                QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
-                QApplication::sendEvent(dialog,&enter);
-                if (dialog->isVisible()) { ok = false; dialog->reject(); }
-            } else if (remove) remove->click();
-            else dialog->reject();
-        });
-        ok &= removalDialog(this,sample,review) == expected;
-        activateWindow();
-        QApplication::processEvents();
     };
     verifyRemoval("remove",true,RemovalChoice::Remove);
     verifyRemoval("remove-blocked",false,RemovalChoice::Remove);
@@ -465,16 +608,16 @@ void Window::verifyUi() {
     verifyInstall("install");
     verifyInstall("install-local",true);
     auto verifySources = [&](const QString &name) {
-        QTimer::singleShot(70,this,[&] {
+        QTimer::singleShot(0,this,[&] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + ".png");
+            if (!dialog) { UI_CHECK(dialog); return; }
+            if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
             auto field = dialog->findChild<QLineEdit *>("remoteName");
             auto expand = dialog->findChild<QPushButton *>("addSourceForm");
-            ok &= field && !field->isVisible() && expand;
+            UI_CHECK(field && !field->isVisible() && expand);
             if (expand) expand->click();
             QApplication::processEvents();
-            ok &= field && field->isVisible();
+            UI_CHECK(field && field->isVisible());
 #ifdef STORE_CUTEFISH_CONTROLS
             if (field) {
                 field->setFocus();
@@ -483,16 +626,16 @@ void Window::verifyUi() {
                 QApplication::processEvents();
                 auto menu = QApplication::activePopupWidget();
                 if (menu && menu->objectName() == "cutefishMenu") {
-                    if (!saveDir.isEmpty()) ok &= menu->grab().save(saveDir + "/" + name + "-edit.png");
+                    if (!saveDir.isEmpty()) UI_CHECK(menu->grab().save(saveDir + "/" + name + "-edit.png"));
                     menu->close();
-                } else ok = false;
-                ok &= field->text() == "flathub";
-            } else ok = false;
+                } else UI_CHECK(false);
+                UI_CHECK(field->text() == "flathub");
+            } else UI_CHECK(false);
             if (expand) expand->click();
             QApplication::processEvents();
             auto preferred = dialog->findChild<QComboBox *>("preferredSource");
             checkPicker(preferred,name + "-menu",true);
-            ok &= preferred && preferred->currentData().toString() == "apt";
+            UI_CHECK(preferred && preferred->currentData().toString() == "apt");
             if (preferred) {
                 preferred->showPopup();
                 QApplication::processEvents();
@@ -504,85 +647,23 @@ void Window::verifyUi() {
                         QApplication::sendEvent(menu,&click);
                     }
                     QApplication::processEvents();
-                    ok &= !QApplication::activePopupWidget() && preferred->currentIndex() == 0;
-                } else ok = false;
+                    UI_CHECK(!QApplication::activePopupWidget() && preferred->currentIndex() == 0);
+                } else UI_CHECK(false);
             }
 #endif
             dialog->reject();
         });
         sourcesDialog({{{"user","sample","https://example.org/repo",false}},{"Debian · trixie"},{}});
     };
-    auto verifySetup = [&](const QString &suffix) {
-        const auto saved = catalog;
-        catalog = {};
-        catalog.flatpakState = FlatpakState::NoSources;
-        auto findAction = [&](const QString &text) -> QPushButton * {
-            if (scrollArea) for (auto b : scrollArea->findChildren<QPushButton *>())
-                if (b->text() == text) return b;
-            return nullptr;
-        };
-        auto click = [&](const QString &text) {
-            if (auto b = findAction(text)) b->click();
-            else { qWarning() << "Missing setup action" << text; ok = false; }
-        };
-        navigate(Filter::Discover);
-        ok &= capture("setup" + suffix);
-        click("Set Up Flatpak");
-        ok &= section == Filter::Flatpak && capture("setup-flatpak" + suffix);
-        auto cancelReview = [&](const QString &action, const QString &file) {
-            auto add = findAction(action);
-            if (!add) { ok = false; return; }
-            QTimer::singleShot(40,add,[&] {
-                auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                if (!dialog) { ok = false; return; }
-                auto cancel = dialog->findChild<QPushButton *>("cancel");
-                ok &= cancel && cancel->isDefault();
-                if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + file + suffix + ".png");
-                dialog->reject();
-            });
-            add->click();
-            ok &= !loading;
-            activateWindow();
-        };
-        cancelReview("Add Flathub…","setup-review");
-        for (auto state : {FlatpakState::Disabled,FlatpakState::Configured,FlatpakState::Unavailable}) {
-            catalog.flatpakState = state;
-            render();
-            ok &= !findAction("Add Flathub…") && findAction("Software Sources");
-        }
-        catalog.flatpakState = FlatpakState::Missing;
-        render();
-        click("Copy Command");
-        ok &= QApplication::clipboard()->text() == "sudo apt install flatpak";
-        back();
-        click("Set Up Homebrew");
-        ok &= section == Filter::Brew && capture("setup-brew" + suffix);
-        ok &= !findAction("Copy Command") && findAction("Check Again");
-        cancelReview("Install Homebrew…","setup-brew-review");
-        back();
-        click("Dismiss");
-        ok &= !findAction("Set Up Homebrew") && !findAction("Set Up Flatpak");
-        suggestionsDismissed = false;
-        catalog.flatpakState = FlatpakState::Configured;
-        catalog.brew = "/example/bin/brew";
-        render();
-        ok &= findAction("Check Flatpak") != nullptr;
-        navigate(Filter::Brew);
-        ok &= findAction("Retry Inventory") && !findAction("Install Homebrew…");
-        back();
-        ok &= !findAction("Set Up Homebrew") && !findAction("Set Up Flatpak");
-        catalog = saved;
-        render();
-    };
     verifySetup("-light");
     verifySources("sources");
     verifyDialog("confirmation");
-    QTimer::singleShot(60,this,[&] {
+    QTimer::singleShot(0,this,[&] {
         auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-        if (!dialog) { ok = false; return; }
+        if (!dialog) { UI_CHECK(dialog); return; }
         auto content = dialog->findChild<QWidget *>("document");
-        ok &= content && content->isVisible() && content->height() <= 320;
-        if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/document.png");
+        UI_CHECK(content && content->isVisible() && content->height() <= 320);
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/document.png"));
         dialog->reject();
     });
     messageDialog(this,"Declared dependencies",QString("Example package and dependency information.\n").repeated(40));
@@ -590,119 +671,80 @@ void Window::verifyUi() {
     QApplication::processEvents();
     navigate(Filter::Installed);
     historyButton("next",false);
-    ok &= capture("installed");
+    UI_CHECK(capture("installed"));
     verifyListReturn("installed-back");
     if (installedTabs) {
         auto tabs = installedTabs->findChildren<QPushButton *>();
-        if (tabs.size() != 3) ok = false;
+        if (tabs.size() != 3) UI_CHECK(false);
         else {
             tabs.at(1)->click();
-            ok &= section == Filter::System && tabs.at(1)->isChecked();
+            UI_CHECK(section == Filter::System && tabs.at(1)->isChecked());
         }
     }
-    ok &= capture("system");
+    UI_CHECK(capture("system"));
     navigate(Filter::Flatpak);
-    ok &= capture("flatpak");
+    UI_CHECK(capture("flatpak"));
     navigate(Filter::Discover);
     search->setText("kate");
     debounce.stop();
     render();
     search->setFocus();
-    ok &= capture("search");
+    UI_CHECK(capture("search"));
     navigate(Filter::Brew);
     back();
-    ok &= query == "kate" && search->text() == query;
+    UI_CHECK(query == "kate" && search->text() == query);
     historyButton("next",true);
     if (auto clear = centralWidget()->findChild<QPushButton *>("clearSearch")) {
-        ok &= clear->isVisible();
+        UI_CHECK(clear->isVisible());
         clear->click();
-        ok &= query.isEmpty() && clear->isHidden();
+        UI_CHECK(query.isEmpty() && clear->isHidden());
     } else search->clear();
     debounce.stop();
     render();
     historyButton("next",false);
     navigate(Filter::Debian);
-    ok &= capture("debian");
+    UI_CHECK(capture("debian"));
     navigate(Filter::Brew);
     container->setFocus();
-    ok &= capture("brew");
+    UI_CHECK(capture("brew"));
     verifySidebar();
     const auto searchTop = search->mapTo(this,QPoint()).y();
     navigate(Filter::Updates);
     container->setFocus();
-    ok &= capture("updates");
+    UI_CHECK(capture("updates"));
     auto verifyUpdates = [&] {
         auto header = layout->itemAt(0)->widget();
         auto check = header->findChild<QPushButton *>("action");
         auto history = header->findChild<QWidget *>("history");
-        if (!check || !history) { ok = false; return; }
+        if (!check || !history) { UI_CHECK(false); return; }
         if (integrated) {
             auto close = centralWidget()->findChild<QAbstractButton *>("captionClose");
-            ok &= close && qAbs(close->mapTo(this,close->rect().center()).y() -
-                               check->mapTo(this,check->rect().center()).y()) <= 1;
-            ok &= search->mapTo(this,QPoint()).y() == searchTop;
+            UI_CHECK(close && qAbs(close->mapTo(this,close->rect().center()).y() -
+                               check->mapTo(this,check->rect().center()).y()) <= 1);
+            UI_CHECK(search->mapTo(this,QPoint()).y() == searchTop);
         }
-        ok &= check->mapTo(this,QPoint()).y() >= 10;
-        ok &= width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18;
-        ok &= qAbs(check->geometry().center().y() - history->geometry().center().y()) <= 1;
+        UI_CHECK(check->mapTo(this,QPoint()).y() >= 10);
+        UI_CHECK(width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18);
+        UI_CHECK(qAbs(check->geometry().center().y() - history->geometry().center().y()) <= 1);
     };
     verifyUpdates();
-    QTimer::singleShot(60,this,[&] {
+    QTimer::singleShot(0,this,[&] {
         auto dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-        if (!dlg) { ok = false; return; }
-        if (!saveDir.isEmpty()) ok &= dlg->grab().save(saveDir + "/automatic.png");
+        if (!dlg) { UI_CHECK(false); return; }
+        if (!saveDir.isEmpty()) UI_CHECK(dlg->grab().save(saveDir + "/automatic.png"));
         dlg->reject();
     });
     updateOptions();
-    ok &= autoMode == 0;
-    auto verifyBatch = [&](const QString &name) {
-        App one, two;
-        one.id = one.name = "Editor";
-        one.installed = true;
-        one.next = "2.1";
-        one.version = "2.0";
-        one.approvedPlan.checked = true;
-        one.updateBytes = 4200000;
-        two = one;
-        two.id = "org.example.Player";
-        two.name = "Player";
-        two.source = Source::Flatpak;
-        two.origin = "flathub";
-        two.scope = "user";
-        two.arch = "x86_64";
-        two.ref = two.id + "/x86_64/stable";
-        two.revision = QString(64,'a');
-        two.accessChanges = "Added access to your home folder.";
-        QTimer::singleShot(80,this,[&] {
-            auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!modal) { ok = false; return; }
-            const auto choices = modal->findChildren<QCheckBox *>("updateChoice");
-            auto toggle = modal->findChild<QPushButton *>("toggleSelection");
-            auto apply = modal->findChild<QPushButton *>("action");
-            if (choices.size() != 2 || !toggle || !apply) { ok = false; modal->reject(); return; }
-            auto warning = modal->findChild<QLabel *>("accessChanges");
-            ok &= warning && warning->isVisible() && warning->text() == two.accessChanges;
-            ok &= apply->text() == "Update All" && choices.last()->accessibleDescription().contains("flathub");
-            toggle->click();
-            ok &= !apply->isEnabled() && !choices.first()->isChecked() && !choices.last()->isChecked();
-            toggle->click();
-            choices.first()->click();
-            ok &= apply->isEnabled() && apply->text() == "Update Selected";
-            if (!saveDir.isEmpty()) ok &= modal->grab().save(saveDir + "/" + name + ".png");
-            modal->accept();
-        });
-        const auto chosen = reviewUpdates({one,two});
-        ok &= chosen.size() == 1 && chosen.first().id == two.id;
-    };
+    UI_CHECK(autoMode == 0);
     verifyBatch("batch");
     navigate(Filter::Discover);
     auto previewCapture = [&](const QString &name) {
-        ok &= capture(name);
+        UI_CHECK(capture(name));
         auto area = qobject_cast<QScrollArea *>(layout->itemAt(1)->widget());
-        if (!area) { ok = false; return; }
-        ok &= area->horizontalScrollBar()->maximum() == 0;
+        if (!area) { UI_CHECK(false); return; }
+        UI_CHECK(area->horizontalScrollBar()->maximum() == 0);
         area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
-        ok &= capture(name + "-info");
+        UI_CHECK(capture(name + "-info"));
         area->verticalScrollBar()->setValue(0);
     };
     {
@@ -720,16 +762,16 @@ void Window::verifyUi() {
         Design::Model accessible(nullptr);
         accessible.reset(&catalog,{int(catalog.apps.size()-1)});
         const auto hint = accessible.index(0).data(Qt::AccessibleDescriptionRole).toString();
-        ok &= hint.contains(app.origin) && hint.contains(app.arch) && hint.contains("stable");
+        UI_CHECK(hint.contains(app.origin) && hint.contains(app.arch) && hint.contains("stable"));
         app.scope = "system";
         catalog.apps.append(app);
         render();
         previewCapture("source-picker");
         auto picker = scrollArea->findChild<QComboBox *>("sourcePicker");
-        ok &= picker && picker->count() == 2;
+        UI_CHECK(picker && picker->count() == 2);
         if (picker) {
             picker->activated(1);
-            ok &= selected && selected->key() == app.key();
+            UI_CHECK(selected && selected->key() == app.key());
         }
         clearSelection();
         past.clear();
@@ -761,7 +803,7 @@ void Window::verifyUi() {
         details.age = "Everyone";
         details.license = "GPL-3.0-or-later";
         Store::readPermissions(details,app.id,"[Application]\nname=" + app.id + "\n[Context]\nshared=network;\n");
-        ok &= details.access.contains("Network");
+        UI_CHECK(details.access.contains("Network"));
         details.effectiveAccess = "Network";
         if (darkPreview) details.permissionChanges = "Added access to your home folder.";
         App addon = app;
@@ -783,50 +825,50 @@ void Window::verifyUi() {
         auto actions = area ? area->widget()->findChild<QHBoxLayout *>("appActions") : nullptr;
         if (area) {
             const auto bars = area->findChildren<QProgressBar *>();
-            ok &= bars.size() == 5 && bars.first()->value() == 65 &&
-                !bars.last()->accessibleName().isEmpty();
+            UI_CHECK(bars.size() == 5 && bars.first()->value() == 65 &&
+                !bars.last()->accessibleName().isEmpty());
             QStringList texts;
             for (auto l : area->findChildren<QLabel *>()) texts << l->text();
-            ok &= texts.contains("Add-ons") && texts.contains("Ratings and reviews");
-            if (darkPreview) ok &= texts.contains("Permission changes in this update");
+            UI_CHECK(texts.contains("Add-ons") && texts.contains("Ratings and reviews"));
+            if (darkPreview) UI_CHECK(texts.contains("Permission changes in this update"));
             if (!bars.isEmpty()) {
                 area->ensureWidgetVisible(bars.first(),0,200);
-                ok &= capture(name + "-ratings");
+                UI_CHECK(capture(name + "-ratings"));
                 area->verticalScrollBar()->setValue(0);
             }
         }
         catalog.apps.removeLast();
         ratings = originalRatings;
-        if (!actions || actions->count() != (darkPreview ? 4 : 5)) { ok = false; return; }
+        if (!actions || actions->count() != (darkPreview ? 4 : 5)) { UI_CHECK(false); return; }
         int right = -1, center = -1;
         QStringList labels{"Open","Clear Cache","Remove…"};
         if (!darkPreview) labels.insert(1,"Check for Updates");
-        ok &= area->widget()->findChildren<QPushButton *>("action").size() == 1;
+        UI_CHECK(area->widget()->findChildren<QPushButton *>("action").size() == 1);
         for (int i = 0; i < labels.size(); ++i) {
             auto b = qobject_cast<QPushButton *>(actions->itemAt(i)->widget());
-            if (!b) { ok = false; continue; }
-            ok &= b->isEnabled() && b->text() == labels[i] && b->geometry().left() > right;
-            if (i) ok &= qAbs(center - b->geometry().center().y()) <= 1;
+            if (!b) { UI_CHECK(false); continue; }
+            UI_CHECK(b->isEnabled() && b->text() == labels[i] && b->geometry().left() > right);
+            if (i) UI_CHECK(qAbs(center - b->geometry().center().y()) <= 1);
             center = b->geometry().center().y();
             right = b->geometry().right();
         }
-        ok &= right < area->viewport()->width();
+        UI_CHECK(right < area->viewport()->width());
         QTimer::singleShot(45,this,[&] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
+            if (!dialog) { UI_CHECK(dialog); return; }
             auto cancel = dialog->findChild<QPushButton *>("cancel");
             auto clear = dialog->findChild<QPushButton *>("remove");
-            ok &= cancel && cancel->isDefault() && !cancel->hasFocus() && clear && clear->text() == "Clear Cache";
+            UI_CHECK(cancel && cancel->isDefault() && !cancel->hasFocus() && clear && clear->text() == "Clear Cache");
             QStringList visible;
             for (auto value : dialog->findChildren<QWidget *>("detailValue"))
                 if (value->isVisible()) visible << value->accessibleName();
-            ok &= visible == QStringList({base + "/cache",base + "/tmp"});
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + "-cache.png");
+            UI_CHECK(visible == QStringList({base + "/cache",base + "/tmp"}));
+            if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + "-cache.png"));
             QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
             QApplication::sendEvent(dialog,&enter);
-            if (dialog->isVisible()) { ok = false; dialog->reject(); }
+            if (dialog->isVisible()) { UI_CHECK(false); dialog->reject(); }
         });
-        ok &= !cacheDialog(this,app,{base + "/cache",base + "/tmp"});
+        UI_CHECK(!cacheDialog(this,app,{base + "/cache",base + "/tmp"}));
         clearSelection();
         paths.clear();
         activateWindow();
@@ -841,31 +883,31 @@ void Window::verifyUi() {
         render();
         previewCapture(name);
         if (!details.canInstall()) {
-            ok &= !installDialog(this,deb.app,details);
+            UI_CHECK(!installDialog(this,deb.app,details));
             clearSelection();
             render();
             return;
         }
         QTimer::singleShot(45,this,[&] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
-            ok &= dialog->findChild<QPushButton *>("technicalDetails") != nullptr;
+            if (!dialog) { UI_CHECK(dialog); return; }
+            UI_CHECK(dialog->findChild<QPushButton *>("technicalDetails") != nullptr);
             QStringList labels;
             for (auto item : dialog->findChildren<QLabel *>())
                 if (item->isVisible()) labels << item->text();
-            ok &= !labels.contains(details.summary) && !labels.contains("Architecture") && !labels.contains("File size");
-            if (!details.plan.downloadTotal.isEmpty()) ok &= labels.contains(details.plan.downloadTotal);
-            if (!deb.digest.isEmpty()) ok &= labels.join(" ").contains("administrator");
+            UI_CHECK(showsDetails(dialog,{"Architecture",deb.app.arch,"Package ID",deb.app.id}));
+            if (!details.plan.downloadTotal.isEmpty()) UI_CHECK(labels.contains(details.plan.downloadTotal));
+            if (!deb.digest.isEmpty()) UI_CHECK(labels.join(" ").contains("administrator"));
             const auto updates = details.plan.upgrades.size();
             const auto extras = details.plan.additional.size();
-            if (updates) ok &= labels.contains(updates > 3 ? QString::number(updates) + " packages to update" : "Updates");
-            if (extras) ok &= labels.contains(extras > 3 ? QString::number(extras) + " additional packages" : "Also installs");
+            if (updates) UI_CHECK(labels.contains(updates > 3 ? QString::number(updates) + " packages to update" : "Updates"));
+            if (extras) UI_CHECK(labels.contains(extras > 3 ? QString::number(extras) + " additional packages" : "Also installs"));
             for (auto field : dialog->findChildren<QWidget *>("detailValue"))
-                ok &= field->height() >= field->heightForWidth(field->width());
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + "-install.png");
+                UI_CHECK(field->height() >= field->heightForWidth(field->width()));
+            if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + "-install.png"));
             dialog->reject();
         });
-        ok &= !installDialog(this,deb.app,details);
+        UI_CHECK(!installDialog(this,deb.app,details));
         clearSelection();
         activateWindow();
         render();
@@ -886,9 +928,9 @@ void Window::verifyUi() {
         for (const auto &entry : std::as_const(catalog.apps)) {
             if (entry.source != Source::Apt || entry.id != "kate" || entry.installed) continue;
             showApp(entry,{},false);
-            ok &= previews.waitForDone(25000);
+            UI_CHECK(previews.waitForDone(25000));
             QApplication::processEvents();
-            ok &= !inspecting && details.plan.checked;
+            UI_CHECK(!inspecting && details.plan.checked);
             apt.app = entry;
             apt.preview = details;
             break;
@@ -904,10 +946,10 @@ void Window::verifyUi() {
         inspecting = false;
         if (qEnvironmentVariableIsSet("STORE_TEST_BREW")) {
             showApp(formula,{},false);
-            ok &= previews.waitForDone(24000);
+            UI_CHECK(previews.waitForDone(24000));
             QApplication::processEvents();
-            ok &= !inspecting && !details.summary.isEmpty() && !details.brew.cellar.isEmpty()
-                && details.plan.checked && !details.brew.bottle.isEmpty();
+            UI_CHECK(!inspecting && !details.summary.isEmpty() && !details.brew.cellar.isEmpty()
+                && details.plan.checked && !details.brew.bottle.isEmpty());
         } else {
             details.summary = "Example command-line tool";
             details.version = "1.2.3";
@@ -922,44 +964,44 @@ void Window::verifyUi() {
             render();
         }
         previewCapture(name);
-        QTimer::singleShot(40,this,[&] {
+        QTimer::singleShot(0,this,[&] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
+            if (!dialog) { UI_CHECK(dialog); return; }
             auto cancel = dialog->findChild<QPushButton *>("cancel");
-            ok &= cancel && cancel->isDefault();
-            ok &= dialog->findChild<QPushButton *>("technicalDetails") != nullptr;
-            ok &= dialog->findChild<QPushButton *>("technicalDetails")->isVisible();
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + "-install.png");
+            UI_CHECK(cancel && cancel->isDefault());
+            UI_CHECK(dialog->findChild<QPushButton *>("technicalDetails") != nullptr);
+            UI_CHECK(showsDetails(dialog,{"Version",details.version,"Linux binary",details.brew.bottle,"Location",details.brew.cellar}));
+            if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + "-install.png"));
             dialog->reject();
         });
-        ok &= !installDialog(this,formula,details);
+        UI_CHECK(!installDialog(this,formula,details));
         auto standalone = details;
         standalone.plan = {};
         standalone.plan.checked = true;
         QTimer::singleShot(45,this,[&] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) { ok = false; return; }
+            if (!dialog) { UI_CHECK(dialog); return; }
             auto scroll = dialog->findChild<QScrollArea *>();
             auto confirm = dialog->findChild<QPushButton *>("action");
-            ok &= scroll && scroll->isVisible() && confirm && dialog->rect().contains(confirm->geometry());
-            if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + "-standalone.png");
+            UI_CHECK(scroll && scroll->isVisible() && confirm && dialog->rect().contains(confirm->geometry()));
+            if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + "-standalone.png"));
             QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
             QApplication::sendEvent(dialog,&enter);
-            if (dialog->isVisible()) { ok = false; dialog->reject(); }
+            if (dialog->isVisible()) { UI_CHECK(false); dialog->reject(); }
         });
-        ok &= !installDialog(this,formula,standalone);
+        UI_CHECK(!installDialog(this,formula,standalone));
         busy("Installing " + formula.name,true,&formula);
         updateProgress({"Installing dependencies…"});
-        ok &= changeButton && !changeButton->isEnabled() && changeButton->text() == "Installing…";
+        UI_CHECK(changeButton && !changeButton->isEnabled() && changeButton->text() == "Installing…");
         updateTheme();
-        ok &= changeButton && !changeButton->isEnabled() && stage->text().contains("Installing dependencies");
-        ok &= capture(name + "-activity");
+        UI_CHECK(changeButton && !changeButton->isEnabled() && stage->text().contains("Installing dependencies"));
+        UI_CHECK(capture(name + "-activity"));
         busy({});
-        ok &= changeButton && changeButton->isEnabled() && changeButton->text() == "Install";
+        UI_CHECK(changeButton && changeButton->isEnabled() && changeButton->text() == "Install");
         notice("Install failed.","Test error");
-        ok &= !showDetails->isHidden() && !dismiss->isHidden() && progress->isHidden();
+        UI_CHECK(!showDetails->isHidden() && !dismiss->isHidden() && progress->isHidden());
         dismiss->click();
-        ok &= footer->isHidden();
+        UI_CHECK(footer->isHidden());
         clearSelection();
         activateWindow();
         render();
@@ -967,30 +1009,30 @@ void Window::verifyUi() {
     verifyBrew("brew-preview");
     if (!requests.isEmpty() && !requests.first().first.isEmpty()) {
         auto deb = Store::inspectDeb(requests.first().first);
-        ok &= deb.error.isEmpty();
+        UI_CHECK(deb.error.isEmpty());
         if (qEnvironmentVariableIsSet("STORE_TEST_APT")) {
             deb.preview.plan = Store::debianPlan(deb.app);
-            ok &= deb.preview.plan.checked || !deb.preview.plan.blocked.isEmpty();
+            UI_CHECK(deb.preview.plan.checked || !deb.preview.plan.blocked.isEmpty());
         }
         verifyDebian("local-review",deb);
         showApp(deb.app,deb);
         previewCapture("preview-local");
         back();
         forward();
-        ok &= selected && reviewed.staging == deb.staging && reviewed.digest == deb.digest;
+        UI_CHECK(selected && reviewed.staging == deb.staging && reviewed.digest == deb.digest);
     }
     if (qEnvironmentVariableIsSet("STORE_TEST_LIVE")) {
         for (const auto &id : {"kate","org.kde.kate"}) {
             for (const auto &app : std::as_const(catalog.apps)) {
                 if (app.installed || app.id != id || (app.source == Source::Flatpak && !app.ref.endsWith("/stable"))) continue;
                 showApp(app);
-                ok &= previews.waitForDone(16000);
+                UI_CHECK(previews.waitForDone(16000));
                 QApplication::processEvents();
-                ok &= previews.waitForDone(7000);
+                UI_CHECK(previews.waitForDone(7000));
                 QApplication::processEvents();
-                ok &= !inspecting && !details.downloadSize.isEmpty() && !details.about.isEmpty();
+                UI_CHECK(!inspecting && !details.downloadSize.isEmpty() && !details.about.isEmpty());
                 if (app.source == Source::Flatpak)
-                    ok &= !screenshot.isNull() && !details.permissions.isEmpty() && !details.release.isEmpty();
+                    UI_CHECK(!screenshot.isNull() && !details.permissions.isEmpty() && !details.release.isEmpty());
                 previewCapture("preview-" + app.id);
                 break;
             }
@@ -1013,15 +1055,15 @@ void Window::verifyUi() {
         earlier.id = earlier.name = "--invalid-id";
         showApp(earlier);
         showApp(sample,package);
-        ok &= previews.waitForDone(10000);
+        UI_CHECK(previews.waitForDone(10000));
         QApplication::processEvents();
-        ok &= selected && selected->id == sample.id && details.version == "1.2.3";
+        UI_CHECK(selected && selected->id == sample.id && details.version == "1.2.3");
         previewCapture("preview-offline");
         const auto overview = scrollArea->findChild<QHBoxLayout *>("productOverview");
-        ok &= overview && overview->count() == 1 && overview->geometry().height() < 130;
+        UI_CHECK(overview && overview->count() == 1 && overview->geometry().height() < 130);
         const auto facts = scrollArea->findChild<QVBoxLayout *>("productFacts");
-        ok &= overview && facts && overview->geometry().top() <
-              facts->parentWidget()->mapTo(overview->parentWidget(),QPoint()).y();
+        UI_CHECK(overview && facts && overview->geometry().top() <
+              facts->parentWidget()->mapTo(overview->parentWidget(),QPoint()).y());
     }
     darkPreview = true;
     updateTheme();
@@ -1034,7 +1076,7 @@ void Window::verifyUi() {
     resize(1120,770);
     navigate(Filter::Discover);
     updateTheme();
-    ok &= capture("dark");
+    UI_CHECK(capture("dark"));
     verifyAbout("about-dark");
     verifySources("sources-dark");
     verifyBatch("batch-dark");
@@ -1043,24 +1085,24 @@ void Window::verifyUi() {
     verifyRemoval("remove-dark",true,RemovalChoice::RemoveAndTrash);
     verifySidebar();
     resize(minimumSize());
-    ok &= capture("narrow");
+    UI_CHECK(capture("narrow"));
     verifySetup("-dark");
     navigate(Filter::Updates);
-    ok &= capture("updates-dark");
+    UI_CHECK(capture("updates-dark"));
     verifyUpdates();
     navigate(Filter::Installed);
-    ok &= capture("installed-dark");
+    UI_CHECK(capture("installed-dark"));
     verifyListReturn("installed-back-dark");
     if (model && model->rowCount()) {
         auto a = model->app(0);
         for (const auto &app : std::as_const(catalog.apps))
             if (app.installed && app.source == Source::Flatpak) { a = app; break; }
         showApp(a);
-        ok &= pool.waitForDone(10000);
+        UI_CHECK(pool.waitForDone(10000));
         QApplication::processEvents();
-        ok &= !inspecting && selected && selected->key() == a.key();
+        UI_CHECK(!inspecting && selected && selected->key() == a.key());
         resize(1080,800);
-        ok &= capture("detail");
+        UI_CHECK(capture("detail"));
     }
     {
         // Exercise the production dispatcher and Activity window without
@@ -1086,38 +1128,38 @@ void Window::verifyUi() {
         };
         auto finish = [&] {
             for (int attempts = 0; queue.current && attempts < 8; ++attempts) {
-                ok &= pool.waitForDone(5000);
+                UI_CHECK(pool.waitForDone(5000));
                 QApplication::processEvents();
             }
-            ok &= !queue.current && queue.pending.isEmpty() && !loading;
+            UI_CHECK(!queue.current && queue.pending.isEmpty() && !loading);
         };
         enqueue({Job{editor,Action::Update},Job{player,Action::Update},Job{editor,Action::Update}});
         finish();
-        ok &= failures.size() == 1 && log.records.size() == 2 && statusMessage.startsWith("1 completed, 1 failed");
-        QTimer::singleShot(80,this,[&] {
+        UI_CHECK(failures.size() == 1 && log.records.size() == 2 && statusMessage.startsWith("1 completed, 1 failed"));
+        QTimer::singleShot(0,this,[&] {
             auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!modal) { ok = false; return; }
-            if (!saveDir.isEmpty()) ok &= modal->grab().save(saveDir + "/activity-dark.png");
+            if (!modal) { UI_CHECK(false); return; }
+            if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/activity-dark.png"));
             int playerRows = 0;
             for (auto caption : modal->findChildren<QLabel *>())
                 if (caption->text().startsWith(player.name)) ++playerRows;
-            ok &= playerRows == 1 && modal->findChild<QComboBox *>();
+            UI_CHECK(playerRows == 1 && modal->findChild<QComboBox *>());
             auto retry = modal->findChild<QPushButton *>("retry");
             if (retry) retry->click();
-            else { ok = false; modal->reject(); }
+            else { UI_CHECK(false); modal->reject(); }
         });
         activityDialog();
-        ok &= selected && selected->key() == player.key();
+        UI_CHECK(selected && selected->key() == player.key());
         simulateJob = [](const Job &) { return Result{true,{}}; };
         enqueue({Job{player,Action::Update}});
         finish();
-        ok &= failures.isEmpty() && log.records.size() == 3 && completedUpdates.contains(player.updateId());
+        UI_CHECK(failures.isEmpty() && log.records.size() == 3 && completedUpdates.contains(player.updateId()));
         simulateJob = {};
     }
     if (integrated) {
         auto close = centralWidget()->findChild<QAbstractButton *>("captionClose");
         if (close) close->click();
-        ok &= !isVisible();
+        UI_CHECK(!isVisible());
     }
-    QCoreApplication::exit(ok ? 0 : 1);
+    QCoreApplication::exit(uiPassed ? 0 : 1);
 }

@@ -18,6 +18,8 @@
 #include <QVBoxLayout>
 #include <optional>
 
+namespace Widgets { enum class RemovalChoice; }
+
 class Window final : public QMainWindow {
     Q_OBJECT
 public:
@@ -124,10 +126,24 @@ private:
     QList<QPair<Store::Job,QString>> failures;
     QString logFile;
     int skippedCleanups = 0, successes = 0, errors = 0, cancellations = 0;
+#ifdef STORE_UI_TESTS
     std::function<Store::Result(const Store::Job &)> simulateJob;
+#endif
     bool historySaved = true;
     QStringList outcomes;
+#ifdef STORE_UI_TESTS
+    bool uiPassed = true;
+    QString saveDir;
+    bool capture(const QString &name);
+    void verifyAbout(const QString &name);
+    void verifySidebar();
+    void verifyDialog(const QString &name);
+    void verifyInstall(const QString &name, bool local = false);
+    void verifyRemoval(const QString &name, bool available, Widgets::RemovalChoice expected, Store::Source provider = Store::Source::Flatpak);
+    void verifySetup(const QString &suffix);
+    void verifyBatch(const QString &name);
     void verifyUi();
+#endif
     Design::Theme theme;
     QThreadPool pool, previews, listingWorkers;
     QTimer listingDelay, dailyRotation;
