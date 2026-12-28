@@ -33,7 +33,7 @@ struct InstallPlan {
         return checked && blocked.isEmpty() && !operations.isEmpty() && operations == current;
     }
     bool checked = false;
-    QString blocked, downloadTotal, currentVersion;
+    QString blocked, downloadTotal, currentVersion, formulaReview;
 };
 
 struct PackageReview {

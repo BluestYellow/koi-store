@@ -1013,7 +1013,8 @@ printf 'libb\nlibc\n';;
 info) test "$2 $3" = '--json=v2 --formula' || exit 1
 case "$4" in
 new-tool) echo '{"formulae":[{"name":"new-tool","desc":"Sample","tap":"homebrew/core","revision":1,"versions":{"stable":"2.0"},"license":"MIT","dependencies":["liba","libb"],"build_dependencies":["make"],"keg_only":true,"caveats":"Look in $HOMEBREW_PREFIX/bin","bottle":{"stable":{"files":{"x86_64_linux":{"cellar":":any"},"arm64_linux":{"cellar":":any"}}}}}]}';;
-fish) echo '{"formulae":[{"name":"fish","versions":{"stable":"1.2"},"desc":"Shell","deprecated":true}]}';;
+fish) printf '{"formulae":[{"name":"fish","versions":{"stable":"1.2"},"tap":"%s","build_dependencies":["%s"],"dependencies":["%s"],"desc":"Shell","deprecated":true}]}\n' \
+  "$KOI_TEST_TAP" "$KOI_TEST_BUILD" "$KOI_TEST_LIB" ;;
 blocked) echo '{"formulae":[{"name":"blocked","disabled":true,"disable_replacement_formula":"new-tool"}]}';;
 mismatch) echo '{"formulae":[{"name":"wrong","desc":"Wrong package"}]}';;
 partial) echo '{"formulae":[{"name":"partial","dependencies":["one"]}]}';;
@@ -1132,7 +1133,7 @@ esac
     CHECK(!inventory.checkedSource(Source::Brew) && inventory.incomplete.isEmpty());
     CHECK(!run(fake,{"update"},-1).ok);
     CHECK(catalog.apps.size() == 2 && catalog.search(Filter::Updates, {}).size() == 1);
-    const auto tool = catalog.apps.at(catalog.search(Filter::Brew,"new-tool").first());
+    auto tool = catalog.apps.at(catalog.search(Filter::Brew,"new-tool").first());
     const auto formula = preview(tool,fake);
     CHECK(catalog.search(Filter::Brew,"searchable").size() == 1 && tool.summary == "Searchable sample");
     CHECK(formula.summary == "Sample" && formula.version == "2.0_1" && formula.license == "MIT");
@@ -1158,6 +1159,8 @@ esac
     CHECK(!preview(sample,{}).canInstall());
     CHECK(formula.dependencies == "liba, libb");
     QStringList stages;
+    CHECK(!transact(tool,Action::Install,fake).ok);
+    tool.approvedPlan = formula.plan;
     const auto result = transact(tool,Action::Install,fake,[&](const Progress &event) { CHECK(event.percent == -1); stages << event.stage; });
     CHECK(result.ok && result.text.startsWith("==> Fetching") && result.text.endsWith("Other output"));
     CHECK(stages == QStringList({"Downloading packages…","Setting up libb…",
@@ -1166,12 +1169,29 @@ esac
     CHECK(Job(fish,Action::Update).installedVersion(fake) == "1.0");
     CHECK(Job(tool,Action::Install).installedVersion(fake).isEmpty());
     CHECK(Job(fish,Action::Remove).installedVersion(fake).isEmpty());
+    qputenv("KOI_TEST_TAP","homebrew/core");
+    qputenv("KOI_TEST_BUILD","make");
+    qputenv("KOI_TEST_LIB","sound");
     const auto installedInfo = preview(fish,fake);
     CHECK(!installedInfo.canInstall() && !installedInfo.plan.checked);
     CHECK(!transact(fish,Action::Update,fake).ok);
     qputenv("KOI_TEST_DEPS","libsound");
-    fish.approvedPlan = preview(fish,fake).plan;
+    const auto reviewedFish = prepareUpdates({fish},fake).first();
+    CHECK(reviewedFish.key() == fish.key() && reviewedFish.updateId() == fish.updateId());
+    fish.approvedPlan = reviewedFish.approvedPlan;
+    CHECK(fish.approvedPlan.formulaReview.contains("homebrew/core") && fish.approvedPlan.formulaReview.contains("make"));
     CHECK(fish.approvedPlan.checked && fish.approvedPlan.additional == QStringList{"libsound"});
+    for (auto field : {"KOI_TEST_TAP","KOI_TEST_BUILD","KOI_TEST_LIB"}) {
+        const auto initial = qgetenv(field);
+        qputenv(field,initial == "homebrew/core" ? "another/tap" : "different");
+        const auto altered = preview(fish,fake);
+        CHECK(altered.canInstall() && !fish.approvedPlan.matches(altered.plan.operations));
+        CHECK(!transact(fish,Action::Update,fake).ok);
+        qputenv(field,initial);
+    }
+    qunsetenv("KOI_TEST_TAP");
+    CHECK(!preview(fish,fake).canInstall() && !transact(fish,Action::Update,fake).ok);
+    qputenv("KOI_TEST_TAP","homebrew/core");
     qputenv("KOI_TEST_DEPS","libchanged");
     CHECK(!transact(fish,Action::Update,fake).ok);
     qputenv("KOI_TEST_DEPS","libsound");
@@ -1186,6 +1206,9 @@ esac
     },stop.get_token());
     CHECK(aborted.canceled && !aborted.ok && stop.stop_requested());
     CHECK(fish.version == "1.0" && transact(fish, Action::Update, fake).ok);
+    qunsetenv("KOI_TEST_TAP");
+    qunsetenv("KOI_TEST_BUILD");
+    qunsetenv("KOI_TEST_LIB");
     qunsetenv("KOI_TEST_DEPS");
     CHECK(removeApp(fish,fake,std::nullopt).ok);
 }

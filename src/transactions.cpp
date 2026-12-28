@@ -448,15 +448,17 @@ Result transact(const App &app, Action action, const QString &brew, const Progre
     case Source::Apt:
     case Source::File: return debianTransaction(app,action,false,nullptr,progress,stop);
     case Source::Brew: {
-        if (action == Action::Update) {
+        QString target = app.id;
+        if (action != Action::Remove) {
             // Only the read-only requirements check can be interrupted safely.
-            if (progress) progress({Koi::tr("Checking dependencies…"),-1,{},true});
+            if (progress && action == Action::Update) progress({Koi::tr("Checking dependencies…"),-1,{},true});
             if (stop.stop_requested()) return canceled();
             const auto current = preview(app,brew);
-            if (progress) progress({Koi::tr("Preparing upgrade…")});
+            if (progress && action == Action::Update) progress({Koi::tr("Preparing upgrade…")});
             if (stop.stop_requested()) return canceled();
             if (!current.canInstall() || !app.approvedPlan.matches(current.plan.operations))
-                return {false,Koi::tr("Homebrew requirements changed or could not be verified. Review the update again.")};
+                return {false,Koi::tr("Homebrew requirements changed or could not be verified. Review the formula again.")};
+            if (current.section != "homebrew/core") target = current.section + "/" + app.id;
         }
         TextCallback onLine;
         if (progress && action != Action::Remove) {
@@ -479,7 +481,7 @@ Result transact(const App &app, Action action, const QString &brew, const Progre
             };
         }
         return run(brew, {action == Action::Install ? "install" : action == Action::Update ? "upgrade" : "uninstall",
-                          "--formula", app.id}, -1,onLine);
+                          "--formula", target}, -1,onLine);
     }
     case Source::Desktop: break;
     }

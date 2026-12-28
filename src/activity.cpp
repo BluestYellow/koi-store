@@ -62,6 +62,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
                 choice->setEnabled(false);
                 rows->addWidget(paragraph(Koi::tr("Could not confirm %1 changes. Refresh and try again.").arg(app.provider())));
             }
+            if (!plan.formulaReview.isEmpty()) rows->addWidget(paragraph(plan.formulaReview));
             if (!plan.additional.isEmpty()) rows->addWidget(paragraph(Koi::tr("Also installs %1").arg(plan.additional.join(", "))));
             if (!plan.upgrades.isEmpty()) rows->addWidget(paragraph(Koi::tr("Also updates %1").arg(plan.upgrades.join(", "))));
         }

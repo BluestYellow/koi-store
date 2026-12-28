@@ -441,6 +441,52 @@ QStringList Preview::accessSummary() const {
 }
 
 namespace {
+bool recordBrewPlan(Preview &p, const App &app, const QJsonObject &formula, const QString &missing) {
+    static const QRegularExpression tap(R"(\A[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*\z)");
+    if (!tap.match(p.section).hasMatch() || p.version.isEmpty() ||
+        (app.installed && p.version != app.next)) return false;
+    const auto fullName = formula.value("full_name").toString();
+    if (!fullName.isEmpty() && fullName != app.id && fullName != p.section + "/" + app.id) return false;
+    auto &plan = p.plan;
+    plan.additional = missing.trimmed().split('\n',Qt::SkipEmptyParts);
+    plan.additional.removeDuplicates();
+    auto validDependency = [](const QString &name) {
+        const auto parts = name.split('/');
+        return (parts.size() == 1 || parts.size() == 3) && std::all_of(parts.cbegin(),parts.cend(),validId);
+    };
+    for (const auto &name : std::as_const(plan.additional)) {
+        if (!validDependency(name)) return false;
+        plan.operations << "missing|" + name;
+    }
+    // Keep requirement classes distinct even when the same package appears
+    // in multiple lists. A version alone cannot identify a formula across taps.
+    plan.operations << "formula|" + p.section + "/" + app.id + "|" + p.version;
+    for (const auto key : {"dependencies","recommended_dependencies","build_dependencies",
+                           "optional_dependencies","uses_from_macos"}) {
+        const auto list = formula.value(key);
+        if (list.isUndefined()) continue;
+        if (!list.isArray()) return false;
+        for (const auto &dependency : list.toArray()) {
+            if (dependency.isObject() && !qstrcmp(key,"uses_from_macos")) {
+                plan.operations << QString::fromLatin1(key) + "|" +
+                    QString::fromUtf8(QJsonDocument(dependency.toObject()).toJson(QJsonDocument::Compact));
+                continue;
+            }
+            if (!validDependency(dependency.toString())) return false;
+            plan.operations << QString::fromLatin1(key) + "|" + dependency.toString();
+        }
+    }
+    QJsonObject requirements;
+    for (const auto key : {"requirements","uses_from_macos_bounds","bottle","urls","keg_only","rebuild"})
+        if (formula.contains(key)) requirements.insert(key,formula.value(key));
+    plan.operations << "requirements|" + QString::fromUtf8(QJsonDocument(requirements).toJson(QJsonDocument::Compact));
+    plan.operations.sort();
+    plan.formulaReview = Koi::tr("Homebrew tap · %1").arg(p.section);
+    if (!p.brew.buildDependencies.isEmpty())
+        plan.formulaReview += Koi::tr("\nBuild dependencies · %1").arg(p.brew.buildDependencies);
+    return true;
+}
+
 Preview brewPreview(const App &app, const QString &brew) {
     Preview p;
     if (app.summary != "Linux formula") p.summary = app.summary;
@@ -497,14 +543,7 @@ Preview brewPreview(const App &app, const QString &brew) {
     }
     if ((!app.installed || !app.next.isEmpty()) && !data.disabled) {
         const auto missing = run(brew,{"deps","--formula","--missing",app.id},8000);
-        p.plan.checked = missing.ok;
-        if (missing.ok) {
-            p.plan.additional = missing.text.trimmed().split('\n',Qt::SkipEmptyParts);
-            p.plan.additional.removeDuplicates();
-            p.plan.operations = p.plan.additional;
-            p.plan.operations << app.id + "@" + p.version;
-            p.plan.operations.sort();
-        }
+        p.plan.checked = missing.ok && recordBrewPlan(p,app,formula,missing.text);
     }
     return p;
 }
@@ -581,6 +620,7 @@ PackageReview Preview::review(const App &app, const QString &digest) const {
     fact(Koi::tr("Age rating"),age);
     if (!app.installed) fact(Koi::tr("Linux binary"),brew.bottle);
     fact(Koi::tr("Location"),brew.cellar);
+    if (formula) detail(Koi::tr("Build dependencies"),brew.buildDependencies);
     if (debian) fact(Koi::tr("Maintainer"),maintainer);
     fact(Koi::tr("Developer"),developer);
     if (verified) fact(Koi::tr("Verification"),Koi::tr("Verified on Flathub"));
