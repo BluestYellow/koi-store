@@ -240,7 +240,8 @@ void Window::sourcesDialog(const Sources &available) {
     items->setSpacing(12);
     area->setWidget(sheet);
     body->addWidget(area,1);
-    auto header = row(items);
+    auto preference = panel(items);
+    auto header = row(preference);
     header->addWidget(label(Koi::tr("Preferred source"),14,QFont::DemiBold));
     auto preferred = Controls::picker();
     preferred->setObjectName("preferredSource");
@@ -249,20 +250,7 @@ void Window::sourcesDialog(const Sources &available) {
     preferred->addItem(Koi::tr("Debian / APT"),"apt");
     header->addStretch();
     header->addWidget(preferred);
-    items->addWidget(paragraph(Koi::tr("Installed copies and stable releases take priority. Choose a source for other matches.")));
-    auto extras = Controls::checkBox(Koi::tr("Load optional online content"));
-    extras->setObjectName("onlineExtras");
-    extras->setChecked(onlineExtras());
-    items->addWidget(extras);
-    items->addWidget(paragraph(Koi::tr("Fetch ratings and reviews from GNOME and app details, icons and screenshots from Flathub and Debian. Turning this off keeps cached content. Package checks and downloads still use the network.")));
-    connect(extras,&QCheckBox::toggled,&dialog,[this](bool enabled) {
-        if (smoke) return;
-        setOnlineExtras(enabled);
-        QSettings().setValue("privacy/onlineExtras",enabled);
-        Design::listings().clear();
-        if (enabled) requestRatings(true);
-        render();
-    });
+    preference->addWidget(paragraph(Koi::tr("Installed copies and stable releases take priority. Choose a source for other matches.")));
     auto sourceAction = [&](const QString &title, const QString &action, Filter target) {
         auto line = row(items);
         line->addWidget(label(title,15,QFont::DemiBold),1);
@@ -276,6 +264,7 @@ void Window::sourcesDialog(const Sources &available) {
     };
     sourceAction(Koi::tr("Homebrew"),catalog.brew.isEmpty() ? Koi::tr("Set Up Homebrew") :
                  Koi::tr("Manage Homebrew"),Filter::Brew);
+    items->addWidget(rule());
     sourceAction(Koi::tr("Flatpak"),catalog.flatpaks ? QString() : Koi::tr("Set Up Flatpak"),Filter::Flatpak);
     for (const auto &error : available.errors) items->addWidget(paragraph(error));
     for (const auto &remote : available.remotes) {
@@ -344,6 +333,26 @@ void Window::sourcesDialog(const Sources &available) {
     items->addWidget(paragraph(Koi::tr("System repository configuration is read-only here.")));
     for (const auto &line : available.apt) items->addWidget(paragraph(line,false));
     if (available.apt.isEmpty()) items->addWidget(paragraph(Koi::tr("No APT sources found.")));
+    items->addWidget(rule());
+    auto privacy = Controls::disclosure(Koi::tr("Online content and privacy"));
+    privacy->setObjectName("privacyDisclosure");
+    items->addWidget(privacy);
+    auto preferences = panel(items);
+    preferences->parentWidget()->hide();
+    connect(privacy,&QPushButton::toggled,preferences->parentWidget(),&QWidget::setVisible);
+    auto extras = Controls::checkBox(Koi::tr("Load optional online content"));
+    extras->setObjectName("onlineExtras");
+    extras->setChecked(onlineExtras());
+    preferences->addWidget(extras);
+    preferences->addWidget(paragraph(Koi::tr("Fetch ratings and reviews from GNOME and app details, icons and screenshots from Flathub and Debian. Turning this off keeps cached content. Package checks and downloads still use the network.")));
+    connect(extras,&QCheckBox::toggled,&dialog,[this](bool enabled) {
+        if (smoke) return;
+        setOnlineExtras(enabled);
+        QSettings().setValue("privacy/onlineExtras",enabled);
+        Design::listings().clear();
+        if (enabled) requestRatings(true);
+        render();
+    });
     items->addStretch();
     auto done = button(Koi::tr("Done"),"action");
     connect(done,&QPushButton::clicked,&dialog,&QDialog::accept);
@@ -356,7 +365,7 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     if (!file.error.isEmpty()) { notice(Koi::tr("Could not open this file."),file.error); return; }
     const bool repo = file.kind == "flatpakrepo";
     QDialog dialog(this);
-    dialog.setFixedWidth(qMin(560,width()-40));
+    dialog.setFixedWidth(dialogWidth(*this,560));
     auto body = dialogBody(dialog,repo ? Koi::tr("Review Flatpak Source") : Koi::tr("Review Flatpak Installation"));
     auto scope = Controls::picker();
     scope->addItems({Koi::tr("Current user"),Koi::tr("All users")});

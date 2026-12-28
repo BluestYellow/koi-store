@@ -8,6 +8,7 @@
 #include <QUuid>
 #include <QUrl>
 #include <algorithm>
+#include <limits>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -52,6 +53,7 @@ struct Inspection {
     QCryptographicHash hash{QCryptographicHash::Sha256};
     bool allowLoaderLink = true;
     int remaining = 100000;
+    qint64 allocated = 0;
     QString problem;
 
     bool reject(const QString &reason) {
@@ -87,6 +89,12 @@ struct Inspection {
             if (kind == Entry::CacheTarget && (s.st_mode & 0022))
                 return reject("Other accounts can modify the loader cache.");
             if (s.st_nlink != 1) return reject("A file in the app folder has multiple hard links.");
+        }
+        // Count allocated file blocks once. Directories and links do not contribute.
+        if (kind == Entry::File && allocated >= 0) {
+            if (s.st_blocks < 0 || s.st_blocks > (std::numeric_limits<qint64>::max()-allocated)/512)
+                allocated = -1;
+            else allocated += s.st_blocks*512;
         }
         hash.addData(QByteArrayView(name,strlen(name)+1));
         const quint64 attributes[]{s.st_dev,s.st_ino,s.st_mode,quint64(s.st_ctim.tv_sec),quint64(s.st_ctim.tv_nsec),quint64(s.st_size)};
@@ -282,7 +290,7 @@ bool emptyCache(const Directory &root, int depth = 0) {
     }
 }
 
-QByteArray inspectCache(const App &app, const QString &path, const QByteArray &approved = {}) {
+QByteArray inspectCache(const App &app, const QString &path, const QByteArray &approved = {}, qint64 *bytes = nullptr) {
     if (!eligible(app) || !conflicts(app,false).isEmpty()) return {};
     PrivateData data(app);
     if (!data.folder.valid() || !independentRoot(data.apps)) return {};
@@ -294,6 +302,7 @@ QByteArray inspectCache(const App &app, const QString &path, const QByteArray &a
     review.hash.addData(app.key().toUtf8());
     review.hash.addData(name);
     if (!review.inspect(root)) return {};
+    if (bytes) *bytes = review.allocated;
     const auto fingerprint = review.hash.result();
     if (!approved.isEmpty() && (fingerprint != approved || !sameDirectory(data.folder.fd,name,root) ||
         !emptyCache(root))) return {};
@@ -301,8 +310,8 @@ QByteArray inspectCache(const App &app, const QString &path, const QByteArray &a
 }
 } // namespace
 
-QByteArray cacheFingerprint(const App &app,const QString &path) {
-    return inspectCache(app,path);
+QByteArray cacheFingerprint(const App &app,const QString &path,qint64 *bytes) {
+    return inspectCache(app,path,{},bytes);
 }
 
 Result clearCache(const App &app, const QList<Folder> &approved) {

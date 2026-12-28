@@ -67,6 +67,14 @@ void verifyRemoval(const App &app) {
     writeFile(temp+"/nested/blob","old");
     writeFile(folder+"/tmp/.hidden","temp");
     const auto approved = folders(app);
+    qint64 bytes = 0;
+    for (const auto &entry : approved) {
+        if (entry.disposable) {
+            require(entry.reclaimable >= 0,"Missing cache estimate");
+            bytes += entry.reclaimable;
+        } else require(entry.reclaimable == -1,"Private data counted as cache");
+    }
+    require(bytes > 0,"Empty estimate for allocated cache files");
     writeFile(temp+"/nested/blob","changed");
     require(!clearCache(app,approved).ok,"Cache changed after review");
     require(QFile::link(saved,temp+"/link") && cacheFingerprint(app,temp).isEmpty() &&

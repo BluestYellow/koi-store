@@ -55,7 +55,7 @@ QList<Folder> folders(const App &app, const QString &brew) {
     auto result = userFolders(app);
     for (auto &folder : result) {
         if (!folder.disposable) continue;
-        folder.fingerprint = cacheFingerprint(app,folder.path);
+        folder.fingerprint = cacheFingerprint(app,folder.path,&folder.reclaimable);
         folder.disposable = !folder.fingerprint.isEmpty();
     }
     if (!validId(app.id) || !app.installed) return result;

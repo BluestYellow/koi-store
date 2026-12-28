@@ -730,6 +730,14 @@ void Window::verifyUi() {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!dialog) { UI_CHECK(dialog); return; }
             if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
+            auto privacy = dialog->findChild<QPushButton *>("privacyDisclosure");
+            auto extras = dialog->findChild<QCheckBox *>("onlineExtras");
+            UI_CHECK(privacy && extras && !extras->isVisible());
+            if (privacy) {
+                privacy->click();
+                UI_CHECK(extras && extras->isVisible());
+                privacy->click();
+            }
             auto field = dialog->findChild<QLineEdit *>("remoteName");
             auto expand = dialog->findChild<QPushButton *>("addSourceForm");
             UI_CHECK(field && !field->isVisible() && expand);
@@ -937,6 +945,20 @@ void Window::verifyUi() {
         dlg->reject();
     });
     updateOptions();
+    const auto originalFont = qApp->font();
+    auto largeFont = originalFont;
+    largeFont.setPointSize(14);
+    qApp->setFont(largeFont);
+    QTimer::singleShot(0,this,[&] {
+        auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!modal) { UI_CHECK(false); return; }
+        auto picker = modal->findChild<QComboBox *>();
+        UI_CHECK(picker && picker->width() >= picker->fontMetrics().horizontalAdvance(picker->itemText(2)) + 36);
+        if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/preferences-large.png"));
+        modal->reject();
+    });
+    updateOptions();
+    qApp->setFont(originalFont);
     UI_CHECK(autoMode == 0);
     verifyBatch("batch");
     navigate(Filter::Discover);
@@ -1081,13 +1103,15 @@ void Window::verifyUi() {
             QStringList visible;
             for (auto value : dialog->findChildren<QWidget *>("detailValue"))
                 if (value->isVisible()) visible << value->accessibleName();
+            auto estimate = dialog->findChild<QLabel *>("cacheEstimate");
+            UI_CHECK(estimate && estimate->text().contains("MB"));
             UI_CHECK(visible == QStringList({base + "/cache",base + "/tmp"}));
             if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + "-cache.png"));
             QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
             QApplication::sendEvent(dialog,&enter);
             if (dialog->isVisible()) { UI_CHECK(false); dialog->reject(); }
         });
-        UI_CHECK(!cacheDialog(this,app,{base + "/cache",base + "/tmp"}));
+        UI_CHECK(!cacheDialog(this,app,{base + "/cache",base + "/tmp"},4200000));
         clearSelection();
         paths.clear();
         activateWindow();

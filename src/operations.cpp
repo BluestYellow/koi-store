@@ -1,4 +1,5 @@
 #include "i18n.h"
+#include <limits>
 #include "window.h"
 #include "controls.h"
 #include "widgets.h"
@@ -180,9 +181,15 @@ void Window::watchLaunch(const QString &program, const QStringList &args, const 
 void Window::cleanup(const App &app) {
     if (loading || smoke || inspecting || !selected || selected->key() != app.key()) return;
     QStringList dirs;
-    for (const auto &path : std::as_const(paths)) if (path.disposable) dirs << path.path;
+    qint64 bytes = 0;
+    for (const auto &path : std::as_const(paths)) if (path.disposable) {
+        dirs << path.path;
+        if (path.reclaimable < 0 || bytes < 0 || path.reclaimable > std::numeric_limits<qint64>::max()-bytes)
+            bytes = -1;
+        else bytes += path.reclaimable;
+    }
     const auto serial = generation;
-    if (!cacheDialog(this,app,dirs) || serial != generation || loading) return;
+    if (!cacheDialog(this,app,dirs,bytes) || serial != generation || loading) return;
     perform(app,"Clear Cache",Koi::tr("Clearing cache…"),
             [app,approved=paths] { return Store::clearCache(app,approved); },[this](Store::Result result) {
         notice(result.ok ? result.text : Koi::tr("Cleanup incomplete."),result.ok ? QString() : result.text);

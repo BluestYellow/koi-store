@@ -14,7 +14,7 @@ void Window::aboutDialog() {
 
     QDialog dialog(this);
     auto body = dialogBody(dialog,Koi::tr("About %1").arg(name));
-    dialog.setFixedWidth(356);
+    dialog.setFixedWidth(dialogWidth(*this,356));
     auto identity = new QVBoxLayout;
     identity->setSpacing(4);
     body->addLayout(identity);

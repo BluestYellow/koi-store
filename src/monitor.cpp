@@ -86,15 +86,13 @@ void Window::configureMonitor() {
 void Window::updateOptions() {
     QDialog dialog(this);
     auto body = dialogBody(dialog,Koi::tr("Update Preferences"));
-    dialog.setFixedWidth(480);
-    auto preference = row(body);
-    preference->addWidget(label(Koi::tr("Automatic updates"),13,QFont::DemiBold));
-    preference->addStretch();
+    dialog.setFixedWidth(dialogWidth(*this,480));
+    body->addWidget(label(Koi::tr("Automatic updates"),13,QFont::DemiBold));
     auto options = Controls::picker();
     options->setAccessibleName(Koi::tr("Automatic updates"));
     options->addItems({Koi::tr("Manual checks only"),Koi::tr("Notify me about available updates"),Koi::tr("Automatically update my Flatpak apps")});
     options->setCurrentIndex(autoMode);
-    preference->addWidget(options);
+    body->addWidget(options);
     body->addWidget(paragraph(Koi::tr("Automatic checks run every six hours from sign-in, including while the window is closed. Cutefish handles system update notifications when its update service is available."),false));
     body->addWidget(paragraph(Koi::tr("Automatic installation applies to stable Flathub apps in your account and their dependencies. System installations, other remotes, APT, Homebrew, and changes to the reviewed permissions require manual review."),false));
     auto buttons = row(body);

@@ -96,6 +96,7 @@ struct Folder {
     bool disposable = false;
     QByteArray fingerprint = {};
     bool directory = true;
+    qint64 reclaimable = -1;
 };
 
 struct Deb {
@@ -139,6 +140,6 @@ QString runtimeName(const QString &id, const QString &branch);
 TextCallback flatpakProgress(const App &app, ProgressCallback report);
 QStringList flatpakArgs(const App &app, Action action);
 QList<Folder> folders(const App &app, const QString &brew = {});
-QByteArray cacheFingerprint(const App &app, const QString &path);
+QByteArray cacheFingerprint(const App &app, const QString &path, qint64 *bytes = nullptr);
 Result clearCache(const App &app, const QList<Folder> &approved);
 }

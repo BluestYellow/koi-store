@@ -140,7 +140,7 @@ QCheckBox *removalOptions(QVBoxLayout *layout, const App &app, const RemovalRevi
 enum class Decision { Cancel, Confirm, ConfirmWithData };
 
 Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
-                       const RemovalReview *removal, const QStringList *cache = nullptr) {
+                       const RemovalReview *removal, const QStringList *cache = nullptr, qint64 bytes = -1) {
     const QString verb = cache ? Koi::tr("Clear Cache") : removal ? Koi::tr("Remove") : Koi::tr("Install");
     const QString question = cache ? Koi::tr("Clear cache for %1?").arg(app.name) : Koi::tr("%1 %2?").arg(verb,app.name);
     const bool installing = !cache && !removal;
@@ -186,6 +186,10 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
         layout->addWidget(wrapped(Koi::tr("Close the app first. Files inside these folders will be permanently deleted.")));
         auto box = panel(layout);
         box->addWidget(label(Koi::tr("Cache and temporary files"),13,QFont::DemiBold));
+        auto size = label(bytes < 0 ? Koi::tr("Space estimate unavailable") :
+            Koi::tr("Estimated space to free: %1").arg(QLocale().formattedDataSize(bytes,1,QLocale::DataSizeSIFormat)),13);
+        size->setObjectName("cacheEstimate");
+        box->addWidget(size);
         for (const auto &dir : *cache) box->addWidget(Controls::detailValue(dir));
         layout->addWidget(wrapped(Koi::tr("Your settings and saved app data will be kept."),12,QFont::Normal,true));
     } else if (removal) {
@@ -326,9 +330,9 @@ void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Previ
     }
 }
 
-bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &folders) {
+bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &folders, qint64 bytes) {
     return app.installed && !folders.isEmpty() &&
-           packageDialog(parent,app,{},nullptr,&folders) == Decision::Confirm;
+           packageDialog(parent,app,{},nullptr,&folders,bytes) == Decision::Confirm;
 }
 
 bool installDialog(QWidget *parent, const Store::App &app, const Store::Preview &preview) {

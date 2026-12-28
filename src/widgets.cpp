@@ -7,6 +7,7 @@
 #include <QMainWindow>
 #include <QDialog>
 #include <QLabel>
+#include <QScreen>
 #include <QScrollArea>
 
 namespace Widgets {
@@ -50,6 +51,11 @@ QVBoxLayout *panel(QVBoxLayout *body) {
     return stack;
 }
 
+int dialogWidth(const QWidget &parent, int base) {
+    const int preferred = qMax(base,qRound(base*Design::font(13).pixelSize()/13.0));
+    return qMin(preferred,parent.screen()->availableGeometry().width()-40);
+}
+
 QVBoxLayout *dialogBody(QDialog &dialog, const QString &title) {
     auto parent = dialog.parentWidget()->window();
     const bool integrated = parent->windowFlags().testFlag(Qt::FramelessWindowHint);
@@ -86,7 +92,7 @@ bool messageDialog(QWidget *parent, const QString &title, const QString &message
     auto body = dialogBody(dialog,action.isEmpty() ? title : QApplication::applicationDisplayName());
     if (!action.isEmpty() && Controls::alert(dialog,body,title,message,action,destructive))
         return dialog.exec() == QDialog::Accepted;
-    dialog.setFixedWidth(440);
+    dialog.setFixedWidth(dialogWidth(*parent,440));
     if (!action.isEmpty()) {
         auto heading = label(title,15,QFont::DemiBold);
         heading->setWordWrap(true);
