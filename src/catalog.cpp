@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <future>
 #include <QCollator>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace Store {
 QString App::key() const {
@@ -437,33 +440,35 @@ void addFlatpaks(Catalog &catalog, bool refresh, bool checkUpdates, const QStrin
         const auto platforms = run("flatpak", {"list",flag,"--runtime","--all",columns});
         if (platforms.ok) mergeFlatpak(catalog,refs,scope,platforms.text,true,flathub,true);
         else catalog.warnings << "Flatpak runtimes — " + platforms.text;
-        QStringList args{"remote-ls", flag, "--app", columns + ",installed-size,download-size,commit"};
-        if (!refresh) args << "--cached";
-        auto remote = run("flatpak", args, 45000);
-        if (!remote.ok) {
-            if (refresh) {
-                catalog.warnings << "Flatpak catalog — " + remote.text;
-                remote = run("flatpak", args << "--cached");
-            } else catalog.warnings << "Flatpak cache — " + remote.text;
+        if (!catalog.monitorOnly) {
+            QStringList args{"remote-ls", flag, "--app", columns + ",installed-size,download-size,commit"};
+            if (!refresh) args << "--cached";
+            auto remote = run("flatpak", args, 45000);
+            if (!remote.ok) {
+                if (refresh) {
+                    catalog.warnings << "Flatpak catalog — " + remote.text;
+                    remote = run("flatpak", args << "--cached");
+                } else catalog.warnings << "Flatpak cache — " + remote.text;
+            }
+            if (!refresh && remote.ok && remote.text.isEmpty()) {
+                if (enabled)
+                    catalog.warnings << Koi::tr("Flatpak has no cached catalog for %1. Refresh to load it.").arg(scope);
+            }
+            if (remote.ok) mergeFlatpak(catalog, refs, scope, remote.text, false, flathub);
+            const auto base = scope == "user" ? qEnvironmentVariable("FLATPAK_USER_DIR",
+                QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/flatpak")
+                : qEnvironmentVariable("FLATPAK_SYSTEM_DIR","/var/lib/flatpak");
+            QSet<QString> catalogs;
+            for (const auto &app : std::as_const(catalog.apps))
+                if (app.scope == scope && validId(app.origin) && validId(app.arch))
+                    catalogs.insert(app.origin + "/" + app.arch);
+            if (refresh && !catalogs.isEmpty()) {
+                const auto result = run("flatpak",{"update",flag,"--appstream","--noninteractive"},60000);
+                if (!result.ok) catalog.warnings << "AppStream — " + result.text;
+            }
+            for (const auto &key : catalogs)
+                readFlatpakMetadata(catalog,base + "/appstream/" + key + "/active/appstream.xml.gz",scope,key.section('/',0,0));
         }
-        if (!refresh && remote.ok && remote.text.isEmpty()) {
-            if (enabled)
-                catalog.warnings << Koi::tr("Flatpak has no cached catalog for %1. Refresh to load it.").arg(scope);
-        }
-        if (remote.ok) mergeFlatpak(catalog, refs, scope, remote.text, false, flathub);
-        const auto base = scope == "user" ? qEnvironmentVariable("FLATPAK_USER_DIR",
-            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/flatpak")
-            : qEnvironmentVariable("FLATPAK_SYSTEM_DIR","/var/lib/flatpak");
-        QSet<QString> catalogs;
-        for (const auto &app : std::as_const(catalog.apps))
-            if (app.scope == scope && validId(app.origin) && validId(app.arch))
-                catalogs.insert(app.origin + "/" + app.arch);
-        if (refresh && !catalogs.isEmpty()) {
-            const auto result = run("flatpak",{"update",flag,"--appstream","--noninteractive"},60000);
-            if (!result.ok) catalog.warnings << "AppStream — " + result.text;
-        }
-        for (const auto &key : catalogs)
-            readFlatpakMetadata(catalog,base + "/appstream/" + key + "/active/appstream.xml.gz",scope,key.section('/',0,0));
         if (!checkUpdates) continue;
         auto updates = run("flatpak", {"remote-ls", flag, "--updates","--all",
                                       "--columns=ref,origin,version,download-size,commit"}, 60000);
@@ -491,7 +496,6 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
     catalog.brew = executable;
     if (catalog.brew.isEmpty()) return;
     auto installed = run(catalog.brew, {"list", "--formula", "--versions"});
-    auto available = run(catalog.brew, {"formulae"}, 60000);
     QHash<QString, QString> versions, descriptions;
     QSet<QString> ids; QHash<QString,QString> outdated;
     if (installed.ok) {
@@ -501,9 +505,12 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
             versions[id] = line.section(' ', 1);
         }
     } else catalog.warnings << "Homebrew — " + installed.text;
-    if (available.ok) {
-        for (const auto &id : available.text.split('\n', Qt::SkipEmptyParts)) ids << id.trimmed();
-    } else catalog.warnings << "Homebrew — " + available.text;
+    if (!catalog.monitorOnly) {
+        auto available = run(catalog.brew, {"formulae"}, 60000);
+        if (available.ok) {
+            for (const auto &id : available.text.split('\n', Qt::SkipEmptyParts)) ids << id.trimmed();
+        } else catalog.warnings << "Homebrew — " + available.text;
+    }
     if (checkUpdates) {
         auto updates = run(catalog.brew, {"outdated", "--formula", "--json=v2"}, 60000);
         if (!updates.ok) catalog.warnings << "Homebrew — " + updates.text;
@@ -535,7 +542,7 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
     if (checkUpdates && catalog.warnings.isEmpty()) catalog.confirmedUpdates.insert(Source::Brew);
     // One bulk lookup for search and list rows. Only the inventory above
     // decides which names can become transaction targets.
-    if (!ids.isEmpty()) {
+    if (!catalog.monitorOnly && !ids.isEmpty()) {
         const auto result = run(catalog.brew,{"desc","--formula","--name","/.*/"},8000);
         if (result.ok) for (const auto &line : result.text.split('\n',Qt::SkipEmptyParts)) {
             const auto separator = line.indexOf(": ");
@@ -559,39 +566,7 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable) {
     }
 }
 
-Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady progress) {
-    using namespace std::chrono_literals;
-    auto start = [](Reader reader) {
-        return std::async(std::launch::async,[reader] {
-            Catalog result;
-            reader(result);
-            return result;
-        });
-    };
-    auto fp = start(flatpak), apt = start(debian), brew = start(homebrew);
-    Catalog catalog;
-    for (int pending = 3; pending;) {
-        for (auto job : {&fp,&apt,&brew}) {
-            if (!job->valid() || job->wait_for(10ms) != std::future_status::ready) continue;
-            auto result = job->get();
-            if (job == &fp) {
-                catalog.flatpaks = result.flatpaks;
-                catalog.flatpakState = result.flatpakState;
-            } else if (job == &brew) catalog.brew = result.brew;
-            const auto source = job == &fp ? Source::Flatpak : job == &apt ? Source::Apt : Source::Brew;
-            if (!result.warnings.isEmpty()) catalog.incomplete.insert(source);
-            else if (result.checkedSource(source)) catalog.confirmedUpdates.insert(source);
-            catalog.warnings += result.warnings;
-            const bool publish = --pending && progress && !result.apps.isEmpty();
-            catalog.apps += std::move(result.apps);
-            if (publish) {
-                Catalog partial = catalog;
-                sortCatalog(partial);
-                partial.prepareIndex();
-                progress(std::move(partial));
-            }
-        }
-    }
+static void prepareBrowseCatalog(Catalog &catalog) {
     QHash<QString,int> ids;
     for (int i = 0; i < catalog.apps.size(); ++i) {
         const auto &app = catalog.apps.at(i);
@@ -617,6 +592,49 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
     }
     sortCatalog(catalog);
     catalog.prepareIndex();
+}
+
+Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady progress, bool monitorOnly) {
+    using namespace std::chrono_literals;
+    auto start = [monitorOnly](Reader reader) {
+        return std::async(std::launch::async,[reader,monitorOnly] {
+            Catalog result;
+            result.monitorOnly = monitorOnly;
+            reader(result);
+            return result;
+        });
+    };
+    auto fp = start(flatpak), apt = start(debian), brew = start(homebrew);
+    Catalog catalog;
+    catalog.monitorOnly = monitorOnly;
+    for (int pending = 3; pending;) {
+        for (auto job : {&fp,&apt,&brew}) {
+            if (!job->valid() || job->wait_for(10ms) != std::future_status::ready) continue;
+            auto result = job->get();
+            if (job == &fp) {
+                catalog.flatpaks = result.flatpaks;
+                catalog.flatpakState = result.flatpakState;
+            } else if (job == &brew) catalog.brew = result.brew;
+            const auto source = job == &fp ? Source::Flatpak : job == &apt ? Source::Apt : Source::Brew;
+            if (!result.warnings.isEmpty()) catalog.incomplete.insert(source);
+            else if (result.checkedSource(source)) catalog.confirmedUpdates.insert(source);
+            catalog.warnings += result.warnings;
+            const bool publish = --pending && !monitorOnly && progress && !result.apps.isEmpty();
+            catalog.apps += std::move(result.apps);
+            if (publish) {
+                Catalog partial = catalog;
+                sortCatalog(partial);
+                partial.prepareIndex();
+                progress(std::move(partial));
+            }
+        }
+    }
+    if (!monitorOnly) prepareBrowseCatalog(catalog);
+#if defined(__GLIBC__)
+    // The parsing workers have released their temporary metadata by now.
+    // Return unused arena pages once per snapshot, away from the GUI thread.
+    malloc_trim(0);
+#endif
     return catalog;
 }
 
@@ -625,14 +643,14 @@ Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool b
     return readSources([&](Catalog &data) {
         addFlatpaks(data, refresh && includes(Source::Flatpak), checkUpdates && includes(Source::Flatpak));
     },[&](Catalog &data) {
-        if (!background && checkUpdates && includes(Source::Apt)) {
+        if (refresh && !background && checkUpdates && includes(Source::Apt)) {
             auto result = refreshApt();
             if (!result.ok) data.warnings << "APT refresh — " + result.text;
         }
         addDebian(data);
     },[&](Catalog &data) {
         addBrew(data, checkUpdates && includes(Source::Brew), brewPath());
-    },std::move(progress));
+    },std::move(progress),background);
 }
 
 void sortCatalog(Catalog &catalog) {

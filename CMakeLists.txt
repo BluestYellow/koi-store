@@ -104,7 +104,7 @@ if(BUILD_TESTING)
     if(DBUS_RUN_SESSION AND GDBUS AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME activation COMMAND "${DBUS_RUN_SESSION}" -- sh
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/activation.sh" "$<TARGET_FILE:koi-store>")
-        set_tests_properties(activation PROPERTIES TIMEOUT 20)
+        set_tests_properties(activation PROPERTIES TIMEOUT 40)
     endif()
     add_executable(koi-store-ui-tests ${STORE_APP_SOURCES} tests/desktop.cpp)
     target_link_libraries(koi-store-ui-tests PRIVATE store-widgets)

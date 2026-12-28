@@ -22,7 +22,7 @@
 using namespace Widgets;
 using namespace Store;
 
-Window::Window(bool test, const QString &deb, const QString &appId)
+Window::Window(bool test, const QString &deb, const QString &appId, bool background)
     : smoke(test), integrated(Chrome::supported(test)) {
     requestTimer.setSingleShot(true);
     connect(&requestTimer,&QTimer::timeout,this,&Window::openNextRequest);
@@ -72,10 +72,11 @@ Window::Window(bool test, const QString &deb, const QString &appId)
             bus.connect("org.cutefish.Services", "/org/cutefish/Services/Appearance",
                         "org.cutefish.Services.Appearance", signal, this, SLOT(updateTheme()));
     }
+    catalog.monitorOnly = background;
     configureMonitor();
     updateTheme();
     search->setFocus(Qt::OtherFocusReason);
-    reload();
+    if (!background) reload();
 #ifdef STORE_UI_TESTS
     if (smoke) {
         uiPassed &= !loading && footer->isHidden() && search->isEnabled()
@@ -118,6 +119,7 @@ void Window::closeEvent(QCloseEvent *event) {
     } else if (autoMode && !smoke) {
         event->ignore();
         hide();
+        if (!loading) discardBrowseCatalog();
     } else QMainWindow::closeEvent(event);
 }
 

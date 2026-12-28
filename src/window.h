@@ -24,7 +24,7 @@ namespace Widgets { enum class RemovalChoice; }
 class Window final : public QMainWindow {
     Q_OBJECT
 public:
-    Window(bool smoke, const QString &localDeb, const QString &appId);
+    Window(bool smoke, const QString &localDeb, const QString &appId, bool background);
     ~Window() override { Design::listings().iconWorkers.waitForDone(); searches.clear(); searches.waitForDone(); catalogs.waitForDone(); listingWorkers.waitForDone(); previews.clear(); previews.waitForDone(); pool.waitForDone(); }
     void activateStore(const QString &file,const QString &component);
 protected:
@@ -93,6 +93,7 @@ private:
     void clearSelection();
     void reload(bool refresh = false, bool updates = false, QString completion = {}, bool automatic = false);
     void configureMonitor();
+    void discardBrowseCatalog();
     void scheduledCheck();
     void finishScheduledCheck();
     void updateOptions();

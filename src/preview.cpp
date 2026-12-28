@@ -321,6 +321,15 @@ bool supportedContext(const QString &key, const QStringList &values) {
         {"features",{"devel","multiarch","bluetooth","canbus","per-app-dev-shm"}}
     };
     if (key == "persistent" || key == "unset-environment") return true;
+    // A map-based comparison cannot resolve conflicting grants by order.
+    QSet<QString> seen;
+    for (auto value : values) {
+        if (value == "!host:reset") continue;
+        if (value.startsWith('!')) value.remove(0,1);
+        if (key == "filesystems") value = value.section(':',0,0);
+        if (seen.contains(value)) return false;
+        seen.insert(value);
+    }
     if (key == "filesystems") {
         static const QRegularExpression path(
             R"(\A!?(?:host(?:-os|-etc)?|(?:home|~|xdg-(?:desktop|documents|download|music|pictures|public-share|videos|templates|cache|config|data))(?:/[^:]*)?|(?:xdg-run)?/[^:]+)(?::(?:ro|rw|create))?\z)");
@@ -333,6 +342,19 @@ bool supportedContext(const QString &key, const QStringList &values) {
     for (const auto &value : values)
         if (!allowed->contains(value.startsWith('!') ? value.mid(1) : value)) return false;
     return true;
+}
+
+bool supportedUsbQuery(const QString &query) {
+    if (query == "all") return true;
+    static const QRegularExpression component(
+        R"(\A(?:(?:vnd|dev):[0-9A-Fa-f]{4}|cls:[0-9A-Fa-f]{2}:(?:[0-9A-Fa-f]{2}|\*))\z)");
+    QSet<QString> kinds;
+    for (const auto &part : query.split('+')) {
+        const auto kind = part.left(3);
+        if (!component.match(part).hasMatch() || part == "vnd:0000" || kinds.contains(kind)) return false;
+        kinds.insert(kind);
+    }
+    return !kinds.contains("dev") || kinds.contains("vnd");
 }
 
 // Decode each field with its actual key-file type. A syntactically valid
@@ -375,13 +397,19 @@ std::optional<AccessFields> parseAccess(const QString &id, const QString &text) 
                     values << item;
                 }
                 if (section == "Context" && !supportedContext(key,values)) return {};
-                if (section == "USB Devices" && key != "enumerable" && key != "hidden") return {};
+                if (section == "USB Devices") {
+                    if (key != "enumerable-devices" && key != "hidden-devices") return {};
+                    if (!std::all_of(values.cbegin(),values.cend(),supportedUsbQuery)) return {};
+                }
             } else {
                 g_autofree auto raw = g_key_file_get_string(file,group,keys[i],&error);
                 if (error || !raw) return {};
                 const auto value = QString::fromUtf8(raw);
-                if (qstrcmp(group,"Environment") && value != "none" && value != "see" &&
-                    value != "talk" && value != "own") return {};
+                if (section != "Environment") {
+                    const auto bus = key.endsWith(".*") ? key.chopped(2) : key;
+                    if (!g_dbus_is_name(bus.toUtf8().constData()) || bus.startsWith(':')) return {};
+                    if (value != "none" && value != "see" && value != "talk" && value != "own") return {};
+                }
                 values << value;
             }
         }

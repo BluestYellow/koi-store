@@ -11,14 +11,35 @@
 #include <QDBusPendingReply>
 #include <QSettings>
 #include <QStandardPaths>
+#include <utility>
 
 using namespace Widgets;
 using namespace Store;
+
+void Window::discardBrowseCatalog() {
+    ++searchSerial;
+    searches.clear();
+    dailyRotation.stop();
+    listingDelay.stop();
+    picks = {};
+    if (resultView) static_cast<Design::Model *>(resultView->model())->reset(nullptr,{});
+    Catalog retained;
+    retained.monitorOnly = true;
+    retained.apps = catalog.pendingUpdates();
+    retained.brew = catalog.brew;
+    retained.incomplete = catalog.incomplete;
+    retained.confirmedUpdates = catalog.confirmedUpdates;
+    // Destroy the search index and full package inventory off the UI thread.
+    auto previous = std::exchange(catalog,std::move(retained));
+    catalogLoaded = false;
+    catalogs.start([previous=std::move(previous)]() mutable { previous = {}; });
+}
 
 void Window::activateStore(const QString &file,const QString &component) {
     showNormal();
     raise();
     activateWindow();
+    if (catalog.monitorOnly && !loading) reload();
     if (!ratings) requestRatings(false);
     listingDelay.start();
     if (file.isEmpty() && component.isEmpty()) return;

@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
         qWarning("Unable to open the running Koi Store window.");
         return 1;
     }
-    Window window(smoke,file,component);
+    Window window(smoke,file,component,background);
     if (!smoke && bus.isConnected()) {
         new Activation(&window);
         if (!bus.registerObject("/org/koi/Store",&window,QDBusConnection::ExportAdaptors)) {

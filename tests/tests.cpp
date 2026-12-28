@@ -19,6 +19,9 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <iostream>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <stdexcept>
 
 using namespace Store;
@@ -286,7 +289,7 @@ static void verifyPreviews() {
     CHECK(permissionDiff("org.example.App",metadata,metadata).startsWith("No changes"));
     const QString header = "[Application]\nname=org.example.App\n";
     for (auto field : {"[Context]\nfilesystems=home;\\q;\n", "[Context]\nsockets=wayland;\\q;\n",
-                       "[Environment]\nLANG=\\q\n", "[USB Devices]\nenumerable=\\q;\n",
+                       "[Environment]\nLANG=\\q\n", "[USB Devices]\nenumerable-devices=\\q;\n",
                        "[System Bus Policy]\norg.example.Test=invalid\n",
                        "[Context]\nshared=network;\nshared=ipc;\n"}) {
         const auto invalid = header + field;
@@ -1061,6 +1064,8 @@ esac
     }
     for (const char *extra : {"[Extra Permissions]\nresource=all", "[Context]\nfuture=special;",
                               "[Context]\nfilesystems=home;\\q;", "[Context]\nshared=unknown;",
+                              "[Context]\nfilesystems=home;!home;", "[Context]\nshared=ipc;!ipc;",
+                              "[Session Bus Policy]\ninvalid=talk",
                               "[Application]\nname=org.example.Player"}) {
         qputenv("KOI_TEST_MANIFEST",QByteArray("[Application]\nname=org.example.Player\n") + extra);
         Catalog check;
@@ -1070,6 +1075,24 @@ esac
         CHECK(scheduleUpdates(check,true,false).automatic.isEmpty());
         CHECK(!check.apps.first().accessChanges.verified);
         CHECK(check.apps.first().revision.isEmpty());
+    }
+    // A monitor must understand declarations written by flatpak build-finish.
+    const QList<QPair<QByteArray,bool>> queries{
+        {"enumerable-devices=vnd:0123+dev:4567;\nhidden-devices=vnd:0001;",true},
+        {"enumerable-devices=cls:03:*;",true}, {"hidden-devices=all;",true},
+        {"enumerable-devices=dev:4567;",false}, {"hidden-devices=unknown;",false},
+        {"hidden-devices=vnd:0000;",false}, {"enumerable-devices=cls:00:0;",false}
+    };
+    for (const auto &[field,valid] : queries) {
+        const auto data = QByteArray("[Application]\nname=org.example.Player\n[USB Devices]\n") + field;
+        qputenv("KOI_TEST_MANIFEST",data);
+        Catalog monitor;
+        monitor.monitorOnly = true;
+        monitor.apps = {candidate};
+        monitor.confirmedUpdates.insert(Source::Flatpak);
+        checkAutomaticAccess(monitor);
+        CHECK(monitor.apps.first().accessChanges.verified == valid);
+        CHECK(scheduleUpdates(monitor,true,false).automatic.size() == (valid ? 1 : 0));
     }
     qunsetenv("KOI_TEST_MANIFEST");
     put(home + "/flatpak",R"sh(#!/bin/sh
@@ -1166,6 +1189,17 @@ esac
     CHECK(stages == QStringList({"Downloading packages…","Setting up libb…",
                                  "Unpacking libb…","Installing formula…"}));
     auto fish = catalog.apps.at(catalog.search(Filter::Updates, {}).first());
+    Catalog noManager;
+    noManager.monitorOnly = true;
+    addBrew(noManager,true,{});
+    noManager.retainUpdates(catalog,true,{},{});
+    CHECK(noManager.pendingUpdates().size() == 1 && noManager.pendingUpdates().first().lastKnownOnly);
+    CHECK(noManager.incomplete.contains(Source::Brew) && !noManager.warnings.isEmpty());
+    Catalog compact;
+    compact.monitorOnly = true;
+    addBrew(compact,true,fake);
+    CHECK(compact.apps.size() == 1 && compact.checkedSource(Source::Brew));
+    CHECK(compact.pendingUpdates().first().updateId() == fish.updateId());
     CHECK(Job(fish,Action::Update).installedVersion(fake) == "1.0");
     CHECK(Job(tool,Action::Install).installedVersion(fake).isEmpty());
     CHECK(Job(fish,Action::Remove).installedVersion(fake).isEmpty());
@@ -1215,6 +1249,34 @@ esac
 
 int main(int argc, char **argv) {
     QCoreApplication application(argc, argv);
+#if defined(__GLIBC__)
+    // Optional integration check against a real, read-only catalog. Measure
+    // reclaimable pages rather than imposing one RSS ceiling on every catalog.
+    if (argc == 2 && QByteArray(argv[1]) == "--catalog-memory") {
+        auto residentKiB = []() -> qint64 {
+            QFile status("/proc/self/status");
+            if (status.open(QIODevice::ReadOnly))
+                for (const auto &line : status.readAll().split('\n'))
+                    if (line.startsWith("VmRSS:")) return line.simplified().split(' ').value(1).toLongLong();
+            return -1;
+        };
+        const auto data = load(false,false,{},false,[](Catalog) {});
+        const auto before = residentKiB();
+        malloc_trim(0);
+        const auto after = residentKiB();
+        qInfo() << data.apps.size() << "entries, RSS in KiB" << before << "after extra trim" << after;
+        return data.apps.isEmpty() || before < 0 || after < 0 || before - after > 64 * 1024 ||
+               data.indexedSize != data.apps.size() || data.search(Filter::Packages,{}).isEmpty();
+    }
+#endif
+    if (argc == 2 && QByteArray(argv[1]) == "--monitor-inventory") {
+        const auto data = load(false,true,{},true);
+        qInfo() << "Monitor inventory" << data.apps.size() << "indexed" << data.indexedSize;
+        return data.apps.isEmpty() || data.indexedSize >= 0 ||
+               std::any_of(data.apps.cbegin(),data.apps.cend(),[](const App &app) {
+                   return !app.installed || app.listing || !app.desktop.isEmpty();
+               });
+    }
     if (argc == 3 && QByteArray(argv[1]) == "--simulate") {
         const auto deb = inspectDeb(QString::fromLocal8Bit(argv[2]));
         if (!deb.error.isEmpty()) { qWarning() << deb.error; return 1; }

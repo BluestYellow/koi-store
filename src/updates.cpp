@@ -149,7 +149,14 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
     // installation. A later complete inventory can retire it normally.
     const bool indexed = indexedSize == apps.size();
     for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
-        if (observed.contains(it.key()) || !incomplete.contains(it->source)) continue;
+        if (observed.contains(it.key())) continue;
+        // Homebrew is optional on first use. Its disappearance after a known
+        // pending upgrade is an outage, even if there was no command to run.
+        if (it->source == Source::Brew && brew.isEmpty() && !incomplete.contains(Source::Brew)) {
+            incomplete.insert(Source::Brew);
+            warnings << Koi::tr("Homebrew is unavailable. Check the last known updates again when it returns.");
+        }
+        if (!incomplete.contains(it->source)) continue;
         auto missing = it.value();
         missing.lastKnownOnly = true;
         missing.approvedPlan = {};

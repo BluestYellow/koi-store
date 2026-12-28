@@ -64,6 +64,9 @@ void describe(Listing &listing, AsComponent *component) {
 
 void metadata(Catalog &catalog, const Index &packages, Index &launchers) {
     g_autoptr(AsPool) pool = as_pool_new();
+    // The scoped Flatpak reader already loads each remote. Loading it again
+    // here duplicates its XML tree and cannot provide APT package identities.
+    as_pool_remove_flags(pool,AS_POOL_FLAG_LOAD_FLATPAK);
     as_pool_set_locale(pool, "en_US");
     g_autoptr(GError) error = nullptr;
     if (!as_pool_load(pool, nullptr, &error)) {
@@ -263,11 +266,12 @@ void addDebian(Catalog &catalog) {
         const auto policy = file.GetPolicy();
         using Description = std::pair<pkgCache::DescFileIterator,qsizetype>;
         std::vector<Description> descriptions;
-        catalog.apps.reserve(catalog.apps.size() + cache->Head().PackageCount);
+        if (!catalog.monitorOnly) catalog.apps.reserve(catalog.apps.size() + cache->Head().PackageCount);
         for (auto pkg = cache->PkgBegin(); !pkg.end(); ++pkg) {
             auto current = pkg.CurrentVer();
             auto candidate = policy->GetCandidateVer(pkg);
             const bool installed = !current.end();
+            if (catalog.monitorOnly && !installed) continue;
             if (!installed && (candidate.end() || qstrcmp(pkg.Arch(), cache->NativeArch()))) continue;
             const auto ver = installed ? current : candidate;
             App a;
@@ -288,6 +292,10 @@ void addDebian(Catalog &catalog) {
                         a.securityArchive = true;
                 }
                 if (candidate->Size > 0) a.updateBytes = candidate->Size;
+            }
+            if (catalog.monitorOnly) {
+                catalog.apps.append(std::move(a));
+                continue;
             }
             a.protectedPackage = Policy::protectRemoval(a.id,
                 pkg->Flags & (pkgCache::Flag::Essential | pkgCache::Flag::Important),
@@ -318,9 +326,13 @@ void addDebian(Catalog &catalog) {
         catalog.warnings << Koi::tr("APT catalog unavailable. %1").arg(QString::fromStdString(message));
     }
     file.Close();
-    Index launchers;
-    metadata(catalog,packages,launchers);
-    desktops(catalog,packages,launchers);
+    if (!catalog.monitorOnly) {
+        Index launchers;
+        metadata(catalog,packages,launchers);
+        desktops(catalog,packages,launchers);
+    }
+    // APT also counts virtual packages and foreign architectures in its reserve.
+    catalog.apps.squeeze();
     // The APT policy pass always compares installed and candidate versions.
     if (catalog.warnings.isEmpty()) catalog.confirmedUpdates.insert(Source::Apt);
 }

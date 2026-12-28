@@ -17,7 +17,9 @@ using namespace Store;
 
 void Window::reload(bool refresh, bool updates, QString completion, bool automatic) {
     if (loading) return;
-    const bool startup = catalogSerial == 0;
+    const bool monitorOnly = !smoke && !isVisible() && autoMode &&
+                             (catalog.monitorOnly || automatic || catalogSerial != 0);
+    const bool startup = catalogSerial == 0 && !monitorOnly;
     const int serial = ++catalogSerial;
     if (refresh) Design::listings().clear();
     if (refresh && !selected && section == Filter::Discover && query.trimmed().isEmpty())
@@ -39,8 +41,8 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
     };
     Catalog previous;
     if (!startup) previous.apps = catalog.pendingUpdates();
-    async([refresh,updates,scope,automatic,mode=autoMode,progress,previous,completed=completedUpdates] {
-        auto data = Store::load(refresh,updates,scope,automatic,progress);
+    async([refresh,updates,scope,automatic,monitorOnly,mode=autoMode,progress,previous,completed=completedUpdates] {
+        auto data = Store::load(refresh,updates,scope,monitorOnly,progress);
         if (!previous.apps.isEmpty()) data.retainUpdates(previous,updates,scope,completed);
         if (automatic && mode == 2 && data.checkedSource(Source::Flatpak)) checkAutomaticAccess(data);
         return data;
@@ -50,7 +52,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
         if (resultView) static_cast<Design::Model *>(resultView->model())->reset(nullptr,{});
         const bool recheckBrew = catalogLoaded && section == Filter::Brew && catalog.brew.isEmpty();
-        catalogLoaded = true;
+        catalogLoaded = !data.monitorOnly;
         if (!startup) completedUpdates.clear();
         catalog = std::move(data);
         if (!smoke) catalog.preferredChannel = QSettings().value("preferredChannel").toString();
@@ -62,6 +64,14 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
             }
         } else if (!catalog.warnings.isEmpty() || scope) checked = false;
         restartNeeded |= QFileInfo::exists("/run/reboot-required");
+        if (catalog.monitorOnly || (!smoke && autoMode && !isVisible())) {
+            if (automatic && requests.isEmpty()) finishScheduledCheck();
+            // Activation can race the scheduled check. Never use a monitor
+            // snapshot as the browsing catalog or consume a pending deep link.
+            if (!isVisible()) discardBrowseCatalog();
+            else if (!loading) reload();
+            return;
+        }
         syncRequests();
         const int idx = selected ? catalog.find(selected->key()) : -1;
         // Startup only adds providers. Keep an open review and its exact transaction intact.
