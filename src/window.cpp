@@ -1618,12 +1618,13 @@ void Window::verifyUi() {
             if (!install || !cancel) { ok = false; dialog->reject(); return; }
             auto review = dialog->findChild<QScrollArea *>();
             if (!review) { ok = false; dialog->reject(); return; }
-            ok &= !cancel->hasFocus() && !install->hasFocus() && !dialog->findChild<QPushButton *>("technicalDetails");
-            ok &= dialog->findChildren<QWidget *>("detailValue").isEmpty();
+            ok &= !cancel->hasFocus() && !install->hasFocus() && dialog->findChild<QPushButton *>("technicalDetails") != nullptr;
+            ok &= !dialog->findChildren<QWidget *>("detailValue").isEmpty();
             QStringList labels;
             for (auto item : dialog->findChildren<QLabel *>())
                 if (item->isVisible()) labels << item->text();
-            ok &= !labels.contains(info.summary) && !labels.contains("Permissions") && !labels.contains("Audio and microphone");
+            ok &= labels.contains("Version 1.2.3");
+            if (!local) ok &= labels.contains("Permissions") && labels.contains("Audio and microphone");
             if (local) ok &= !labels.contains(info.downloadSize) && labels.join(" ").contains("administrator");
             else ok &= labels.contains("440.5 MB") && labels.join(" ").contains("GNOME Platform 51");
             if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + ".png");
@@ -2102,7 +2103,7 @@ void Window::verifyUi() {
         QTimer::singleShot(45,this,[&] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!dialog) { ok = false; return; }
-            ok &= !dialog->findChild<QPushButton *>("technicalDetails");
+            ok &= dialog->findChild<QPushButton *>("technicalDetails") != nullptr;
             QStringList labels;
             for (auto item : dialog->findChildren<QLabel *>())
                 if (item->isVisible()) labels << item->text();
@@ -2180,9 +2181,8 @@ void Window::verifyUi() {
             if (!dialog) { ok = false; return; }
             auto cancel = dialog->findChild<QPushButton *>("cancel");
             ok &= cancel && cancel->isDefault();
-            ok &= !dialog->findChild<QPushButton *>("technicalDetails");
-            for (auto item : dialog->findChildren<QLabel *>())
-                ok &= item->text() != "Version" && item->text() != "Linux binary" && item->text() != "Location";
+            ok &= dialog->findChild<QPushButton *>("technicalDetails") != nullptr;
+            ok &= dialog->findChild<QPushButton *>("technicalDetails")->isVisible();
             if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + "-install.png");
             dialog->reject();
         });
@@ -2195,7 +2195,7 @@ void Window::verifyUi() {
             if (!dialog) { ok = false; return; }
             auto scroll = dialog->findChild<QScrollArea *>();
             auto confirm = dialog->findChild<QPushButton *>("action");
-            ok &= scroll && scroll->isHidden() && confirm && dialog->rect().contains(confirm->geometry());
+            ok &= scroll && scroll->isVisible() && confirm && dialog->rect().contains(confirm->geometry());
             if (!saveDir.isEmpty()) ok &= dialog->grab().save(saveDir + "/" + name + "-standalone.png");
             QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
             QApplication::sendEvent(dialog,&enter);

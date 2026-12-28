@@ -421,8 +421,7 @@ Preview brewPreview(const App &app, const QString &brew) {
 }
 }
 
-// Only the confirmation describes changes to this machine. Catalog facts and
-// technical identifiers belong to the package page, even for a local file.
+// Share reviewed package facts between the product page and confirmation.
 InstallImpact Preview::installation(const App &app) const {
     InstallImpact impact;
     const bool local = app.source == Source::File;

@@ -145,7 +145,7 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     const QString question = (cache ? "Clear cache for " : verb + " ") + app.name + "?";
     const bool installing = !cache && !removal;
     const auto impact = installing ? preview.installation(app) : InstallImpact{};
-    auto review = installing ? PackageReview{} : preview.review(app);
+    auto review = preview.review(app,app.archiveDigest);
     QDialog dialog(parent->window());
     auto body = dialogBody(dialog,QApplication::applicationDisplayName());
     body->setContentsMargins(20,8,20,16);
@@ -202,17 +202,27 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
         }
         cleanup = removalOptions(layout,app,*removal);
     } else {
+        const auto version = preview.version.isEmpty() ? app.version : preview.version;
+        layout->addWidget(wrapped(version.isEmpty() ? Koi::tr("Version unavailable") :
+            Koi::tr("Version %1").arg(version),13,QFont::DemiBold));
+        if (!preview.warning.isEmpty()) layout->addWidget(wrapped(preview.warning));
         installImpact(layout,impact,preview.plan,app.source);
+        if (app.source == Source::Flatpak && !app.isRuntime) {
+            auto access = panel(layout);
+            access->addWidget(label(preview.accessLevel(),14,QFont::DemiBold));
+            permissions(access,preview);
+        }
+        review.technical = review.facts + review.technical;
     }
     QPushButton *toggle = nullptr;
     QWidget *details = nullptr;
-    if (!installing) {
-        if (!app.version.isEmpty()) review.technical.append({"Installed",app.version});
+    {
+        if (!installing && !app.version.isEmpty()) review.technical.append({"Installed",app.version});
         auto disclosure = new QVBoxLayout;
         disclosure->setSpacing(4);
         layout->addLayout(disclosure);
         disclosure->addWidget(rule());
-        toggle = Controls::disclosure("Technical details");
+        toggle = Controls::disclosure(Koi::tr("Technical details"));
         toggle->setObjectName("technicalDetails");
         disclosure->addWidget(toggle);
         details = technicalDetails(review,preview);
