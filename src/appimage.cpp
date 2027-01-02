@@ -1,0 +1,205 @@
+#include "appimage.h"
+#include "i18n.h"
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QTemporaryFile>
+#include <QtEndian>
+#include <elf.h>
+#include <fcntl.h>
+#include <glib.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace Store::Image {
+namespace {
+constexpr qint64 maxImage = 8LL << 30;
+constexpr qint64 maxRuntime = 16 << 20;
+
+bool openRegular(QFile &file) {
+    int fd = ::open(QFile::encodeName(file.fileName()),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if (fd < 0) return false;
+    struct stat info{};
+    if (fstat(fd,&info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 &&
+        info.st_size <= maxImage && file.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle)) return true;
+    close(fd);
+    return false;
+}
+
+// Only the conventional ELF64 layout used by the Type 2 runtime is supported.
+// Validate both possible ends before using either value as a file offset.
+qint64 boundary(QFile &source) {
+    Elf64_Ehdr h{};
+    if (source.read(reinterpret_cast<char *>(&h),sizeof(h)) != sizeof(h) ||
+        memcmp(h.e_ident,ELFMAG,SELFMAG) || h.e_ident[EI_CLASS] != ELFCLASS64 ||
+        h.e_ident[EI_DATA] != ELFDATA2LSB || h.e_ident[EI_VERSION] != EV_CURRENT ||
+        memcmp(h.e_ident+8,"AI\2",3) || h.e_machine != EM_X86_64 ||
+        (h.e_type != ET_DYN && h.e_type != ET_EXEC) || h.e_ehsize != sizeof(h) ||
+        h.e_shentsize != sizeof(Elf64_Shdr) || h.e_shnum < 2 || h.e_shoff < sizeof(h) ||
+        h.e_shoff > maxRuntime) return -1;
+    const auto table = h.e_shoff + h.e_shnum * sizeof(Elf64_Shdr);
+    Elf64_Shdr last{};
+    if (table > maxRuntime || !source.seek(table-sizeof(last)) ||
+        source.read(reinterpret_cast<char *>(&last),sizeof(last)) != sizeof(last) ||
+        last.sh_offset > maxRuntime || last.sh_size > maxRuntime) return -1;
+    const qint64 offset = std::max<quint64>(table,last.sh_offset+last.sh_size);
+    if (offset > maxRuntime || !source.seek(offset)) return -1;
+    auto block = source.read(96);
+    if (block.size() != 96 || !block.startsWith("hsqs")) return -1;
+    auto size = qFromLittleEndian<quint32>(block.constData()+12);
+    auto used = qFromLittleEndian<quint64>(block.constData()+40);
+    if (qFromLittleEndian<quint32>(block.constData()+28) != 4 ||
+        size < 4096 || size > 1048576 || (size & (size-1)) ||
+        used < 96 || used > quint64(source.size()-offset)) return -1;
+    return offset;
+}
+
+// No shell, home, session bus, host devices, network or writable host directory.
+// Never fall back to running the publisher's runtime to read metadata.
+QByteArray readPayload(const QString &path, qint64 offset, const QString &entry = {}) {
+    QProcess process;
+    process.setProcessEnvironment(QProcessEnvironment{});
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.setChildProcessModifier([] {
+        const rlimit memory{256UL<<20,256UL<<20};
+        if (setrlimit(RLIMIT_AS,&memory) != 0) _exit(126);
+    });
+    QStringList args{"--unshare-all","--die-with-parent","--new-session","--clearenv",
+        "--ro-bind","/usr/lib","/usr/lib","--ro-bind","/usr/lib64","/usr/lib64",
+        "--symlink","usr/lib","/lib","--symlink","usr/lib64","/lib64",
+        "--ro-bind","/usr/bin/unsquashfs","/reader","--ro-bind",path,"/image",
+        "--","/reader","-processors","1","-data-queue","4","-frag-queue","4",
+        "-offset",QString::number(offset),"-no-wildcards","-strict-errors"};
+    if (entry.isEmpty()) args << "-lln" << "-max-depth" << "1" << "/image";
+    else args << "-cat" << "/image" << entry;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    process.start("/usr/bin/bwrap",args);
+    while (process.state() != QProcess::NotRunning) {
+        process.waitForReadyRead(50);
+        if (elapsed.elapsed() > 5000 || process.bytesAvailable() > 65536) {
+            process.kill();
+            process.waitForFinished();
+            return {};
+        }
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() || process.bytesAvailable() > 65536)
+        return {};
+    return process.readAll();
+}
+
+QString desktopFile(const QByteArray &listing) {
+    bool executable = false;
+    QString desktop;
+    static const QRegularExpression valid("^[a-zA-Z0-9_][a-zA-Z0-9_. +()-]{0,180}\\.desktop$");
+    for (auto line : listing.split('\n')) {
+        if (line.isEmpty()) continue;
+        int start = line.indexOf(" squashfs-root");
+        if (start < 0) return {};
+        auto path = line.mid(start+1);
+        if (path == "squashfs-root") continue;
+        if (!path.startsWith("squashfs-root/")) return {};
+        auto name = path.mid(14);
+        if (line.startsWith('l')) {
+            const int arrow = name.indexOf(" -> ");
+            if (arrow < 1) return {};
+            auto target = name.mid(arrow+4);
+            name.truncate(arrow);
+            if (name == "AppRun" || name.endsWith(".desktop")) {
+                if (target.startsWith('/') || target.split('/').contains("..")) return {};
+            }
+        }
+        if (name == "AppRun")
+            executable = line.startsWith('l') || (line.startsWith('-') && line.at(3) == 'x');
+        if (!name.endsWith(".desktop")) continue;
+        if (!desktop.isEmpty() || (!line.startsWith('-') && !line.startsWith('l'))) return {};
+        desktop = QString::fromUtf8(name);
+        if (!valid.match(desktop).hasMatch()) return {};
+    }
+    return executable ? desktop : QString();
+}
+
+QString field(GKeyFile *file, const char *key) {
+    g_autofree char *value = g_key_file_get_locale_string(file,"Desktop Entry",key,"en_US",nullptr);
+    const auto text = QString::fromUtf8(value).trimmed();
+    if (text.size() > 160 || text.contains('\\')) return {};
+    for (auto c : text) if (!c.isPrint() || c.category() == QChar::Other_Format) return {};
+    return text;
+}
+}
+
+QString copyDigest(const QString &path, QIODevice *copy) {
+    QFile file(path);
+    if (!openRegular(file)) return {};
+    const qint64 size = file.size();
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    qint64 read = 0;
+    while (read < size) {
+        auto chunk = file.read(1024*1024);
+        if (chunk.isEmpty() || (copy && copy->write(chunk) != chunk.size())) return {};
+        read += chunk.size();
+        digest.addData(chunk);
+    }
+    if (read != size || file.size() != size) return {};
+    return QString::fromLatin1(digest.result().toHex());
+}
+
+Review inspect(const QString &path) {
+    Review result;
+    result.path = QFileInfo(path).absoluteFilePath();
+    auto fail = [&](QString error) { result.error = error; return result; };
+    QFile input(result.path);
+    if (!openRegular(input) || boundary(input) < 0)
+        return fail(Koi::tr("Choose a regular, complete Type 2 AppImage for x86-64 with a SquashFS payload."));
+    QTemporaryFile copy;
+    if (!copy.open()) return fail(Koi::tr("Could not create a private review copy."));
+    auto &image = result.image;
+    image.digest = copyDigest(result.path,&copy);
+    if (image.digest.isEmpty() || !copy.flush() || !copy.seek(0))
+        return fail(Koi::tr("Could not copy this AppImage. Check free space and file access."));
+    const auto offset = boundary(copy);
+    if (offset < 0 || !copy.seek(0)) return fail(Koi::tr("The AppImage changed during review."));
+    const auto runtime = copy.read(offset);
+    image.legacy = runtime.contains("libfuse.so.2");
+    image.extract = runtime.contains("--appimage-extract-and-run");
+    image.bytes = copy.size();
+    const auto desktop = desktopFile(readPayload(copy.fileName(),offset));
+    if (desktop.isEmpty()) return fail(Koi::tr("Cannot safely inspect this AppImage. Check its contents, bubblewrap, user namespaces and squashfs-tools."));
+    const auto data = readPayload(copy.fileName(),offset,desktop);
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    if (data.isEmpty() || data.contains('\0') || !g_key_file_load_from_data(file,data.constData(),data.size(),G_KEY_FILE_NONE,nullptr) ||
+        field(file,"Type") != "Application" || (image.name = field(file,"Name")).isEmpty())
+        return fail(Koi::tr("The AppImage has no readable application entry."));
+    image.version = field(file,"X-AppImage-Version");
+    return result;
+}
+
+Host probe() {
+    Host host;
+    host.library = access("/usr/lib/x86_64-linux-gnu/libfuse.so.2",R_OK) == 0;
+    const int fd = open("/dev/fuse",O_RDWR|O_CLOEXEC|O_NOFOLLOW);
+    if (fd >= 0) {
+        struct stat info{};
+        host.device = fstat(fd,&info) == 0 && S_ISCHR(info.st_mode);
+        close(fd);
+    }
+    host.helper = access("/usr/bin/fusermount",X_OK) == 0 || access("/usr/bin/fusermount3",X_OK) == 0;
+    return host;
+}
+
+Compatibility check(const Revision &image, Host host) {
+    Compatibility result;
+    result.missingLibrary = image.legacy && !host.library;
+    QStringList issues;
+    if (result.missingLibrary) issues << Koi::tr("This runtime may need the missing libfuse.so.2 library.");
+    if (!host.device) issues << Koi::tr("The FUSE device is unavailable or access was denied.");
+    if (!host.helper) issues << Koi::tr("The FUSE mount helper is unavailable.");
+    result.normal = issues.isEmpty();
+    result.warning = issues.join(" ");
+    return result;
+}
+}

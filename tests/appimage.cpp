@@ -1,0 +1,87 @@
+#include "appimage.h"
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <elf.h>
+
+using namespace Store::Image;
+
+#define CHECK(x) do { if (!(x)) { qCritical() << __LINE__ << #x; return 1; } } while (false)
+
+static bool writeFile(const QString &path, const QByteArray &data) {
+    QFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.flush();
+}
+
+static QByteArray fixture(const QString &root, const QByteArray &version, bool legacy) {
+    auto dir = root + "/AppDir";
+    if (!QDir().mkpath(dir) ||
+        !writeFile(dir + "/AppRun","#!/bin/sh\nexit 0\n") ||
+        !QFile::setPermissions(dir + "/AppRun",QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) ||
+        !writeFile(dir + "/Demo.desktop","[Desktop Entry]\nName=Demo Tool\nType=Application\n"
+            "Exec=do-not-import %U\nX-AppImage-Version=" + version + "\n")) return {};
+    if (QProcess::execute("/usr/bin/mksquashfs",{dir,root+"/test.sqfs","-noappend","-quiet","-no-progress",
+            "-processors","1","-comp",legacy ? "gzip" : "zstd"}) != 0) return {};
+    QFile payload(root+"/test.sqfs");
+    if (!payload.open(QIODevice::ReadOnly)) return {};
+    Elf64_Ehdr h{};
+    memcpy(h.e_ident,"\177ELF\2\1\1\0AI\2",11);
+    h.e_version = EV_CURRENT;
+    h.e_type = ET_EXEC;
+    h.e_machine = EM_X86_64;
+    h.e_ehsize = sizeof(h);
+    h.e_shoff = 512;
+    h.e_shnum = 2;
+    h.e_shentsize = sizeof(Elf64_Shdr);
+    QByteArray data(reinterpret_cast<const char *>(&h), sizeof(h));
+    if (legacy) data.append("libfuse.so.2");
+    data.append("--appimage-extract-and-run");
+    data.resize(640,0);
+    return data + payload.readAll();
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc,argv);
+    QTemporaryDir home;
+    CHECK(home.isValid());
+    qputenv("XDG_DATA_HOME",home.filePath("data").toUtf8());
+    const auto file = home.filePath("-Example %f.AppImage");
+    CHECK(writeFile(file,"#!/bin/sh\ntouch \"$XDG_DATA_HOME\"\n"));
+    CHECK(QFile::setPermissions(file,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
+    CHECK(!inspect(file).error.isEmpty());
+    CHECK(!QFileInfo::exists(home.filePath("data")));
+    if (!QFileInfo::exists("/usr/bin/mksquashfs") ||
+        QProcess::execute("/usr/bin/bwrap",{"--unshare-all","--ro-bind","/usr","/usr","--symlink","usr/lib","/lib",
+            "--symlink","usr/lib64","/lib64","/usr/bin/true"}) != 0) return 77;
+    const auto one = fixture(home.path(),"1",true);
+    CHECK(one.size() > 640);
+    CHECK(writeFile(file,one));
+    CHECK(QFile::setPermissions(file,QFile::ReadOwner|QFile::WriteOwner));
+    auto review = inspect(file);
+    if (!review.error.isEmpty()) qWarning() << review.error;
+    CHECK(review.error.isEmpty());
+    CHECK(review.image.name == "Demo Tool" && review.image.version == "1");
+    CHECK(review.image.extract && review.image.legacy && review.image.digest.size() == 64);
+    CHECK(!QFileInfo(file).isExecutable());
+    CHECK(check(review.image,Host{}).missingLibrary);
+    CHECK(!check(review.image,Host{true,false,true}).normal);
+    CHECK(check(review.image,Host{true,true,true}).normal);
+    auto other = one;
+    other[18] = char(EM_AARCH64);
+    CHECK(writeFile(file,other) && !inspect(file).error.isEmpty());
+    other = one;
+    other[47] = char(0xff);
+    CHECK(writeFile(file,other) && !inspect(file).error.isEmpty());
+    CHECK(writeFile(file,one.left(650)) && !inspect(file).error.isEmpty());
+    CHECK(writeFile(file,one));
+    CHECK(QFile::link(file,file+".link") && !inspect(file+".link").error.isEmpty());
+    const auto two = fixture(home.path(),"2",false);
+    CHECK(writeFile(file,two));
+    auto next = inspect(file);
+    CHECK(next.error.isEmpty() && !next.image.legacy && next.image.version == "2");
+    CHECK(check(next.image,Host{false,true,true}).normal && !check(next.image,Host{}).missingLibrary);
+    return 0;
+}
