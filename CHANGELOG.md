@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- Let Cutefish draw the Koi Store icon background once in the dock and launcher.
 - Prevent AppImage downgrades, skip rejected rebuilds and check linked AppRun targets before replacing an installation.
 - Recover missing AppImage copies, preserve the launch preference during manual replacement and recognize shortcuts from preview builds.
 - Keep the keyboard focus outline on the current control when tabbing through an AppImage review. Cancel remains the default without a permanent outline.

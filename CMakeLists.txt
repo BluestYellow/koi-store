@@ -174,8 +174,7 @@ install_compressed(CHANGELOG.md changelog "${CMAKE_INSTALL_DATADIR}/doc/koi-stor
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/koi-store RENAME copyright)
 install(TARGETS koi-store RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES packaging/org.koi.Store.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-# Cutefish adds a background to fallback icons. The Koi artwork already has one.
-install(FILES assets/org.koi.Store.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/Cutefish/apps/scalable)
+# Let Cutefish frame the transparent hicolor artwork.
 install(FILES assets/org.koi.Store.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 # Package directories must be independent of the developer's umask.
 set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS

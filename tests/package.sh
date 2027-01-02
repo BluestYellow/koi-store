@@ -54,8 +54,9 @@ test -s usr/share/applications/org.koi.Store.desktop
 grep -q "application/vnd.appimage;" usr/share/applications/org.koi.Store.desktop
 if echo "$deps" | grep -Eq "(^|, *)(fuse|fuse3|libfuse2t64)(,| |$)"; then exit 1; fi
 test -s usr/share/metainfo/org.koi.Store.metainfo.xml
-test -s usr/share/icons/Cutefish/apps/scalable/org.koi.Store.svg
+test ! -e usr/share/icons/Cutefish/apps/scalable/org.koi.Store.svg
 test -s usr/share/icons/hicolor/scalable/apps/org.koi.Store.svg
+if grep -q "url(#tile)" usr/share/icons/hicolor/scalable/apps/org.koi.Store.svg; then exit 1; fi
 test -s usr/share/doc/koi-store/copyright
 gzip -t usr/share/man/man1/koi-store.1.gz usr/share/doc/koi-store/changelog*.gz
 gzip -cd usr/share/doc/koi-store/changelog.Debian.gz | grep -Fq "koi-store ($version-1)"
