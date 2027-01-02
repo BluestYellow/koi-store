@@ -46,3 +46,14 @@ Entry lookup(const QString &id);
 QList<Entry> installed();
 QString apply(const Request &request);
 }
+
+namespace Store {
+struct App;
+struct InstallPlan;
+namespace Image {
+QString launch(const QString &id);
+QString runOnce(const QString &file, const QString &digest, bool extract);
+bool repairCandidate(const Revision &image, Host host, const App &app);
+bool safeRepair(const App &app, const InstallPlan &plan);
+}
+}

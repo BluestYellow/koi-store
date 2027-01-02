@@ -1,3 +1,4 @@
+#include "store.h"
 #include "appimage.h"
 #include <QCoreApplication>
 #include <QDebug>
@@ -45,9 +46,15 @@ static QByteArray fixture(const QString &root, const QByteArray &version, bool l
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc,argv);
+    if (QFileInfo(app.applicationFilePath()).fileName().endsWith(".AppImage")) {
+        if (argc != 2 || QByteArray(argv[1]) != "--appimage-extract-and-run" ||
+            qgetenv("TMPDIR").isEmpty() || qEnvironmentVariableIsSet("TARGET_APPIMAGE")) return 3;
+        return writeFile(qEnvironmentVariable("KOI_TEST_PROOF"),"ran") ? 0 : 4;
+    }
     QTemporaryDir home;
     CHECK(home.isValid());
     qputenv("XDG_DATA_HOME",home.filePath("data").toUtf8());
+    qputenv("XDG_CACHE_HOME",home.filePath("cache").toUtf8());
     const auto file = home.filePath("-Example %f.AppImage");
     CHECK(writeFile(file,"#!/bin/sh\ntouch \"$XDG_DATA_HOME\"\n"));
     CHECK(QFile::setPermissions(file,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
@@ -83,6 +90,26 @@ int main(int argc, char **argv) {
     auto next = inspect(file);
     CHECK(next.error.isEmpty() && !next.image.legacy && next.image.version == "2");
     CHECK(check(next.image,Host{false,true,true}).normal && !check(next.image,Host{}).missingLibrary);
+    Store::App apt;
+    apt.id = "libfuse2t64";
+    apt.arch = "amd64";
+    apt.version = "2.9.9-9";
+    CHECK(repairCandidate(review.image,Host{false,true,true},apt));
+    CHECK(!repairCandidate(next.image,Host{false,true,true},apt));
+    CHECK(!repairCandidate(review.image,Host{true,true,true},apt));
+    CHECK(!repairCandidate(review.image,Host{false,false,true},apt));
+    Store::InstallPlan plan;
+    plan.checked = true;
+    plan.operations = {"12|libfuse2t64;2.9.9-9;amd64;debian"};
+    CHECK(safeRepair(apt,plan));
+    plan.operations << "12|fuse3;1;amd64;debian";
+    CHECK(!safeRepair(apt,plan));
+    plan.operations = {"12|libfuse2t64;2.9.9-9;i386;debian"};
+    CHECK(!safeRepair(apt,plan));
+    apt.installed = true;
+    CHECK(!repairCandidate(review.image,Host{false,true,true},apt));
+    CHECK(!launch("../example").isEmpty());
+
     Entry target{newId()};
     CHECK(!apply({Change::Install,target,review}).isEmpty());
     CHECK(installed().isEmpty());
@@ -121,5 +148,26 @@ int main(int argc, char **argv) {
     CHECK(installed().isEmpty() && !QFileInfo::exists(first.desktop()));
     CHECK(!QFileInfo::exists(first.path()) && !QFileInfo::exists(second.path()));
     CHECK(QFileInfo::exists(profile+"/settings") && copyDigest(file) == next.image.digest);
+    // A trusted test executable exercises the launch contract without a mount.
+    auto proof = home.filePath("proof");
+    qputenv("KOI_TEST_PROOF",proof.toUtf8());
+    qputenv("TARGET_APPIMAGE","unrelated");
+    QFile self(app.applicationFilePath());
+    CHECK(self.open(QIODevice::ReadOnly));
+    CHECK(writeFile(file,self.readAll()));
+    review.image.digest = copyDigest(file);
+    review.image.bytes = QFileInfo(file).size();
+    target.id = newId();
+    CHECK(apply({Change::Install,target,review,true}).isEmpty());
+    auto error = launch(target.id);
+    if (!error.isEmpty()) qWarning() << error;
+    CHECK(error.isEmpty() && QFile::remove(proof));
+    QProcess menu;
+    menu.setProcessEnvironment(QProcessEnvironment::systemEnvironment());
+    menu.start(app.applicationDirPath()+"/koi-store",{"--launch-appimage",target.id});
+    CHECK(menu.waitForFinished(8000) && menu.exitCode() == 0 && QFile::remove(proof));
+    auto path = lookup(target.id).path();
+    CHECK(QFile::remove(path) && writeFile(path,"changed"));
+    CHECK(!launch(target.id).isEmpty() && !QFileInfo::exists(proof));
     return 0;
 }
