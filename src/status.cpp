@@ -56,7 +56,7 @@ void Window::buildFooter(QVBoxLayout *main) {
         messageDialog(this,QApplication::applicationDisplayName(),statusDetails);
     });
     content->addWidget(showDetails);
-    dismiss = Controls::headerButton(Controls::HeaderAction::Close);
+    dismiss = Controls::closeButton();
     dismiss->setAccessibleName(Koi::tr("Dismiss notification"));
     dismiss->setToolTip(Koi::tr("Dismiss"));
     connect(dismiss,&QPushButton::clicked,this,[this] { notice({}); });

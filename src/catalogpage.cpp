@@ -129,7 +129,7 @@ void Window::render(std::optional<QList<int>> matches) {
     auto bar = new QHBoxLayout(header);
     const bool updates = !selected && section == Filter::Updates;
     if (!checkingSources.isEmpty()) footer->setVisible(!updates);
-    bar->setContentsMargins(0,0,updates ? 3 : 0,0);
+    bar->setContentsMargins(0,0,3,0);
     header->setFixedHeight(40);
     layout->addWidget(header);
     const bool home = section == Filter::Discover && query.trimmed().isEmpty();
@@ -141,13 +141,7 @@ void Window::render(std::optional<QList<int>> matches) {
     auto title = label(section == Filter::Discover && !home ? Koi::tr("Search") : titleFor(section),12);
     bar->addWidget(title);
     bar->addStretch();
-    if (updates) {
-        auto actions = Controls::updateButtons();
-        whenIdle(actions.check,catalogLoaded);
-        connect(actions.check,&QPushButton::clicked,this,[this] { reload(true,true); });
-        connect(actions.preferences,&QPushButton::clicked,this,&Window::updateOptions);
-        bar->addWidget(actions.group);
-    } else if (!selected) {
+    if (!selected) {
         if (section == Filter::Brew && !catalog.brew.isEmpty()) {
             auto update = button(Koi::tr("Update Homebrew…"),"secondary");
             whenIdle(update);
@@ -166,10 +160,12 @@ void Window::render(std::optional<QList<int>> matches) {
             });
             bar->addWidget(update);
         }
-        auto refresh = Controls::headerButton(Controls::HeaderAction::Refresh);
-        whenIdle(refresh);
-        connect(refresh,&QPushButton::clicked,this,[this] { reload(true); });
-        bar->addWidget(refresh);
+        auto actions = Controls::refreshButtons(updates);
+        whenIdle(actions.refresh,!updates || catalogLoaded);
+        connect(actions.refresh,&QPushButton::clicked,this,[this,updates] { reload(true,updates); });
+        if (actions.preferences)
+            connect(actions.preferences,&QPushButton::clicked,this,&Window::updateOptions);
+        bar->addWidget(actions.group);
     }
     const bool setup = section == Filter::Brew || section == Filter::Flatpak;
     if (selected || home || setup) {

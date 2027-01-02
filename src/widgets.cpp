@@ -72,7 +72,7 @@ QVBoxLayout *dialogBody(QDialog &dialog, const QString &title) {
         header->setFixedHeight(42);
         auto row = new QHBoxLayout(header);
         row->setContentsMargins(5,0,12,0);
-        auto close = Controls::headerButton(Controls::HeaderAction::Close);
+        auto close = Controls::closeButton();
         QObject::connect(close,&QPushButton::clicked,&dialog,&QDialog::reject);
         row->addWidget(close);
         auto caption = label(title,12,QFont::DemiBold);

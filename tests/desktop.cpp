@@ -669,7 +669,28 @@ void Window::verifyUpdates(int searchTop) {
     UI_CHECK(width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18);
     UI_CHECK(qAbs(center - history->geometry().center().y()) <= 1);
 
+    // A lone refresh occupies the same square as the rightmost Updates action.
+    const QRect rightAction(settings->mapTo(this,QPoint()),settings->size());
+    const QSize singlePlate = group->size() - QSize(check->width(),0);
     auto snapshot = std::exchange(catalog,Catalog{});
+    const auto originalSection = section;
+    for (auto page : {Filter::Discover,Filter::AllApps,Filter::Installed,Filter::System,
+                      Filter::Packages,Filter::Flatpak,Filter::Debian,Filter::Brew}) {
+        section = page;
+        render(QList<int>{});
+        QApplication::processEvents();
+        auto bar = layout->itemAt(0)->widget();
+        UI_CHECK(!bar->findChild<QPushButton *>("updatePreferences"));
+        QPushButton *refresh = nullptr;
+        for (auto button : bar->findChildren<QPushButton *>())
+            if (button->accessibleName() == "Refresh catalog") refresh = button;
+        if (!refresh) { UI_CHECK(false); continue; }
+        UI_CHECK(refresh->isVisible() && refresh->isEnabled() && refresh->toolTip().contains("F5"));
+        UI_CHECK(refresh->focusPolicy() & Qt::TabFocus);
+        UI_CHECK(QRect(refresh->mapTo(this,QPoint()),refresh->size()) == rightAction);
+        UI_CHECK(refresh->parentWidget()->size() == singlePlate);
+    }
+    section = originalSection;
     const bool wasChecked = std::exchange(checked,false);
     const auto previousCheck = lastCheck;
     const auto previousAttempt = pageAttempted;

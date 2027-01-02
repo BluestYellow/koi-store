@@ -159,71 +159,75 @@ QWidget *arrows(const QString &previous, const QString &next, bool canBack, bool
     return group;
 }
 
-UpdateButtons updateButtons() {
+RefreshButtons refreshButtons(bool updates) {
     auto group = new QWidget;
     auto row = new QHBoxLayout(group);
     row->setSpacing(0);
 #ifdef STORE_CUTEFISH_CONTROLS
-    static const auto gear = [] {
-        QFile svg(":/preferences.svg");
-        if (svg.open(QIODevice::ReadOnly))
-            ui::Icon::registerGlyph("koi-preferences",svg.readAll().toStdString());
-        return "koi-preferences";
-    }();
     constexpr int pad = ui::window_controls::kShadowMargin;
     row->setContentsMargins(pad,pad,pad,pad);
     auto plate = std::make_unique<ui::HeaderButtonGroup>();
     // The refresh glyph has more whitespace around its strokes than the gear.
     auto refresh = plate->addButton("refresh",18);
-    auto options = plate->addButton(gear,14);
+    ui::HeaderButton *options = nullptr;
+    if (updates) {
+        static const auto gear = [] {
+            QFile svg(":/preferences.svg");
+            if (svg.open(QIODevice::ReadOnly))
+                ui::Icon::registerGlyph("koi-preferences",svg.readAll().toStdString());
+            return "koi-preferences";
+        }();
+        options = plate->addButton(gear,14);
+    }
     auto surface = new Surface(group,std::move(plate),pad);
     group->setFixedWidth(group->minimumWidth());
     auto check = new Segment;
-    auto preferences = new Segment;
+    auto preferences = updates ? new Segment : nullptr;
     surface->bind(check,refresh);
-    surface->bind(preferences,options);
+    if (preferences) surface->bind(preferences,options);
     surface->prepare = [check,refresh] { refresh->setEnabled(check->isEnabled()); };
 #else
     row->setContentsMargins(0,0,0,0);
-    row->setSizeConstraint(QLayout::SetFixedSize);
-    auto check = new QPushButton;
-    auto preferences = new QPushButton;
-    check->setIcon(QIcon(":/refresh.svg"));
-    preferences->setIcon(QIcon(":/preferences.svg"));
-    for (auto button : {check,preferences}) {
+    constexpr int side = 30;
+    group->setFixedSize(updates ? 2*side : side,side);
+    auto segment = [](const QString &icon) {
+        auto button = new QPushButton;
+        button->setIcon(QIcon(icon));
         button->setIconSize({16,16});
-        button->setFixedSize(36,30);
-    }
+        button->setFixedSize(side,side);
+        return button;
+    };
+    auto check = segment(":/refresh.svg");
+    auto preferences = updates ? segment(":/preferences.svg") : nullptr;
 #endif
-    check->setObjectName("checkUpdates");
-    check->setAccessibleName(Koi::tr("Check for Updates"));
-    check->setToolTip(Koi::tr("Check for Updates and refresh APT (F5)"));
-    preferences->setObjectName("updatePreferences");
-    preferences->setAccessibleName(Koi::tr("Update Preferences"));
-    preferences->setToolTip(preferences->accessibleName());
+    check->setObjectName(updates ? "checkUpdates" : "refreshCatalog");
+    check->setAccessibleName(updates ? Koi::tr("Check for Updates") : Koi::tr("Refresh catalog"));
+    check->setToolTip(updates ? Koi::tr("Check for Updates and refresh APT (F5)") : Koi::tr("Refresh catalog (F5)"));
     row->addWidget(check,1);
-    row->addWidget(preferences,1);
+    if (preferences) {
+        preferences->setObjectName("updatePreferences");
+        preferences->setAccessibleName(Koi::tr("Update Preferences"));
+        preferences->setToolTip(preferences->accessibleName());
+        row->addWidget(preferences,1);
+    }
     return {group,check,preferences};
 }
 
-QPushButton *headerButton(HeaderAction action) {
-    const bool close = action == HeaderAction::Close;
+QPushButton *closeButton() {
     auto b = new QPushButton;
     b->setAutoDefault(false);
-    b->setAccessibleName(close ? Koi::tr("Close") : Koi::tr("Refresh catalog"));
-    b->setToolTip(action == HeaderAction::Refresh ? Koi::tr("Refresh catalog (F5)") : b->accessibleName());
+    b->setAccessibleName(Koi::tr("Close"));
+    b->setToolTip(b->accessibleName());
 #ifdef STORE_CUTEFISH_CONTROLS
     // Use Cutefish's dedicated dialog artwork, even with colored window controls.
-    auto control = std::make_unique<ui::HeaderButton>(close ? "dialog-close" : "",
-                                                       close ? ui::window_controls::kButton : 32);
-    if (close) control->setWindowControl(true);
-    else control->setGlyph("refresh");
+    auto control = std::make_unique<ui::HeaderButton>("dialog-close",ui::window_controls::kButton);
+    control->setWindowControl(true);
     auto target = control.get();
-    auto surface = new Surface(b,std::move(control),close ? ui::window_controls::kShadowMargin : 0);
+    auto surface = new Surface(b,std::move(control),ui::window_controls::kShadowMargin);
     b->setFixedWidth(b->minimumWidth());
     surface->bind(b,target);
 #else
-    b->setIcon(b->style()->standardIcon(close ? QStyle::SP_DialogCloseButton : QStyle::SP_BrowserReload));
+    b->setIcon(b->style()->standardIcon(QStyle::SP_DialogCloseButton));
 #endif
     return b;
 }
