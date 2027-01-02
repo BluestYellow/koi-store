@@ -329,7 +329,7 @@ Compatibility check(const Revision &image, Host host) {
     if (!host.device) issues << Koi::tr("The FUSE device is unavailable or access was denied.");
     if (!host.helper) issues << Koi::tr("The FUSE mount helper is unavailable.");
     result.normal = issues.isEmpty();
-    result.warning = issues.join(" ");
+    result.warning = issues.join('\n');
     return result;
 }
 }

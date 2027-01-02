@@ -14,6 +14,7 @@
 - Prevent AppImage downgrades, skip rejected rebuilds and check linked AppRun targets before replacing an installation.
 - Recover missing AppImage copies, preserve the launch preference during manual replacement and recognize shortcuts from preview builds.
 - Keep the keyboard focus outline on the current control when tabbing through an AppImage review. Cancel remains the default without a permanent outline.
+- Show each FUSE warning on its own line so the review stays readable when a scrollbar appears.
 
 ## [0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2) - 2026-12-28
 

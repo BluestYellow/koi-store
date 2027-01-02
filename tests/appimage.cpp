@@ -86,7 +86,9 @@ int main(int argc, char **argv) {
     CHECK(review.image.name == "Demo Tool" && review.image.version == "1");
     CHECK(review.image.extract && review.image.legacy && review.image.digest.size() == 64);
     CHECK(!QFileInfo(file).isExecutable());
-    CHECK(check(review.image,Host{}).missingLibrary);
+    const auto unavailable = check(review.image,Host{});
+    CHECK(unavailable.missingLibrary);
+    CHECK(unavailable.warning.split('\n').size() == 3);
     CHECK(!check(review.image,Host{true,false,true}).normal);
     CHECK(check(review.image,Host{true,true,true}).normal);
     auto other = one;
