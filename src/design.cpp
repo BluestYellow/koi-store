@@ -73,14 +73,23 @@ Theme appearance(bool forceDark, bool ignoreSession, const QVariantMap &properti
                                  ui::accent::pink,ui::accent::orange,ui::accent::grey};
     const auto chosen = accents.at(qBound(0,accent,int(accents.size()-1)));
     native.highlight = ui::Color::rgb(buttonFill(QColor::fromRgba(chosen.argb())).rgb());
-    native.disabledText = ui::Color::rgb(dark ? 0xb4b6c0 : 0x575965);
+    // Keep the desktop's secondary text color when it is readable on both surfaces.
+    QColor secondary = QColor::fromRgba(native.disabledText.argb());
+    for (const auto surface : {native.secondBackground,dark ? native.alternateBackground : native.background}) {
+        const auto background = QColor::fromRgba(surface.argb());
+        for (int i = 0; i < 24 && contrast(secondary,background) < 4.55; ++i)
+            secondary = dark ? secondary.lighter(105) : secondary.darker(105);
+    }
+    native.disabledText = ui::Color::rgb(secondary.rgb());
     static const bool adjusted = [] {
         ui::ColorProvider::addMixer([](ui::ColorMixer &mixer,const ui::Theme &) {
             using Id = ui::ColorId;
             mixer[Id::TextFieldPlaceholder] = Id::DisabledText;
-            mixer[Id::DestructiveAction] = ui::Color::rgb(0xbd3530);
-            mixer[Id::DialogButtonDestructiveBackground] = Id::DestructiveAction;
-            mixer[Id::DialogButtonDestructiveText] = ui::Color::rgb(0xffffff);
+            mixer[Id::DialogButtonDestructiveBackground] = ui::ColorRecipe([](const ui::ColorProvider &colors) {
+                const auto red = QColor::fromRgba(colors.get(Id::DestructiveAction).argb());
+                return ui::Color::rgb(buttonFill(red).rgb());
+            });
+            mixer[Id::DialogButtonDestructiveText] = Id::HighlightedText;
         });
         return true;
     }();
@@ -94,7 +103,7 @@ Theme appearance(bool forceDark, bool ignoreSession, const QVariantMap &properti
     const auto color = [](Id id) { return QColor::fromRgba(ui::color(id).argb()); };
     return {color(dark ? Id::Background : Id::SecondBackground),color(dark ? Id::SecondBackground : Id::Background),
             color(dark ? Id::AlternateBackground : Id::Background),color(Id::Text),color(Id::DisabledText),
-            color(Id::Separator),color(Id::Highlight),color(Id::ItemPressed),color(Id::DestructiveAction),dark,colored};
+            color(Id::Separator),color(Id::Highlight),color(Id::ItemPressed),color(Id::DialogButtonDestructiveBackground),dark,colored};
 #else
     const QStringList colors = dark ? QStringList{"#79baff","#ff848c","#51d798","#c0a2ff","#ff96c5","#ffb368","#c0c4ce"}
                                     : QStringList{"#0866cf","#c42b40","#04734e","#7544d3","#bc2873","#ae4d05","#505869"};
@@ -120,14 +129,14 @@ QString style(const Theme &t) {
 #ifdef STORE_CUTEFISH_CONTROLS
     return QString(R"(
         QWidget#root, QWidget#page, QWidget#sheet, QScrollArea, QListView { background: %1; color: %2; border: 0; }
-        QWidget#rail { background: %3; border-right: 1px solid %4; }
+        QWidget#rail { background: %3; border: 0; }
         QDialog#storeDialog, QDialog#storeDialog QScrollArea, QDialog#storeDialog QWidget#sheet {
             background: %7; color: %2;
         }
         QLabel, QPlainTextEdit, QLineEdit { background: transparent; border: 0; padding: 0; color: %2; selection-background-color: %6; selection-color: white; }
         QLabel#muted { color: %5; }
         QLineEdit { placeholder-text-color: %5; }
-        QFrame#rule { background: %4; border: 0; }
+        QFrame#rule { color: %4; background: transparent; border: 0; }
         QScrollBar:vertical { width: 8px; background: transparent; }
         QPushButton { border: 0; padding: 0; background: transparent; }
     )").arg(t.background.name(),t.ink.name(),t.rail.name(),t.line.name(QColor::HexArgb),

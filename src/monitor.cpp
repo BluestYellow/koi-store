@@ -114,28 +114,21 @@ void Window::configureMonitor() {
 
 void Window::updateOptions() {
     QDialog dialog(this);
-    auto body = dialogBody(dialog,Koi::tr("Update Preferences"));
+    auto body = dialogBody(dialog,Koi::tr("Update Preferences"),true);
+    auto selector = dialogBlock(body);
     dialog.setFixedWidth(dialogWidth(*this,480));
-    body->addWidget(label(Koi::tr("Automatic updates"),13,QFont::DemiBold));
+    selector->addWidget(label(Koi::tr("Automatic updates"),13,QFont::DemiBold));
     auto options = Controls::picker();
     options->setAccessibleName(Koi::tr("Automatic updates"));
     options->addItems({Koi::tr("No background checks"),Koi::tr("Notify me about updates"),Koi::tr("Auto-update my Flatpak apps")});
     options->setCurrentIndex(autoMode);
-    body->addWidget(options);
+    selector->addWidget(options);
     auto scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    Controls::useScrollBar(scroll);
-    auto sheet = new QWidget;
-    auto notes = new QVBoxLayout(sheet);
-    notes->setContentsMargins(0,0,0,0);
+    auto notes = dialogScroll(body,scroll);
     notes->setSpacing(16);
     notes->addWidget(paragraph(Koi::tr("Opening Updates checks installed software. If enabled, background checks run every six hours, even when the window is closed. Cutefish handles system notifications when available."),false));
     notes->addWidget(paragraph(Koi::tr("Automatic installation applies to stable Flathub apps in your account and their dependencies. System installations, other remotes, APT, Homebrew, AppImages, and changes to the reviewed permissions require manual review."),false));
-    scroll->setWidget(sheet);
-    sheet->setAutoFillBackground(false);
-    body->addWidget(scroll,1);
-    auto buttons = row(body);
+    auto buttons = dialogActions(body);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     auto save = button(Koi::tr("Save"),"action");
     buttons->addWidget(cancel,1);
@@ -144,7 +137,7 @@ void Window::updateOptions() {
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
     const int fixed = dialog.layout()->minimumSize().height() - scroll->minimumSizeHint().height();
-    const int content = notes->heightForWidth(dialog.width()-32);
+    const int content = notes->heightForWidth(dialog.width());
     dialog.setFixedHeight(qMin(screen()->availableGeometry().height()-48,fixed + content));
     if (dialog.exec() != QDialog::Accepted || smoke) return;
     const int requested = options->currentIndex();

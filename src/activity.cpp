@@ -12,9 +12,9 @@ using namespace Widgets;
 QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     if (updates.isEmpty()) return {};
     QDialog dialog(this);
-    auto body = dialogBody(dialog,Koi::tr("Review Updates"));
+    auto body = dialogBody(dialog,Koi::tr("Review Updates"),true);
     const int reviewWidth = qMin(dialogWidth(*this,780),width()-32);
-    auto heading = row(body);
+    auto heading = row(dialogBlock(body));
     auto summary = label({},14,QFont::DemiBold);
     heading->addWidget(summary,1);
     auto toggle = button(Koi::tr("Deselect All"),"text");
@@ -24,13 +24,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     heading->addWidget(toggle);
     auto area = new QScrollArea;
     area->setAccessibleName(Koi::tr("Updates to apply"));
-    area->setWidgetResizable(true);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    Controls::useScrollBar(area);
-    auto sheet = new QWidget;
-    sheet->setObjectName("sheet");
-    auto stack = new QVBoxLayout(sheet);
-    stack->setContentsMargins(4,4,8,4);
+    auto stack = dialogScroll(body,area);
     auto rows = panel(stack);
     rows->setSpacing(5);
     QList<QCheckBox *> choices, bulk;
@@ -106,10 +100,9 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         detail->addWidget(paragraph(identity + "  ·  " + installed + "  →  " + app.next),1);
     }
     stack->addStretch();
-    area->setWidget(sheet);
-    body->addWidget(area,1);
-    body->addWidget(paragraph(Koi::tr("Estimates cover selected packages. Dependencies and cached files can change the download. Updates run in order. A failed update does not undo completed changes.")));
-    auto actions = row(body);
+    auto footer = dialogBlock(body);
+    footer->addWidget(paragraph(Koi::tr("Estimates cover selected packages. Dependencies and cached files can change the download. Updates run in order. A failed update does not undo completed changes.")));
+    auto actions = dialogActions(footer);
     actions->addStretch();
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     auto apply = button(Koi::tr("Update Selected"),"action");
@@ -150,7 +143,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         recalculate();
     });
     recalculate();
-    const int content = sheet->layout()->totalHeightForWidth(reviewWidth-64);
+    const int content = stack->totalHeightForWidth(reviewWidth);
     const int chrome = dialog.layout()->totalHeightForWidth(reviewWidth) - area->sizeHint().height();
     dialog.resize(reviewWidth,qMin(height()-40,chrome + content + 16));
     return dialog.exec() == QDialog::Accepted ? selection : QList<App>{};
@@ -307,9 +300,9 @@ void Window::refreshActivity() {
     auto rows = new QVBoxLayout(content);
     rows->setContentsMargins(0,8,16,16);
     rows->setSpacing(12);
-    auto entry = [&](const QString &name,const QString &info,const QString &time = {},
+    auto entry = [](QVBoxLayout *parent,const QString &name,const QString &info,const QString &time = {},
                      const QString &outcome = {},const QString &reason = {}) {
-        auto box = panel(rows);
+        auto box = panel(parent);
         auto line = row(box);
         auto title = label(name,13,QFont::DemiBold);
         title->setWordWrap(true);
@@ -333,7 +326,7 @@ void Window::refreshActivity() {
         return line;
     };
     if (all) for (const auto &job : std::as_const(queue.pending)) {
-        auto line = entry(job.app.name,Koi::tr(job.verb().toUtf8().constData()) + Koi::tr("  ·  Queued  ·  ") + job.app.provider());
+        auto line = entry(rows,job.app.name,Koi::tr(job.verb().toUtf8().constData()) + Koi::tr("  ·  Queued  ·  ") + job.app.provider());
         auto cancel = button(Koi::tr("Cancel"),"cancel");
         line->addWidget(cancel);
         connect(cancel,&QPushButton::clicked,cancel,[this,key=job.app.updateId(),cancel] {
@@ -343,17 +336,13 @@ void Window::refreshActivity() {
             refreshActivity();
         });
     }
-    int count = 0;
+    QVBoxLayout *history = nullptr;
     for (auto record : std::as_const(log.records)) {
         auto o = record.toObject();
         const bool attention = (!o["success"].toBool() && !o["canceled"].toBool()) || o["cleanup"] == "skipped";
         if ((activityFilter == 1 && !attention) ||
             (activityFilter == 2 && (!o["success"].toBool() || attention))) continue;
-        if (!count++) {
-            auto heading = row(rows,0);
-            heading->setContentsMargins(16,0,16,0);
-            heading->addWidget(label(Koi::tr("History"),15,QFont::DemiBold));
-        }
+        if (!history) history = cardSection(rows,label(Koi::tr("History"),15,QFont::DemiBold));
         QStringList fields;
         const auto time = QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime();
         const auto timestamp = QLocale().toString(time,QLocale::ShortFormat);
@@ -372,7 +361,7 @@ void Window::refreshActivity() {
         const auto action = Koi::tr(o["action"].toString().toUtf8().constData());
         const auto outcome = o["canceled"].toBool() ? Koi::tr("%1 canceled") :
             o["success"].toBool() ? Koi::tr("%1 completed") : Koi::tr("%1 failed");
-        auto line = entry(o["name"].toString(),fields.join("  ·  "),timestamp,
+        auto line = entry(history,o["name"].toString(),fields.join("  ·  "),timestamp,
                           outcome.arg(action),Store::recoveryHint(o));
         for (const auto &[job,error] : std::as_const(failures)) {
             if (job.eventId != o["event"].toString()) continue;
@@ -392,7 +381,7 @@ void Window::refreshActivity() {
             });
         }
     }
-    if (!count && (!all || queue.pending.isEmpty())) {
+    if (!history && (!all || queue.pending.isEmpty())) {
         rows->addStretch();
         auto empty = label(!all ? Koi::tr("No matching activity.") :
                            writing ? Koi::tr("Operation in progress") : Koi::tr("No activity yet."),

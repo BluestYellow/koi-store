@@ -129,7 +129,7 @@ void Window::render(std::optional<QList<int>> matches) {
     auto bar = new QHBoxLayout(header);
     const bool updates = !selected && section == Filter::Updates;
     if (!checkingSources.isEmpty()) footer->setVisible(!updates);
-    bar->setContentsMargins(0,0,3,0);
+    bar->setContentsMargins(0,0,16,0);
     header->setFixedHeight(40);
     layout->addWidget(header);
     const bool home = section == Filter::Discover && query.trimmed().isEmpty();
@@ -176,7 +176,7 @@ void Window::render(std::optional<QList<int>> matches) {
         auto sheet = new QWidget;
         sheet->setObjectName("sheet");
         auto body = new QVBoxLayout(sheet);
-        body->setContentsMargins(0,5,8,22);
+        body->setContentsMargins(0,5,16,22);
         body->setSpacing(12);
         if (selected) detail(body,*selected);
         else if (setup) sourceSetup(body);
@@ -204,6 +204,7 @@ void Window::render(std::optional<QList<int>> matches) {
     }
     if (section == Filter::AllApps) {
         auto filters = row(layout);
+        filters->setContentsMargins(0,0,16,0);
         auto picker = Controls::picker();
         picker->setObjectName("catalogFilter");
         picker->addItem(Koi::tr("All Apps"));
@@ -300,7 +301,7 @@ void Window::updateSummary() {
         lines = layout;
     } else {
         summary = row(layout);
-        summary->setContentsMargins(0,8,6,8);
+        summary->setContentsMargins(0,8,16,8);
         lines = new QVBoxLayout;
         lines->setSpacing(4);
         summary->addLayout(lines,1);
@@ -427,7 +428,11 @@ void Window::showResults(QList<int> indices) {
         layout->addWidget(label(count + (indices.size()==1 ? Koi::tr(" result") : Koi::tr(" results")) + sortHint,12,QFont::Normal,true));
     }
     if (!resultView) {
-        resultView = new QListView(container);
+        class Results final : public QListView {
+        public:
+            explicit Results(QWidget *parent) : QListView(parent) { setViewportMargins(0,0,16,0); }
+        };
+        resultView = new Results(container);
         resultView->setModel(new Design::Model(resultView));
         connect(resultView->selectionModel(),&QItemSelectionModel::currentChanged,this,[this](const QModelIndex &index) {
             if (index.isValid() && model && list && list->isEnabled()) resultKey = model->app(index.row()).key();
@@ -567,15 +572,12 @@ void Window::discover(QVBoxLayout *body) {
         body->addWidget(paragraph(Koi::tr("No apps to display yet. Check Software Sources or refresh the catalog.")));
     auto collection = [&](const QString &title, int votesNeeded, const QList<Store::RatedApp> &apps) {
         if (apps.isEmpty()) return;
-        auto heading = row(body);
         auto sectionTitle = label(title,14,QFont::DemiBold);
         sectionTitle->setObjectName("collectionTitle");
-        heading->addWidget(sectionTitle);
-        heading->addStretch();
         const auto criteria = !votesNeeded ? Koi::tr("A daily selection from available categories") : QString("%1+ ratings  ·  %2+ stars").arg(votesNeeded).arg(DiscoverPicks::minStars,0,'f',1);
         sectionTitle->setToolTip(criteria);
         sectionTitle->setAccessibleDescription(criteria);
-        auto group = panel(body);
+        auto group = panel(cardSection(body,sectionTitle));
         group->setSpacing(0);
         group->setContentsMargins(0,0,0,0);
         for (const auto &[index,rating] : apps) {
@@ -583,7 +585,11 @@ void Window::discover(QVBoxLayout *body) {
             const auto key = cached ? discoverCache.keys.at(index) : app.key();
             const auto score = !votesNeeded ? app.provider() : QString("★ %1").arg(rating.average,0,'f',2);
             const auto votes = !votesNeeded ? (app.installed ? Koi::tr("Installed") : app.toolkitEstimate()) : QLocale().toString(rating.count) + Koi::tr(" ratings");
-            if (group->count()) group->addWidget(rule());
+            if (group->count()) {
+                auto separator = row(group,0);
+                separator->setContentsMargins(16,0,16,0);
+                separator->addWidget(rule());
+            }
             const auto listing = app.flathub ? discoverCache.listings.value(app.id) : FlathubListing{};
             if (!listing.summary.isEmpty()) app.summary = listing.summary;
             auto entry = Controls::ratedAppRow(app,score,votes,devicePixelRatioF(),listing.icon);

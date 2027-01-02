@@ -114,6 +114,9 @@ void Window::verifyDialog(const QString &name) {
         auto cancel = dialog->findChild<QPushButton *>("cancel");
         UI_CHECK(cancel && cancel->isDefault());
         UI_CHECK(cancel && cancel->width() > 40 && cancel->height() > 20);
+#ifdef STORE_CUTEFISH_CONTROLS
+        UI_CHECK(cancel && cancel->parentWidget()->height() == dialog->height());
+#endif
         if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
         if (cancel) cancel->click();
         else { UI_CHECK(false); dialog->reject(); }
@@ -180,6 +183,9 @@ void Window::verifyInstall(const QString &name, bool local) {
         if (!install || !cancel) { UI_CHECK(false); dialog->reject(); return; }
         auto review = dialog->findChild<QScrollArea *>();
         if (!review) { UI_CHECK(false); dialog->reject(); return; }
+        UI_CHECK(review->mapTo(dialog,QPoint(review->width(),0)).x() == dialog->width());
+        for (auto card : review->findChildren<QFrame *>("panel"))
+            UI_CHECK(card->layout()->contentsMargins() == QMargins(16,12,16,12));
         UI_CHECK(!cancel->hasFocus() && !install->hasFocus() && dialog->findChild<QPushButton *>("technicalDetails") != nullptr);
         UI_CHECK(!dialog->findChildren<QWidget *>("detailValue").isEmpty());
         QStringList labels;
@@ -499,6 +505,13 @@ void Window::verifyContrast() {
     UI_CHECK(Design::contrast(Qt::white,theme.accent) >= 4.5);
 #ifdef STORE_CUTEFISH_CONTROLS
     UI_CHECK(Design::contrast(Qt::white,theme.danger) >= 4.5);
+    // A row separator must stay one physical pixel at fractional and high scales.
+    auto line = centralWidget()->findChild<QFrame *>("rule");
+    if (line && line->isVisible()) {
+        auto pixels = line->grab().toImage();
+        if (pixels.height() > 1)
+            UI_CHECK(pixels.pixelColor(pixels.width()/2,0) != pixels.pixelColor(pixels.width()/2,1));
+    }
 #endif
 }
 
@@ -861,6 +874,7 @@ void Window::verifyActions(const QString &name) {
         right = b->geometry().right();
     }
     UI_CHECK(right < area->viewport()->width());
+    UI_CHECK(area->mapTo(this,QPoint(area->width(),0)).x() == width());
     if (darkPreview) {
         UI_CHECK(changeButton && changeButton->text() == "Check source first");
         UI_CHECK(changeButton && changeButton->width() >= changeButton->fontMetrics().horizontalAdvance(changeButton->text()) + 16);
@@ -1185,9 +1199,11 @@ bool Window::verifyBrowsing() {
     } else UI_CHECK(false);
     historyButton("previous",false);
     historyButton("next",false);
-    for (auto title : scrollArea->findChildren<QLabel *>("collectionTitle"))
+    for (auto title : scrollArea->findChildren<QLabel *>("collectionTitle")) {
         UI_CHECK(!title->toolTip().isEmpty() && title->accessibleDescription() == title->toolTip() &&
               !title->text().contains("+ ratings"));
+        UI_CHECK(title->x() == 16);
+    }
     const auto rows = scrollArea->findChildren<QPushButton *>("collectionRow");
     UI_CHECK(rows.size() == 4);
     for (auto choice : rows) UI_CHECK(!choice->accessibleName().isEmpty() && !choice->accessibleDescription().isEmpty());
@@ -1482,6 +1498,27 @@ void Window::verifyUpdatePreferences(int searchTop) {
         auto dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (!dlg) { UI_CHECK(false); return; }
         UI_CHECK(dlg->windowTitle() == Koi::tr("Update Preferences"));
+        if (integrated) {
+            bool centered = false;
+            for (auto title : dlg->findChildren<QLabel *>()) {
+                if (title->text() != dlg->windowTitle()) continue;
+                centered = title->alignment().testFlag(Qt::AlignHCenter) &&
+                    qAbs(title->mapTo(dlg,title->rect().center()).x() - dlg->rect().center().x()) <= 1;
+            }
+            UI_CHECK(centered);
+        }
+        auto cancel = dlg->findChild<QPushButton *>("cancel");
+        auto save = dlg->findChild<QPushButton *>("action");
+        UI_CHECK(cancel && save && cancel->isDefault());
+        if (cancel && save) {
+            int gap = save->x() - cancel->x() - cancel->width();
+#ifdef STORE_CUTEFISH_CONTROLS
+            gap += 4; // Each embedded button reserves two pixels for its focus outline.
+#endif
+            UI_CHECK(gap == 8);
+        }
+        auto notes = dlg->findChild<QScrollArea *>();
+        UI_CHECK(notes && notes->mapTo(dlg,QPoint(notes->width(),0)).x() == dlg->width());
         if (!saveDir.isEmpty()) UI_CHECK(dlg->grab().save(saveDir + "/automatic.png"));
         dlg->reject();
     });
@@ -1660,6 +1697,19 @@ void Window::verifyActivityQueue() {
         finish();
         UI_CHECK(failures.size() == 1 && log.records.size() == 2 && statusMessage.startsWith("1 completed, 1 failed"));
         UI_CHECK(capture("activity-dark"));
+        UI_CHECK(scrollArea && scrollArea->mapTo(this,QPoint(scrollArea->width(),0)).x() == width());
+        auto cards = scrollArea->findChildren<QFrame *>("panel");
+        UI_CHECK(cards.size() == 2 && cards.at(1)->y() - cards.first()->geometry().bottom() - 1 == 12);
+        for (auto heading : scrollArea->findChildren<QLabel *>()) {
+            if (heading->text() != "History" || cards.isEmpty()) continue;
+            UI_CHECK(heading->x() == cards.first()->x() + 16);
+            UI_CHECK(cards.first()->y() - heading->geometry().bottom() - 1 == 8);
+        }
+        darkPreview = false;
+        resize(minimumSize());
+        updateTheme();
+        UI_CHECK(capture("activity-narrow"));
+        UI_CHECK(scrollArea && scrollArea->horizontalScrollBar()->maximum() == 0);
         UI_CHECK(visible("Update failed") && visible("Update completed"));
         choose("Completed");
         UI_CHECK(!visible("Update failed") && visible("Update completed"));

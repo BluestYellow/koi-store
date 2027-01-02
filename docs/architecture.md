@@ -78,7 +78,7 @@ Cutefish ListView renders the visible catalog rows. Qt supplies the accessible i
 
 ### Cutefish window controls
 
-On a Cutefish session with toolkit support, the main window uses a single client-side header. The sidebar starts at the top of the window. The controls use `cutefish::ui::window_controls::render` with the current pixel ratio and the desktop's colored or monochrome preference. Qt handles accessible buttons and sends move and resize requests to the compositor. Store dialogs use a single close control and keep cancellation as the default for package confirmation. The file chooser stays with the platform.
+On a Cutefish session with toolkit support, the main window uses a single client-side header. The sidebar starts at the top of the window. The controls use `cutefish::ui::window_controls::render` with the current pixel ratio and the desktop's colored or monochrome preference. Qt handles accessible buttons and sends move and resize requests to the compositor. Titled dialogs center the caption between matching insets around the window controls. Short confirmations use a Cutefish alert without a second header. Package confirmations keep Cancel as the default. Scrollable dialogs put the side margins inside the viewport so long reviews can scroll independently of the action buttons. The file chooser stays with the platform.
 
 The Qt application hosts the Cutefish toolkit in embedded mode. A socket notifier dispatches toolkit events on the GUI thread. Each embedded control draws at the current device scale. Qt handles keyboard navigation, accessibility, and text input. The desktop appearance service supplies the font family, point size, icon theme, color mode, accent, and window control preference.
 

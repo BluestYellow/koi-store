@@ -20,7 +20,7 @@ QLabel *wrapped(const QString &text, int size = 13, int weight = QFont::Normal, 
 }
 
 void fields(QVBoxLayout *box, const PackageReview::Rows &rows) {
-    box->setContentsMargins(14,12,14,12);
+    box->setContentsMargins(16,12,16,12);
     box->setSpacing(8);
     for (const auto &[key,value,revealPath] : rows) {
         auto line = row(box);
@@ -61,7 +61,6 @@ void installImpact(QVBoxLayout *body, const InstallImpact &impact, const Install
         body->addWidget(wrapped(Koi::tr("Replace installed version   ") + impact.replacement,13,QFont::DemiBold));
     if (!impact.download.isEmpty()) {
         auto box = panel(body);
-        box->setContentsMargins(14,11,14,11);
         box->setSpacing(5);
         auto line = row(box,8);
         auto caption = label(Koi::tr("Estimated download"),13,QFont::DemiBold);
@@ -114,7 +113,6 @@ void permissions(QVBoxLayout *layout, const Preview &p) {
 
 QCheckBox *removalOptions(QVBoxLayout *layout, const App &app, const RemovalReview &review) {
     auto options = panel(layout);
-    options->setContentsMargins(14,12,14,12);
     options->setSpacing(6);
     if (review.scope == RemovalReview::Scope::PackageOnly) {
         options->addWidget(label(app.source == Source::Brew ? Koi::tr("Remove formula only") : Koi::tr("Remove package only"),13,QFont::DemiBold));
@@ -147,28 +145,17 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     const auto impact = installing ? preview.installation(app) : InstallImpact{};
     auto review = preview.review(app,app.archiveDigest);
     QDialog dialog(parent->window());
-    auto body = dialogBody(dialog,QApplication::applicationDisplayName());
-    body->setContentsMargins(20,8,20,16);
+    auto body = dialogBody(dialog,QApplication::applicationDisplayName(),true);
     dialog.setAccessibleName(question);
     const auto available = parent->screen()->availableGeometry().size();
     const int room = dialog.windowFlags().testFlag(Qt::FramelessWindowHint) ? 32 : 64;
     dialog.setFixedWidth(qMin(available.width()-32,qMax(440,Design::font(13).pixelSize()*33)));
 
     // Only the review scrolls. Both actions stay reachable on short screens.
-    auto header = row(body,12);
+    auto header = row(dialogBlock(body),12);
     auto scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setStyleSheet("QScrollArea { background: transparent; border: none; }");
-    Controls::useScrollBar(scroll);
-    auto page = new QWidget;
-    auto layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0,0,0,0);
-    layout->setSpacing(12);
+    auto layout = dialogScroll(body,scroll);
     layout->setAlignment(Qt::AlignTop);
-    scroll->setWidget(page);
-    page->setAutoFillBackground(false);
-    body->addWidget(scroll,1);
 
     auto icon = new QLabel;
     icon->setFixedSize(44,44);
@@ -233,7 +220,7 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
         disclosure->addWidget(details);
     }
 
-    auto buttons = row(body,8);
+    auto buttons = dialogActions(body);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     auto confirm = button(verb,removal || cache ? "remove" : "action");
     if (installing && app.source == Source::Flatpak && !app.isRuntime && preview.permissions.isEmpty())
@@ -259,10 +246,10 @@ Decision packageDialog(QWidget *parent, const App &app, const Preview &preview,
     auto fit = [&](bool expanded) {
         if (details) details->setVisible(expanded);
         layout->invalidate();
-        const int width = dialog.width()-body->contentsMargins().left()-body->contentsMargins().right();
+        const int width = dialog.width();
         const int height = layout->isEmpty() ? 0 : layout->heightForWidth(width) - scroll->minimumSizeHint().height();
         const int fixed = dialog.layout()->minimumSize().height()
-            + qMax(0,header->heightForWidth(width)-header->minimumSize().height());
+            + qMax(0,header->heightForWidth(width-32)-header->minimumSize().height());
         dialog.setFixedHeight(qMin(available.height()-room,fixed + height));
         // Preserve the scroll position when expanding. Scrolling to the last
         // field here can cut the heading off the top of the download panel.

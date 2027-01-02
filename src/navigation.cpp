@@ -123,7 +123,7 @@ void Window::build() {
     container = new QWidget;
     container->setObjectName("page");
     layout = new QVBoxLayout(container);
-    layout->setContentsMargins(15,integrated ? 0 : 8,12,8);
+    layout->setContentsMargins(16,integrated ? 0 : 8,0,8);
     layout->setSpacing(6);
     main->addWidget(container,1);
     buildFooter(main);

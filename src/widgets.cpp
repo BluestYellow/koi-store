@@ -9,6 +9,10 @@
 #include <QLabel>
 #include <QScreen>
 #include <QScrollArea>
+#ifdef STORE_CUTEFISH_CONTROLS
+#include <QPainter>
+#include <ui/color_provider.h>
+#endif
 
 namespace Widgets {
 
@@ -27,7 +31,19 @@ QPushButton *button(const QString &text, const QString &kind) {
 }
 
 QFrame *rule() {
+#ifdef STORE_CUTEFISH_CONTROLS
+    class Separator final : public QFrame {
+        void paintEvent(QPaintEvent *) override {
+            namespace ui = cutefish::ui;
+            QPainter painter(this);
+            painter.setPen(QPen(QColor::fromRgba(ui::color(ui::ColorId::Separator).argb()),0));
+            painter.drawLine(0,0,width(),0);
+        }
+    };
+    auto line = new Separator;
+#else
     auto line = new QFrame;
+#endif
     line->setObjectName("rule");
     line->setFixedHeight(1);
     return line;
@@ -45,10 +61,24 @@ QVBoxLayout *panel(QVBoxLayout *body) {
     box->setObjectName("panel");
     Controls::usePanel(box);
     auto stack = new QVBoxLayout(box);
-    stack->setContentsMargins(12,12,12,12);
+    stack->setContentsMargins(16,12,16,12);
     stack->setSpacing(9);
     body->addWidget(box);
     return stack;
+}
+
+QVBoxLayout *cardSection(QVBoxLayout *body, QLabel *title) {
+    auto section = new QVBoxLayout;
+    section->setSpacing(8);
+    body->addLayout(section);
+    auto heading = row(section,0);
+    heading->setContentsMargins(16,0,16,0);
+    heading->addWidget(title);
+    heading->addStretch();
+    auto cards = new QVBoxLayout;
+    cards->setSpacing(12);
+    section->addLayout(cards);
+    return cards;
 }
 
 int dialogWidth(const QWidget &parent, int base) {
@@ -56,7 +86,7 @@ int dialogWidth(const QWidget &parent, int base) {
     return qMin(preferred,parent.screen()->availableGeometry().width()-40);
 }
 
-QVBoxLayout *dialogBody(QDialog &dialog, const QString &title) {
+QVBoxLayout *dialogBody(QDialog &dialog, const QString &title, bool edgeToEdge) {
     auto parent = dialog.parentWidget()->window();
     const bool integrated = parent->windowFlags().testFlag(Qt::FramelessWindowHint);
     dialog.setWindowTitle(title);
@@ -69,29 +99,75 @@ QVBoxLayout *dialogBody(QDialog &dialog, const QString &title) {
     outer->setSpacing(0);
     if (integrated) {
         auto header = Chrome::titleRegion(true);
+        header->setObjectName("dialogHeader");
         header->setFixedHeight(42);
         auto row = new QHBoxLayout(header);
-        row->setContentsMargins(5,0,12,0);
+        row->setContentsMargins(5,0,5,0);
+        row->setSpacing(0);
         auto close = Controls::closeButton();
         QObject::connect(close,&QPushButton::clicked,&dialog,&QDialog::reject);
         row->addWidget(close);
         auto caption = label(title,12,QFont::DemiBold);
+        caption->setAlignment(Qt::AlignCenter);
         caption->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
         row->addWidget(caption,1);
+        row->addSpacing(close->width());
         outer->addWidget(header);
     }
     auto body = new QVBoxLayout;
-    body->setContentsMargins(16,integrated ? 0 : 16,16,16);
-    body->setSpacing(12);
+    const int inset = edgeToEdge ? 0 : 16;
+    body->setContentsMargins(inset,integrated ? 0 : 16,inset,16);
+    body->setSpacing(16);
     outer->addLayout(body,1);
     return body;
+}
+
+// In a scrolling dialog the viewport reaches the window edge. Its content
+// and fixed sections share the same inset as a regular dialog.
+QVBoxLayout *dialogBlock(QVBoxLayout *body) {
+    auto block = new QVBoxLayout;
+    block->setContentsMargins(16,0,16,0);
+    block->setSpacing(16);
+    body->addLayout(block);
+    return block;
+}
+
+QVBoxLayout *dialogScroll(QVBoxLayout *body, QScrollArea *area) {
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setStyleSheet("QScrollArea { background: transparent; border: none; }");
+    Controls::useScrollBar(area);
+    auto sheet = new QWidget;
+    auto content = new QVBoxLayout(sheet);
+    content->setContentsMargins(16,0,16,0);
+    content->setSpacing(12);
+    area->setWidget(sheet);
+    sheet->setAutoFillBackground(false);
+    body->addWidget(area,1);
+    return content;
+}
+
+QHBoxLayout *dialogActions(QVBoxLayout *body) {
+#ifdef STORE_CUTEFISH_CONTROLS
+    constexpr int focusInset = 2;
+#else
+    constexpr int focusInset = 0;
+#endif
+    auto actions = row(body,8 - 2*focusInset);
+    if (!body->contentsMargins().left())
+        actions->setContentsMargins(16-focusInset,0,16-focusInset,0);
+    return actions;
 }
 
 bool messageDialog(QWidget *parent, const QString &title, const QString &message, const QString &action, bool destructive) {
     QDialog dialog(parent->window());
     auto body = dialogBody(dialog,action.isEmpty() ? title : QApplication::applicationDisplayName());
-    if (!action.isEmpty() && Controls::alert(dialog,body,title,message,action,destructive))
+    if (!action.isEmpty() && Controls::alert(dialog,body,title,message,action,destructive)) {
+        if (auto header = dialog.findChild<QWidget *>("dialogHeader")) header->hide();
+        dialog.setWindowTitle(title);
         return dialog.exec() == QDialog::Accepted;
+    }
     dialog.setFixedWidth(dialogWidth(*parent,440));
     if (!action.isEmpty()) {
         auto heading = label(title,15,QFont::DemiBold);
@@ -99,7 +175,7 @@ bool messageDialog(QWidget *parent, const QString &title, const QString &message
         body->addWidget(heading);
     }
     body->addWidget(Controls::document(message));
-    auto buttons = row(body);
+    auto buttons = dialogActions(body);
     auto dismiss = button(action.isEmpty() ? Koi::tr("Done") : Koi::tr("Cancel"),"cancel");
     dismiss->setDefault(true);
     dismiss->setFocus();

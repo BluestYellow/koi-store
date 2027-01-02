@@ -395,6 +395,12 @@ void useScrollBar(QAbstractScrollArea *area) {
     auto native = control.get();
     auto surface = new Surface(bar,std::move(control),0);
     surface->follow(bar,native);
+    surface->prepare = [bar,native] {
+        const auto inset = ui::ScrollBar::inset;
+        const auto corner = ui::ScrollBar::cornerPadding(ui::Theme::current().windowRadius);
+        const int bottom = bar->mapTo(bar->window(),QPoint(0,bar->height())).y();
+        native->setPadding(inset,qMax(inset,corner - (bar->window()->height()-bottom)));
+    };
 #else
     Q_UNUSED(area);
 #endif

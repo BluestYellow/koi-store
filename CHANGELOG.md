@@ -11,6 +11,7 @@
 
 ### Changed
 
+- Center Cutefish dialog titles, simplify short confirmations, and align cards, scroll bars, and separators across the store.
 - Browse Activity in the main window. Filter the history and return to the catalog while a task runs.
 - Shorten the Remove and Update All button labels while keeping the confirmation and review steps.
 - Opening Updates checks installed software and shows results as each source responds. The page reuses successful results for 15 minutes. Use the refresh button or F5 to check again and refresh the APT index.
