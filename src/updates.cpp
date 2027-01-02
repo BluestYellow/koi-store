@@ -1,4 +1,4 @@
-#include "appimage.h"
+#include "imageupdates.h"
 #include "activity.h"
 #include "i18n.h"
 #include "monitorentry.h"
@@ -149,7 +149,8 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
         if (old != pending.cend() && app.version == old->version) {
             if (app.source == Source::AppImage) {
                 if (!app.image || !old->image || app.image->checked || app.image->source != old->image->source ||
-                    app.image->current.digest != old->image->current.digest) continue;
+                    app.image->current.digest != old->image->current.digest ||
+                    Image::rejectedUpdate(*app.image,old->image->offer)) continue;
                 auto entry = std::make_shared<Image::Entry>(*app.image);
                 entry->offer = old->image->offer;
                 entry->checked = old->image->checked;

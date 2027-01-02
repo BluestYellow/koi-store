@@ -111,6 +111,20 @@ int main(int argc,char **argv) {
         checkUpdates(catalog,{},fetch);
         CHECK(catalog.pendingUpdates().isEmpty());
     }
+    auto offered = [&](const QString &installed,const QString &tag) {
+        entry.current.version = installed;
+        release["tag_name"] = tag;
+        return !resolve(entry,fetch).offer.url.isEmpty();
+    };
+    CHECK(!offered("2.0.0-beta","v1.9.0"));
+    CHECK(!offered("2.0.0+build1","v1.9.0"));
+    CHECK(!offered("2.0.0+build1","v2.0+build2"));
+    CHECK(!offered("2.0.0","v2.0.0-rc.2"));
+    CHECK(!offered("2.0-rc.10","v2.0.0-rc.2"));
+    CHECK(offered("2.0-rc.2","v2.0.0-rc.10"));
+    CHECK(offered("v2.0.0-beta","v2.0.0"));
+    CHECK(!offered("release-current","v1.9"));
+    entry.current.version = "1.0";
     entry.source = QString();
     app.image = std::make_shared<Entry>(entry);
     reload.apps = {app};

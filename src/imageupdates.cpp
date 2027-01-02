@@ -1,4 +1,7 @@
 #include <QTemporaryFile>
+#include <QCryptographicHash>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QStorageInfo>
 #include <QDir>
 #include "imageupdates.h"
@@ -40,13 +43,34 @@ QString version(QString name) {
     return name;
 }
 
-bool olderOrEqual(const QString &candidate,const QString &current) {
+// Compare the numeric core and prerelease identifiers. Build metadata has
+// no precedence. A missing or unrecognized ordering is not proof of an upgrade.
+std::optional<int> compareVersions(const QString &candidate,const QString &current) {
     const auto a = version(candidate), b = version(current);
-    if (a.isEmpty() || b.isEmpty()) return false;
-    if (a == b) return true;
+    if (a.isEmpty() || b.isEmpty()) return {};
+    if (a == b) return 0;
+    static const QRegularExpression pattern(
+        R"(\A([0-9]+(?:\.[0-9]+)*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z)");
+    const auto left = pattern.match(a), right = pattern.match(b);
+    if (!left.hasMatch() || !right.hasMatch()) return {};
     qsizetype i = 0, j = 0;
-    const auto x = QVersionNumber::fromString(a,&i), y = QVersionNumber::fromString(b,&j);
-    return i == a.size() && j == b.size() && x.normalized() <= y.normalized();
+    const auto x = QVersionNumber::fromString(left.capturedView(1),&i);
+    const auto y = QVersionNumber::fromString(right.capturedView(1),&j);
+    if (i != left.capturedLength(1) || j != right.capturedLength(1)) return {};
+    if (const int core = QVersionNumber::compare(x.normalized(),y.normalized())) return core;
+    if (!left.hasCaptured(2) || !right.hasCaptured(2))
+        return int(right.hasCaptured(2)) - int(left.hasCaptured(2));
+    const auto pre = left.captured(2).split('.'), other = right.captured(2).split('.');
+    static const QRegularExpression number(R"(\A[0-9]+\z)");
+    for (qsizetype k = 0; k < qMin(pre.size(),other.size()); ++k) {
+        const auto &p = pre.at(k), &q = other.at(k);
+        if (p == q) continue;
+        const bool pn = number.match(p).hasMatch(), qn = number.match(q).hasMatch();
+        if (pn != qn) return pn ? -1 : 1;
+        if (pn && p.size() != q.size()) return p.size() < q.size() ? -1 : 1;
+        return QString::compare(p,q);
+    }
+    return int(pre.size()-other.size());
 }
 
 Check release(const Entry &entry,const QRegularExpressionMatch &repo,const QByteArray &data) {
@@ -76,8 +100,13 @@ Check release(const Entry &entry,const QRegularExpressionMatch &repo,const QByte
         offer.version = version(tag);
     }
     if (!sizeOk(offer.bytes)) return {{},Koi::tr("No matching x86-64 AppImage was found.")};
-    if (olderOrEqual(offer.version,entry.current.version) || offer.sha256 == entry.current.digest ||
+    if (offer.sha256 == entry.current.digest ||
         (entry.current.version.isEmpty() && offer.sha256.isEmpty() && offer.bytes == entry.current.bytes)) return {};
+    if (!entry.current.version.isEmpty()) {
+        auto order = compareVersions(offer.version,entry.current.version);
+        if (!order) return {{},Koi::tr("Cannot compare these versions. Use Replace from File to review a different build.")};
+        if (*order <= 0) return {};
+    }
     return {offer,{}};
 }
 
@@ -108,9 +137,42 @@ Check zsync(const Entry &entry,const QUrl &url,QByteArray data) {
         if (local == offer.sha1) return {};
     }
     offer.url = target.toString(QUrl::FullyEncoded);
-    offer.version = target.fileName();
+    offer.version = Koi::tr("Changed file (%1)").arg(target.fileName());
     return {offer,{}};
 }
+
+// A direct link has no release number. Remember a rejected rebuild only for
+// this installation, revision and exact remote metadata. Never cache the URL.
+QString rejectionPath(const QString &id) {
+    const auto key = QCryptographicHash::hash(id.toUtf8(),QCryptographicHash::Sha256).toHex();
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+        + "/koi-store/appimage-checks/" + QString::fromLatin1(key);
+}
+
+QByteArray fingerprint(const Entry &entry,const Update &offer) {
+    const QJsonArray fields{entry.current.digest,entry.source.value_or(QString()),offer.url,
+                            offer.bytes,offer.sha1,offer.etag};
+    return QCryptographicHash::hash(QJsonDocument(fields).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256);
+}
+
+bool rememberRejection(const Entry &entry,const Update &offer) {
+    QSaveFile output(rejectionPath(entry.id));
+    const auto key = fingerprint(entry,offer);
+    return QDir().mkpath(QFileInfo(output.fileName()).absolutePath()) && output.open(QIODevice::WriteOnly) &&
+        output.write(key) == key.size() && output.commit();
+}
+}
+
+bool rejectedUpdate(const Entry &entry,const Update &offer) {
+    if (!entry.source || github.match(*entry.source).hasMatch() || offer.url.isEmpty()) return false;
+    QFile input(rejectionPath(entry.id));
+    QFileInfo info(input);
+    return !info.isSymLink() && info.isFile() && input.open(QIODevice::ReadOnly) &&
+           input.read(33) == fingerprint(entry,offer);
+}
+
+void clearRejectedUpdate(const QString &id) {
+    QFile::remove(rejectionPath(id));
 }
 
 Check resolve(const Entry &entry,const Fetch &fetch,std::stop_token stop) {
@@ -124,10 +186,14 @@ Check resolve(const Entry &entry,const Fetch &fetch,std::stop_token stop) {
     const auto response = fetch({url,head,nullptr,head ? maxBytes : (control ? 16 << 20 : 2 << 20),{},stop});
     if (!response.error.isEmpty()) return {{},response.error};
     if (repo.hasMatch()) return release(entry,repo,response.data);
-    if (control) return zsync(entry,url,response.data);
-    if (!sizeOk(response.size)) return {{},Koi::tr("The server did not report a valid file size.")};
-    if (entry.current.bytes == response.size) return {};
-    return {{*entry.source,Koi::tr("New file"),{},{},response.etag,response.size},{}};
+    Check result;
+    if (control) result = zsync(entry,url,response.data);
+    else {
+        if (!sizeOk(response.size)) return {{},Koi::tr("The server did not report a valid file size.")};
+        if (entry.current.bytes == response.size) return {};
+        result.offer = {*entry.source,Koi::tr("Changed file"),{},{},response.etag,response.size};
+    }
+    return rejectedUpdate(entry,result.offer) ? Check{} : result;
 }
 
 void checkUpdates(Catalog &catalog,const QString &only,const Fetch &fetch) {
@@ -196,12 +262,17 @@ Result installUpdate(const App &app,const ProgressCallback &progress,std::stop_t
     if (stop.stop_requested()) return canceled();
     if (!review.error.isEmpty()) return {false,review.error};
     const auto &image = review.image;
+    const bool fromRelease = github.match(*entry.source).hasMatch();
     if (image.name != entry.current.name || image.digest == entry.current.digest ||
         (!offer.sha256.isEmpty() && image.digest != offer.sha256) ||
-        (github.match(*entry.source).hasMatch() && !image.version.isEmpty() &&
-         version(image.version) != offer.version) ||
-        olderOrEqual(image.version,entry.current.version))
+        (fromRelease && !image.version.isEmpty() && compareVersions(image.version,offer.version) != 0))
         return {false,Koi::tr("The downloaded file does not match the expected application or version.")};
+    if (!image.version.isEmpty() && !entry.current.version.isEmpty() &&
+        compareVersions(image.version,entry.current.version).value_or(0) <= 0) {
+        if (!fromRelease && rememberRejection(entry,offer))
+            return {false,Koi::tr("No newer version was verified. This file will be skipped until it changes or you save the source again.")};
+        return {false,Koi::tr("No newer version was verified. Use Replace from File to review a different build.")};
+    }
     if ((entry.current.withoutFuse && !image.extract) ||
         (!entry.current.withoutFuse && !check(image,probe()).normal))
         return {false,Koi::tr("This update cannot use the current launch mode. Review Launch options before updating.")};

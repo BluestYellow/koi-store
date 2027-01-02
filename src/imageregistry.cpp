@@ -1,4 +1,5 @@
 #include "appimage.h"
+#include "imageupdates.h"
 #include "store.h"
 #include "i18n.h"
 #include <QCryptographicHash>
@@ -186,6 +187,7 @@ QString apply(const Request &request) {
         retireIcon(id,old.current);
         retireIcon(id,old.previous);
         QDir().rmdir(folder(id));
+        clearRejectedUpdate(id);
         return {};
     }
     if (installing || request.change == Change::Configure) {
@@ -256,6 +258,7 @@ QString apply(const Request &request) {
         if (installing) QDir().rmdir(folder(id));
         return failed;
     }
+    if (request.change == Change::Configure) clearRejectedUpdate(id);
     if (!installing && copying && !old.previous.digest.isEmpty() && matches(id,old.previous)) {
         QFile::remove(executable(id,old.previous));
         retireIcon(id,old.previous);

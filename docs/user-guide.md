@@ -27,6 +27,8 @@ Check the file and its source before continuing. An AppImage supplies its own na
 - Check one app from its page or check all enabled sources in **Updates**. The notification schedule follows **Update Preferences**. Select an AppImage individually in the update review, even when using **Update All…**. Confirm the download address and close the app before updating. The download can be canceled before replacement. Koi preserves the current launch mode and the previous copy for rollback. If the new version cannot use that mode, review **Launch options** or use **Replace from File**.
 - **Remove** deletes managed versions and the generated shortcut. It leaves personal data and system libraries in place. If Koi detects changed files, review the installation folder before proceeding. Removing Koi itself leaves the copies on disk and disables their menu launchers.
 
+GitHub version checks recognize numeric versions, prereleases and build metadata. For direct links and zsync, **Changed file** means the version still needs verification. If a download reports the same, older or incomparable version, Koi skips that candidate until the server metadata changes or you save the source again. Use **Replace from File** to review a specific build manually.
+
 ## Window controls and navigation
 
 On Cutefish, use the controls above search to close, minimize, or maximize the window. Drag an empty area in the header to move the window. Double-click it to maximize or restore. The controls follow the colored window controls preference in Cutefish Settings. Dialogs use the single close button provided by Cutefish for dialogs.

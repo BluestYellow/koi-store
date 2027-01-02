@@ -7,6 +7,7 @@
 #include "store.h"
 #include "appimage.h"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -184,7 +185,7 @@ int main(int argc, char **argv) {
             return {{},payload.size()};
         }
         QJsonObject asset{{"name","demo-x86_64.AppImage"},{"size",two.size()},{"digest","sha256:"+expected}};
-        return {QJsonDocument(QJsonObject{{"tag_name","v2"},{"assets",QJsonArray{asset}}}).toJson()};
+        return {QJsonDocument(QJsonObject{{"tag_name","v2.0.0"},{"assets",QJsonArray{asset}}}).toJson()};
     };
     checkUpdates(monitor,{},fetch);
     CHECK(monitor.pendingUpdates().size() == 1);
@@ -211,6 +212,38 @@ int main(int argc, char **argv) {
     checkUpdates(monitor,{},fetch);
     CHECK(installUpdate(monitor.apps.first(),{},{},fetch).ok);
     CHECK(lookup(target.id).current.digest == expected);
+    // A repackaged release should not keep prompting after version verification.
+    for (bool zsync : {false,true}) {
+        auto url = QString("https://example.org/demo.AppImage") + (zsync ? ".zsync" : "");
+        CHECK(apply({Change::Configure,lookup(target.id),{},false,url}).isEmpty());
+        QByteArray rebuilt = two + QByteArray(4096,0);
+        Fetch changedFile = [&](const Transfer &request) -> Response {
+            if (request.file) request.file->write(rebuilt);
+            if (request.file || request.head) return {{},rebuilt.size()};
+            auto sha = QCryptographicHash::hash(rebuilt,QCryptographicHash::Sha1).toHex();
+            return {"zsync: 0.6.2\nLength: "+QByteArray::number(rebuilt.size())+
+                    "\nSHA-1: "+sha+"\nURL: demo.AppImage\n\n"};
+        };
+        Store::Catalog before,after;
+        addInstalled(before);
+        checkUpdates(before,{},changedFile);
+        CHECK(before.pendingUpdates().size() == 1);
+        CHECK(!installUpdate(before.apps.first(),{},{},changedFile).ok);
+        CHECK(lookup(target.id).current.digest == expected);
+        addInstalled(after);
+        after.retainUpdates(before,false,{},{});
+        CHECK(after.pendingUpdates().isEmpty());
+        checkUpdates(after,{},changedFile);
+        CHECK(after.pendingUpdates().isEmpty());
+        const auto refused = rebuilt;
+        if (zsync) rebuilt[340] = 'x';
+        else rebuilt.append('x');
+        checkUpdates(after,{},changedFile);
+        CHECK(after.pendingUpdates().size() == 1);
+        rebuilt = refused;
+        CHECK(apply({Change::Configure,lookup(target.id),{},false,url}).isEmpty());
+        CHECK(!resolve(lookup(target.id),changedFile).offer.url.isEmpty());
+    }
     CHECK(apply({Change::Remove,lookup(target.id)}).isEmpty());
     CHECK(writeFile(file,one));
     CHECK(apply({Change::Install,target,review,true,source}).isEmpty());
