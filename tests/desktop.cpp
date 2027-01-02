@@ -1634,6 +1634,16 @@ void Window::verifyAppImage(const QString &suffix) {
         dialog->reject();
     });
     reviewImage({record->current,"/Downloads/Example.AppImage",{}},{});
+    auto replacement = record->current;
+    replacement.withoutFuse = false;
+    QTimer::singleShot(0,this,[this] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(false); return; }
+        const auto mode = dialog->findChild<QCheckBox *>("withoutFuse");
+        UI_CHECK(mode && mode->isEnabled() && mode->isChecked());
+        dialog->reject();
+    });
+    reviewImage({replacement,"/Downloads/New.AppImage",{}},{true,true,true},record);
     activateWindow();
     QApplication::processEvents();
     UI_CHECK(!loading && !writing);
@@ -1743,6 +1753,15 @@ void Window::verifyAppImage(const QString &suffix) {
         dialog->reject();
     });
     UI_CHECK(reviewUpdates({app}).isEmpty());
+    record->currentMissing = true;
+    record->previousMissing = !record->previous.digest.isEmpty();
+    showApp(app,{},false);
+    QApplication::processEvents();
+    actions.clear();
+    for (auto button : scrollArea->findChildren<QPushButton *>())
+        if (button->isVisible()) actions.insert(button->text(),button);
+    UI_CHECK(actions.contains("Open") && !actions.value("Open")->isEnabled());
+    UI_CHECK(!actions.contains("Roll Back") && actions.contains("Replace from File"));
     activateWindow();
     QApplication::processEvents();
 }

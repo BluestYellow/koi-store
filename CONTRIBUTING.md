@@ -8,7 +8,7 @@ Koi Store is maintained independently. For a change to Cutefish itself, consult 
 
 ## Branches and history
 
-The Linux workflow tests the Qt fallback on pushes and pull requests. Its native job runs on pushes to main and manual dispatches from main using a dedicated, disposable Linux runner labeled cutefish. Keep pull requests off this runner. Provide Python 3, lintian, squashfs-tools, bubblewrap with user namespaces, cutefish-compositor with headless output support, the native dependencies listed in README.md and all eleven CTest suites. Use -DKOI_REQUIRE_NATIVE=ON for an equivalent local check. Configuration fails if Wayland support or native controls are missing.
+The Linux workflow tests the Qt fallback on pushes and pull requests. Its native job runs on pushes to main and manual dispatches from main using a dedicated, disposable Linux runner labeled cutefish. Keep pull requests off this runner. Provide Python 3, lintian, squashfs-tools, bubblewrap with user namespaces, cutefish-compositor with headless output support, the native dependencies listed in README.md and all thirteen CTest suites. Use -DKOI_REQUIRE_NATIVE=ON for an equivalent local check. Configuration fails if Wayland support or native controls are missing.
 
 See the [history guide](docs/history.md) for the initial import, review boundaries and branch checks.
 
@@ -16,7 +16,7 @@ Keep `main` buildable. Start short branches from an updated main, such as `feat/
 
 Keep a behavior and its regression test together. Fold private follow-up fixes into the same change when they correct work still under review. Keep independently reversible changes separate. Aim for titles of 72 characters or fewer. Explain motivation and tradeoffs in the body when useful. Omit step numbers and routine version suffixes.
 
-Run `python3 tests/history.py --base "$(git merge-base origin/main HEAD)"` in a full clone before integration. Review `git diff --check` and `git diff --staged`. Run the tests in README.md. Before release, run the [native and fallback checks](docs/verification.md) and confirm that all eleven suites are present. Include screenshots for UI changes and document package manager behavior, authorization, offline behavior, and rollback for transactions. Open a pull request using the template. Require green CI and a reviewer on the hosting service when one is connected. Rebase only private work. Revert shared changes with `git revert`.
+Run `python3 tests/history.py --base "$(git merge-base origin/main HEAD)"` in a full clone before integration. Review `git diff --check` and `git diff --staged`. Run the tests in README.md. Before release, run the [native and fallback checks](docs/verification.md) and confirm that all thirteen suites are present. Include screenshots for UI changes and document package manager behavior, authorization, offline behavior, and rollback for transactions. Open a pull request using the template. Require green CI and a reviewer on the hosting service when one is connected. Rebase only private work. Revert shared changes with `git revert`.
 
 Use `git log --oneline --graph --decorate --all` to inspect history and `git bisect` with a reproducible failing test for regressions. Use `git stash push -u -m "work in progress"` for a temporary local snapshot. Inspect it before applying.
 

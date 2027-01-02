@@ -173,7 +173,7 @@ void Window::detail(QVBoxLayout *body, const App &app) {
     if (appImage || !app.desktop.isEmpty() || (app.source == Source::Flatpak && !app.isRuntime)) {
         auto open = button(Koi::tr("Open"),app.next.isEmpty() ? "action" : "secondary");
         open->setMinimumWidth(60);
-        if (appImage) whenIdle(open);
+        if (appImage) whenIdle(open,!app.image->currentMissing);
         connect(open,&QPushButton::clicked,this,[this,app] { launch(app); });
         actions->addWidget(open);
     }

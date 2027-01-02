@@ -94,6 +94,7 @@ void Window::reviewImage(const Image::Review &review,Image::Host host,std::share
     body->addWidget(paragraph(Koi::tr("Only run software you trust. This app can access your personal files."),false));
     body->addWidget(paragraph(Koi::tr("Koi keeps the original. Copies use a separate location and may use a different profile.")));
     auto mode = launchChoice(panel(body),image,host,true);
+    if (target && target->current.withoutFuse && image.extract) mode->setChecked(true);
     QCheckBox *updates = nullptr;
     if (!target && !review.suggestion.isEmpty()) {
         auto source = panel(body);
@@ -327,6 +328,12 @@ void Window::imageDetail(QVBoxLayout *body,QHBoxLayout *actions,const App &app,c
             saveImage({Image::Change::Remove,*entry});
     });
     packageSummary(body,app,details,review);
+    if (entry->currentMissing)
+        body->addWidget(paragraph(!entry->previous.digest.isEmpty() && !entry->previousMissing
+            ? Koi::tr("The AppImage file is missing. Roll back to the previous version or replace it from a file.")
+            : Koi::tr("The AppImage file is missing. Replace it from a file or remove the installation."),false));
+    else if (entry->previousMissing)
+        body->addWidget(paragraph(Koi::tr("The previous AppImage file is missing. Rollback is unavailable."),false));
     auto options = panel(body);
     options->addWidget(label(Koi::tr("Launch options"),15,QFont::DemiBold));
     auto mode = launchChoice(options,image,entry->host,false);
@@ -367,7 +374,7 @@ void Window::imageDetail(QVBoxLayout *body,QHBoxLayout *actions,const App &app,c
             ? Koi::tr("Add an update source to include this AppImage in Updates.")
             : Koi::tr("This AppImage suggests an update source. Review it to enable checks.")));
     }
-    if (!entry->previous.digest.isEmpty()) {
+    if (!entry->previous.digest.isEmpty() && !entry->previousMissing) {
         auto prior = row(panel(body));
         auto info = new QVBoxLayout;
         info->addWidget(label(Koi::tr("Previous version"),15,QFont::DemiBold));
