@@ -654,6 +654,20 @@ void Window::verifyUpdates(int searchTop) {
     UI_CHECK(qAbs(check->geometry().center().y() - header->rect().center().y()) <= 1);
     UI_CHECK(width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18);
     UI_CHECK(qAbs(check->geometry().center().y() - history->geometry().center().y()) <= 1);
+
+    auto snapshot = std::exchange(catalog,Catalog{});
+    const bool wasChecked = std::exchange(checked,false);
+    render();
+    UI_CHECK(capture(darkPreview ? "update-sources-dark" : "update-sources"));
+    const auto labels = container->findChildren<QLabel *>();
+    UI_CHECK(std::any_of(labels.cbegin(),labels.cend(),[](auto label) {
+        const auto text = label->text();
+        return label->isVisible() && text.contains("Flatpak") && text.contains("APT") &&
+               text.contains("Homebrew") && text.contains("AppImage");
+    }));
+    catalog = std::move(snapshot);
+    checked = wasChecked;
+    render();
 }
 
 void Window::previewCapture(const QString &name) {

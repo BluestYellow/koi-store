@@ -338,7 +338,7 @@ void Window::showResults(QList<int> indices) {
         } else if (section == Filter::Updates) {
             heading = checked ? Koi::tr("No updates available") : Koi::tr("Check for updates");
             info = checked ? Koi::tr("Your package managers reported no available updates.") :
-                             Koi::tr("Refresh Flatpak, APT, and available Homebrew sources to check installed software.");
+                             Koi::tr("Check Flatpak, APT, enabled AppImage sources, and Homebrew (if available).");
         }
         auto title = label(heading,17,QFont::DemiBold);
         title->setObjectName("emptyTitle");
