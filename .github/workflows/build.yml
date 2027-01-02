@@ -6,6 +6,19 @@ on:
 permissions:
   contents: read
 jobs:
+  history:
+    name: Commit history and release metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Inspect the contributor's commits without the temporary PR merge.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tests/test_history.py
+      - run: python3 tests/history.py HEAD
+
   build:
     name: Qt fallback on Debian 13
     runs-on: ubuntu-latest
