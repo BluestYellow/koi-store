@@ -136,7 +136,7 @@ Run the following commands after a release build for additional local checks.
 
 ```sh
 ./build/release/store-tests --inventory
-./build/release/store-tests --simulate ./build/packages/koi-store_0.26.2-1_amd64.deb
+./build/release/store-tests --simulate ./build/packages/koi-store_0.27.0-1_amd64.deb
 mkdir -p build/screens
 QT_QPA_PLATFORM=offscreen STORE_TEST_OUTPUT="$PWD/build/screens" ./build/release/koi-store-ui-tests --smoke-test
 ```

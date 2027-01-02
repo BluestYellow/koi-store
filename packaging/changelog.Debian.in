@@ -1,10 +1,20 @@
 koi-store (@PROJECT_VERSION@-@CPACK_DEBIAN_PACKAGE_RELEASE@) trixie; urgency=medium
 
+  * Install, update and roll back local AppImages.
+  * Show update results by source and integrate Activity into the main window.
+  * Verify system Flatpak revisions and retain update errors.
+  * Find the private Qt GUI target on Qt 6.10.
+  * Offer an experimental Qt build without Cutefish dependencies.
+
+ -- @CPACK_PACKAGE_CONTACT@  @package_date@
+
+koi-store (0.26.2-1) trixie; urgency=medium
+
   * Review permissions and dependencies before applying updates.
   * Improve search, navigation and diagnostic messages.
   * Normalize package directory modes and omit redundant essential dependencies.
 
- -- @CPACK_PACKAGE_CONTACT@  @package_date@
+ -- BlueX <142693985+BluestYellow@users.noreply.github.com>  Mon, 28 Dec 2026 19:24:36 +0000
 
 koi-store (0.25.0-1) trixie; urgency=medium
 

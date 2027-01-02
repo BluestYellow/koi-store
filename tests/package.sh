@@ -16,6 +16,16 @@ test "$(dpkg-deb -f "$deb" Package)" = koi-store
 test "$(dpkg-deb -f "$deb" Version)" = "$version-1"
 test "$(dpkg-deb -f "$deb" Homepage)" = https://github.com/BluestYellow/koi-store
 deps=$(dpkg-deb -f "$deb" Depends)
+recommends=$(dpkg-deb -f "$deb" Recommends)
+if test "$native" = 1; then
+    echo "$recommends" | grep -Fwq cutefish-qt-plugins
+    echo "$recommends" | grep -Fwq cutefish-icon-theme
+elif echo "$recommends" | grep -qi cutefish; then
+    echo "Generic builds must not recommend Cutefish packages" >&2
+    exit 1
+else
+    dpkg-deb -f "$deb" Description | grep -Fq "experimental Qt build"
+fi
 if echo "$deps" | grep -Eq '(^|, *)(coreutils|dpkg)(,|$)'; then
     echo "Redundant essential dependency" >&2
     exit 1

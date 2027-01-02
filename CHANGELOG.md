@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.27.0](https://github.com/BluestYellow/koi-store/releases/tag/v0.27.0) - 2027-01-02
+
 ### Added
 
 - Review and install local x86-64 Type 2 AppImages without mounting them. Open them from the menu or manage them in Installed. The app page groups Open, Replace from File, and Remove under the app name and shows file details, launch options, and rollback when available.
@@ -27,6 +29,11 @@
 - Recover missing AppImage copies, preserve the launch preference during manual replacement and recognize shortcuts from preview builds.
 - Keep the keyboard focus outline on the current control when tabbing through an AppImage review. Cancel remains the default without a permanent outline.
 - Show each FUSE warning on its own line so the review stays readable when a scrollbar appears.
+- Locate the private Qt GUI target for Cutefish Wayland builds on Qt 6.10 and later. Thanks to [Christian Manivong](https://github.com/BluestYellow/koi-store/pull/4) for the fix.
+
+### Packaging
+
+- Provide an experimental Qt build for Debian 13 amd64 without Cutefish dependencies or recommendations. GNOME 48 compatibility is unverified.
 
 ## [0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2) - 2026-12-28
 

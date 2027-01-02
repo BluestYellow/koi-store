@@ -18,6 +18,25 @@ done
 python3 tests/history.py HEAD
 ```
 
+## Stage the two Debian packages
+
+After both suites pass, keep the native filename and label the Qt archive as experimental. Both archives have the same Debian package name and version. Distribute them as separate downloads, never as competing entries in one APT index.
+
+```sh
+set -eu
+for variant in native qt
+do
+    (cd "build/$variant" && cpack -G DEB)
+done
+dest=build/packages/0.27.0
+mkdir -p "$dest"
+cp build/native/koi-store_0.27.0-1_amd64.deb "$dest/"
+cp build/qt/koi-store_0.27.0-1_amd64.deb "$dest/koi-store-generic-experimental_0.27.0-1_amd64.deb"
+cd "$dest"
+sha256sum koi-store_0.27.0-1_amd64.deb koi-store-generic-experimental_0.27.0-1_amd64.deb > SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
 ## What the checks cover
 
 - Test Activity from the sidebar and Ctrl+J, including Back and Forward, queued cancellation, live completion, filters, and review before retrying. Check dialog titles and action spacing in both themes. Use a short screen and a larger font to verify that Update Preferences keeps the buttons visible while the description scrolls.
