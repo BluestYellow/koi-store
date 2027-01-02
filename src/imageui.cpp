@@ -118,10 +118,10 @@ void Window::reviewImage(const Image::Review &review,Image::Host host,std::share
     body->addStretch();
     auto actions = row(layout);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
-    cancel->setDefault(true);
-    cancel->setFocus();
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     actions->addWidget(cancel);
+    cancel->setDefault(true);
+    area->setFocus(Qt::OtherFocusReason);
     actions->addStretch();
     if (!target) {
         auto run = button(Koi::tr("Run Once"),"secondary");
