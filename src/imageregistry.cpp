@@ -303,13 +303,13 @@ QString apply(const Request &request) {
     return {};
 }
 
-void addInstalled(Catalog &catalog) {
+void addInstalled(Catalog &catalog, bool includeDisabled) {
     auto entries = installed();
     if (entries.isEmpty()) return;
     const auto host = catalog.monitorOnly ? Host{} : probe();
     QSet<QString> owned;
     for (auto &entry : entries) {
-        if (catalog.monitorOnly && (!entry.source || entry.source->isEmpty())) continue;
+        if (catalog.monitorOnly && !includeDisabled && (!entry.source || entry.source->isEmpty())) continue;
         App app;
         app.source = Source::AppImage;
         app.id = entry.id;
