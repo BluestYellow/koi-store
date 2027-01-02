@@ -3,6 +3,7 @@
 #include "surface.h"
 #include "design.h"
 #include <QButtonGroup>
+#include <QFile>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QPainter>
@@ -16,6 +17,7 @@
 #include <ui/dialog_window.h>
 #include <ui/embedded_window.h>
 #include <ui/header_button.h>
+#include <ui/icon.h>
 #include <ui/label.h>
 #include <ui/color_provider.h>
 #include <QScreen>
@@ -158,22 +160,32 @@ QWidget *arrows(const QString &previous, const QString &next, bool canBack, bool
 
 QPushButton *headerButton(HeaderAction action) {
     const bool close = action == HeaderAction::Close;
+    const bool preferences = action == HeaderAction::Preferences;
     auto b = new QPushButton;
     b->setAutoDefault(false);
-    b->setAccessibleName(close ? Koi::tr("Close") : Koi::tr("Refresh catalog"));
-    b->setToolTip(close ? Koi::tr("Close") : Koi::tr("Refresh catalog (F5)"));
+    b->setAccessibleName(close ? Koi::tr("Close") : preferences ? Koi::tr("Update Preferences") : Koi::tr("Refresh catalog"));
+    b->setToolTip(action == HeaderAction::Refresh ? Koi::tr("Refresh catalog (F5)") : b->accessibleName());
 #ifdef STORE_CUTEFISH_CONTROLS
     // Use Cutefish's dedicated dialog artwork, even with colored window controls.
     auto control = std::make_unique<ui::HeaderButton>(close ? "dialog-close" : "",
                                                        close ? ui::window_controls::kButton : 32);
-    if (!close) control->setGlyph("refresh");
-    else control->setWindowControl(true);
+    if (close) control->setWindowControl(true);
+    else if (preferences) {
+        static const auto glyph = [] {
+            QFile svg(":/preferences.svg");
+            if (svg.open(QIODevice::ReadOnly))
+                ui::Icon::registerGlyph("koi-preferences",svg.readAll().toStdString());
+            return "koi-preferences";
+        }();
+        control->setGlyph(glyph);
+    } else control->setGlyph("refresh");
     auto target = control.get();
     auto surface = new Surface(b,std::move(control),close ? ui::window_controls::kShadowMargin : 0);
     b->setFixedWidth(b->minimumWidth());
     surface->bind(b,target);
 #else
-    b->setIcon(b->style()->standardIcon(close ? QStyle::SP_DialogCloseButton : QStyle::SP_BrowserReload));
+    if (preferences) b->setIcon(QIcon::fromTheme("configure",QIcon(":/preferences.svg")));
+    else b->setIcon(b->style()->standardIcon(close ? QStyle::SP_DialogCloseButton : QStyle::SP_BrowserReload));
 #endif
     return b;
 }

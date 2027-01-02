@@ -154,6 +154,9 @@ void Window::whenIdle(QPushButton *button, bool available) {
 
 void Window::busy(QString message, bool changing, const App *app) {
     loading = !message.isEmpty();
+    if (!loading && checkOnEntry) QTimer::singleShot(0,this,[this] {
+        if (checkOnEntry && !loading && catalogLoaded && isVisible()) render();
+    });
     if (!loading && !autoMode && !smoke && !isVisible()) {
         QTimer::singleShot(0,this,[this] {
             if (!loading && !autoMode && !isVisible() && !QApplication::activeModalWidget()) QApplication::quit();

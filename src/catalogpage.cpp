@@ -74,8 +74,21 @@ void Window::searchAsYouType() {
     },&searches);
 }
 
+void Window::updateSidebarCount() {
+    for (auto &[filter,b] : navigation) {
+        if (filter == Filter::Updates) {
+            const auto count = catalog.search(Filter::Updates,{}).size();
+            const auto title = count ? Koi::tr("Updates (%1)").arg(QLocale().toString(count)) : titleFor(filter);
+            b->setText(title);
+            b->setAccessibleName(title);
+        }
+    }
+}
+
 void Window::render(std::optional<QList<int>> matches) {
     debounce.stop();
+    if (selected || section != Filter::Updates) checkOnEntry = false;
+    if (checkOnEntry && catalogLoaded && !loading) startPageCheck(false);
     container->setEnabled(true);
     if (section == Filter::Flatpak && catalog.flatpaks) section = Filter::Discover;
     const auto scope = section == Filter::AllApps ? Koi::tr("Search this collection") :
@@ -107,19 +120,15 @@ void Window::render(std::optional<QList<int>> matches) {
     list = nullptr;
     model = nullptr;
     clearPageLayout(layout);
+    updateSidebarCount();
     for (auto &[filter,b] : navigation) {
-        if (filter == Filter::Updates) {
-            const auto count = catalog.search(Filter::Updates,{}).size();
-            const auto title = count ? Koi::tr("Updates (%1)").arg(QLocale().toString(count)) : titleFor(filter);
-            b->setText(title);
-            b->setAccessibleName(title);
-        }
         b->setChecked(section == filter || (section == Filter::AllApps && filter == Filter::Discover) || (filter == Filter::Installed && installedSection(section)));
     }
     auto header = Chrome::titleRegion(integrated);
     header->setObjectName("pageHeader");
     auto bar = new QHBoxLayout(header);
     const bool updates = !selected && section == Filter::Updates;
+    if (!checkingSources.isEmpty()) footer->setVisible(!updates);
     bar->setContentsMargins(0,0,updates ? 6 : 0,0);
     header->setFixedHeight(40);
     layout->addWidget(header);
@@ -133,30 +142,20 @@ void Window::render(std::optional<QList<int>> matches) {
     bar->addWidget(title);
     bar->addStretch();
     if (updates) {
-        const auto pending = catalog.pendingUpdates();
-        if (!pending.isEmpty()) {
-            auto review = button(Koi::tr("Update All…"),"secondary");
-            whenIdle(review);
-            review->setAccessibleName(Koi::tr("Review and select updates"));
-            connect(review,&QPushButton::clicked,this,[this,pending] {
-                if (loading || smoke) return;
-                busy(Koi::tr("Comparing update permissions…"));
-                async([pending,brew=catalog.brew] {
-                    return prepareUpdates(pending,brew);
-                },[this](QList<App> items) {
-                    busy({});
-                    QList<Job> jobs;
-                    for (const auto &app : reviewUpdates(items)) jobs.emplaceBack(app,Action::Update);
-                    if (!jobs.isEmpty()) enqueue(jobs);
-                });
-            });
-            bar->addWidget(review);
-        }
-        auto check = button(Koi::tr("Check for Updates"),"action");
-        whenIdle(check);
+        auto actions = new QHBoxLayout;
+        actions->setSpacing(4);
+        bar->addLayout(actions);
+        auto check = Controls::headerButton(Controls::HeaderAction::Refresh);
+        check->setObjectName("checkUpdates");
+        whenIdle(check,catalogLoaded);
         check->setAccessibleName(Koi::tr("Check for Updates"));
+        check->setToolTip(Koi::tr("Check for Updates and refresh APT (F5)"));
         connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
-        bar->addWidget(check);
+        actions->addWidget(check);
+        auto preferences = Controls::headerButton(Controls::HeaderAction::Preferences);
+        preferences->setObjectName("updatePreferences");
+        connect(preferences,&QPushButton::clicked,this,&Window::updateOptions);
+        actions->addWidget(preferences);
     } else if (!selected) {
         if (section == Filter::Brew && !catalog.brew.isEmpty()) {
             auto update = button(Koi::tr("Update Homebrew…"),"secondary");
@@ -201,13 +200,9 @@ void Window::render(std::optional<QList<int>> matches) {
         return;
     }
     if (updates) {
-        auto options = row(layout);
-        options->addWidget(paragraph(lastCheck.isValid() ? Koi::tr("Last checked  ·  ") + lastCheck.toString("MMM d, yyyy h:mm AP")
-                                                      : Koi::tr("No complete check yet")),1);
-        auto settings = button(autoMode ? Koi::tr("Automatic Updates…") : Koi::tr("Update Preferences…"),"text");
-        connect(settings,&QPushButton::clicked,this,&Window::updateOptions);
-        options->addWidget(settings);
         if (restartNeeded) layout->addWidget(paragraph(Koi::tr("Restart your computer to finish applying updates."),false));
+        updateSummary();
+        if (catalog.search(Filter::Updates,{}).isEmpty()) return;
     }
     if (installedSection(section)) {
         constexpr std::array filters{Filter::Installed,Filter::System,Filter::Packages};
@@ -274,6 +269,99 @@ void Window::render(std::optional<QList<int>> matches) {
     } else showResults(filter());
 }
 
+void Window::updateSummary() {
+    const auto pending = catalog.pendingUpdates();
+    const bool empty = pending.isEmpty();
+    const bool checking = !checkingSources.isEmpty();
+    const auto names = [](const auto &sources) {
+        QStringList providers;
+        if (sources.contains(Source::Apt)) providers << "APT";
+        if (sources.contains(Source::Flatpak)) providers << "Flatpak";
+        if (sources.contains(Source::Brew)) providers << "Homebrew";
+        if (sources.contains(Source::AppImage)) providers << "AppImage";
+        return providers.join(", ");
+    };
+    QString title, state;
+    if (checking) {
+        title = Koi::tr("Checking for updates…");
+        const auto providers = names(checkingSources);
+        state = empty ? providers : Koi::tr("Checking %1…").arg(providers);
+    } else {
+        if (!catalogLoaded) title = Koi::tr("Finding installed software…");
+        else if (checked) title = Koi::tr("No updates available");
+        else if (pageAttempted) title = Koi::tr("Update check incomplete");
+        else title = Koi::tr("Ready to check for updates");
+        if (pageAttempted && !checked) {
+            const auto sources = names(catalog.incomplete);
+            if (!empty) state = Koi::tr("Update check incomplete");
+            if (!sources.isEmpty()) {
+                if (!state.isEmpty()) state += "  ·  ";
+                state += Koi::tr("Unavailable sources: %1").arg(sources);
+            }
+        }
+        if (lastCheck.isValid()) {
+            if (!state.isEmpty()) state += "\n";
+            state += Koi::tr("Last checked  ·  ") + lastCheck.toString("MMM d, yyyy h:mm AP");
+            if (localApt && checked) state += Koi::tr("  ·  Local APT index");
+        }
+    }
+    QHBoxLayout *summary = nullptr;
+    QVBoxLayout *lines = nullptr;
+    if (empty) {
+        layout->addStretch();
+        lines = layout;
+    } else {
+        summary = row(layout);
+        summary->setContentsMargins(0,8,6,8);
+        lines = new QVBoxLayout;
+        lines->setSpacing(4);
+        summary->addLayout(lines,1);
+        title = pending.size() == 1 ? Koi::tr("1 update available") :
+                Koi::tr("%1 updates available").arg(QLocale().toString(pending.size()));
+    }
+    auto heading = label(title,17,QFont::DemiBold);
+    heading->setWordWrap(true);
+    if (empty) heading->setObjectName("emptyTitle");
+    lines->addWidget(heading,0,empty ? Qt::AlignCenter : Qt::AlignLeft);
+    if (!state.isEmpty()) {
+        auto caption = paragraph(state);
+        if (empty) caption->setAlignment(Qt::AlignCenter);
+        lines->addWidget(caption);
+    }
+    if (checking) {
+        auto bar = Controls::progress();
+        bar->setObjectName("updateProgress");
+        bar->setAccessibleName(state);
+        bar->setFixedWidth(220);
+        const int completed = sourceCount - checkingSources.size();
+        if (!completed) bar->setRange(0,0);
+        else bar->setValue(100 * completed / sourceCount);
+        lines->addSpacing(4);
+        lines->addWidget(bar,0,empty ? Qt::AlignCenter : Qt::AlignLeft);
+    }
+    if (empty) {
+        layout->addStretch();
+        return;
+    }
+    auto review = button(Koi::tr("Update All…"),"action");
+    whenIdle(review,catalogLoaded && std::any_of(pending.cbegin(),pending.cend(),
+        [this](const App &app) { return catalog.canUpdate(app); }));
+    review->setAccessibleName(Koi::tr("Review and select updates"));
+    connect(review,&QPushButton::clicked,this,[this,pending] {
+        if (loading || smoke) return;
+        busy(Koi::tr("Comparing update permissions…"));
+        async([pending,brew=catalog.brew] {
+            return prepareUpdates(pending,brew);
+        },[this](QList<App> items) {
+            busy({});
+            QList<Job> jobs;
+            for (const auto &app : reviewUpdates(items)) jobs.emplaceBack(app,Action::Update);
+            if (!jobs.isEmpty()) enqueue(jobs);
+        });
+    });
+    summary->addWidget(review);
+}
+
 void Window::showResults(QList<int> indices) {
     const bool activate = focusResults;
     if (catalogLoaded || !indices.isEmpty()) focusResults = false;
@@ -332,13 +420,6 @@ void Window::showResults(QList<int> indices) {
         } else if (query.trimmed().isEmpty() && installedSection(section)) {
             heading = Koi::tr("No installed items in this view");
             info = Koi::tr("Choose another installed category or browse Discover.");
-        } else if (section == Filter::Updates && !catalog.incomplete.isEmpty()) {
-            heading = Koi::tr("Update check incomplete");
-            info = Koi::tr("Check the unavailable sources again to confirm pending updates.");
-        } else if (section == Filter::Updates) {
-            heading = checked ? Koi::tr("No updates available") : Koi::tr("Check for updates");
-            info = checked ? Koi::tr("Your package managers reported no available updates.") :
-                             Koi::tr("Check Flatpak, APT, enabled AppImage sources, and Homebrew (if available).");
         }
         auto title = label(heading,17,QFont::DemiBold);
         title->setObjectName("emptyTitle");
@@ -350,9 +431,11 @@ void Window::showResults(QList<int> indices) {
         layout->addWidget(empty,1);
         return;
     }
-    const auto count = QLocale().toString(indices.size());
-    const auto sortHint = installedSection(section) && (section != Filter::Installed || query.trimmed().isEmpty()) ? Koi::tr("  ·  Name A–Z") : QString();
-    layout->addWidget(label(count + (indices.size()==1 ? Koi::tr(" result") : Koi::tr(" results")) + sortHint,12,QFont::Normal,true));
+    if (section != Filter::Updates) {
+        const auto count = QLocale().toString(indices.size());
+        const auto sortHint = installedSection(section) && (section != Filter::Installed || query.trimmed().isEmpty()) ? Koi::tr("  ·  Name A–Z") : QString();
+        layout->addWidget(label(count + (indices.size()==1 ? Koi::tr(" result") : Koi::tr(" results")) + sortHint,12,QFont::Normal,true));
+    }
     if (!resultView) {
         resultView = new QListView(container);
         resultView->setModel(new Design::Model(resultView));

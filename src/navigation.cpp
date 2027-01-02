@@ -179,6 +179,7 @@ void Window::navigate(Filter next, const QString &topic) {
     clearSelection();
     scrollPosition = 0;
     section = next;
+    checkOnEntry = section == Filter::Updates && checkingSources.isEmpty();
     query.clear();
     search->clear();
     render();
@@ -192,6 +193,7 @@ void Window::travel(QList<Page> &from, QList<Page> &to) {
     const auto page = from.takeLast();
     resultKey = page.resultKey;
     section = page.section;
+    checkOnEntry = section == Filter::Updates && page.key.isEmpty() && checkingSources.isEmpty();
     focusResults = false;
     collection = page.collection;
     order = page.order;

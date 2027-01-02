@@ -93,6 +93,14 @@ private:
     void loadImage();
     void clearSelection();
     void reload(bool refresh = false, bool updates = false, QString completion = {}, bool automatic = false);
+    void updateSidebarCount();
+    void updateSummary();
+    void startPageCheck(bool force);
+    void receivePageCheck(Store::Source source, const Store::Catalog &result);
+    void recordCheck(bool countForMonitor);
+    bool checkOnEntry = false, pageAttempted = false, localApt = false;
+    QList<Store::Source> checkingSources;
+    int sourceCount = 0;
     void configureMonitor();
     void discardBrowseCatalog();
     void scheduledCheck();
@@ -101,7 +109,7 @@ private:
     int autoMode = 0;
     bool polling = false, nativeUpdates = false;
     QTimer schedule;
-    QDateTime nextAttempt;
+    QDateTime nextAttempt, monitorCheck;
     void buildFooter(QVBoxLayout *main);
     void syncFooter();
     void updateProgress(const Store::Progress &event);
@@ -148,6 +156,8 @@ private:
     int skippedCleanups = 0, successes = 0, errors = 0, cancellations = 0;
 #ifdef STORE_UI_TESTS
     std::function<Store::Result(const Store::Job &)> simulateJob;
+    std::function<Store::Catalog(Store::Source,bool)> simulateCheck;
+    void verifyPageChecks();
 #endif
     bool historySaved = true;
     QStringList outcomes;

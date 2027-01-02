@@ -9,6 +9,11 @@
 - Check approved AppImage sources in Updates and receive scheduled notifications. Review GitHub releases, zsync feeds, and direct HTTPS downloads before updating individual apps.
 - Open the installation folder from an AppImage’s Location link and highlight the current file in supported file managers.
 
+### Changed
+
+- Opening Updates checks installed software and shows results as each source responds. The page reuses successful results for 15 minutes. Use the refresh button or F5 to check again and refresh the APT index.
+- Find refresh and preferences together in the Updates header. Update All opens a review next to the update count.
+
 ### Fixed
 
 - Prevent AppImage downgrades, skip rejected rebuilds and check linked AppRun targets before replacing an installation.

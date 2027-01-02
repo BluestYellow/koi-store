@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QComboBox>
 #include <QSettings>
+#include <QSemaphore>
 #include <QDBusConnection>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -642,9 +643,15 @@ void Window::verifySources(const QString &name) {
 
 void Window::verifyUpdates(int searchTop) {
     auto header = layout->itemAt(0)->widget();
-    auto check = header->findChild<QPushButton *>("action");
+    auto check = header->findChild<QPushButton *>("checkUpdates");
     auto history = header->findChild<QWidget *>("history");
     if (!check || !history) { UI_CHECK(false); return; }
+    auto settings = header->findChild<QPushButton *>("updatePreferences");
+    UI_CHECK(check->text().isEmpty() && check->accessibleName() == "Check for Updates");
+    UI_CHECK(settings && settings->accessibleName() == "Update Preferences" &&
+             settings->mapTo(this,QPoint()).x() >= check->mapTo(this,QPoint(check->width(),0)).x() &&
+             settings->mapTo(this,settings->rect().center()).y() == check->mapTo(this,check->rect().center()).y() &&
+             settings->mapTo(this,QPoint(settings->width(),0)).x() <= width() - 12);
     if (integrated) {
         auto close = centralWidget()->findChild<QAbstractButton *>("captionClose");
         UI_CHECK(close && qAbs(close->mapTo(this,close->rect().center()).y() -
@@ -658,14 +665,59 @@ void Window::verifyUpdates(int searchTop) {
 
     auto snapshot = std::exchange(catalog,Catalog{});
     const bool wasChecked = std::exchange(checked,false);
+    const auto previousCheck = lastCheck;
+    const auto previousAttempt = pageAttempted;
+    pageAttempted = false;
+    catalog.incomplete = {Source::Flatpak};
     render();
     UI_CHECK(capture(darkPreview ? "update-sources-dark" : "update-sources"));
-    const auto labels = container->findChildren<QLabel *>();
-    UI_CHECK(std::any_of(labels.cbegin(),labels.cend(),[](auto label) {
-        const auto text = label->text();
-        return label->isVisible() && text.contains("Flatpak") && text.contains("APT") &&
-               text.contains("Homebrew") && text.contains("AppImage");
-    }));
+    auto title = [&] {
+        for (auto l : container->findChildren<QLabel *>("emptyTitle"))
+            if (l->isVisible()) return l->text();
+        return QString();
+    };
+    UI_CHECK(title() != "Update check incomplete");
+    checkingSources = {Source::Apt,Source::Flatpak};
+    sourceCount = checkingSources.size();
+    render();
+    UI_CHECK(capture(darkPreview ? "checking-empty-dark" : "checking-empty"));
+    UI_CHECK(title() == "Checking for updates…");
+    checkingSources.clear();
+    pageAttempted = true;
+    render();
+    UI_CHECK(capture(darkPreview ? "partial-dark" : "partial"));
+    UI_CHECK(title() == "Update check incomplete");
+    catalog.incomplete.clear();
+    lastCheck = QDateTime::currentDateTime();
+    localApt = checked = true;
+    render();
+    UI_CHECK(capture(darkPreview ? "current-dark" : "current"));
+    UI_CHECK(title() == "No updates available");
+    for (auto button : container->findChildren<QPushButton *>("action"))
+        UI_CHECK(!button->isVisible());
+    App pending;
+    pending.name = "Text Editor";
+    pending.id = "editor";
+    pending.version = "1.0";
+    pending.next = "1.1";
+    pending.icon = "accessories-text-editor";
+    pending.arch = "amd64";
+    pending.installed = true;
+    pending.updateBytes = 1300000;
+    catalog.apps = {pending};
+    catalog.confirmedUpdates = {Source::Apt};
+    catalog.prepareIndex();
+    render();
+    UI_CHECK(capture(darkPreview ? "pending-dark" : "pending"));
+    QPushButton *review = nullptr;
+    for (auto b : container->findChildren<QPushButton *>("action"))
+        if (b->isVisible()) review = b;
+    UI_CHECK(review && review->text() == "Update All…" && review->isEnabled() &&
+             review->mapTo(this,QPoint()).y() >= layout->itemAt(0)->widget()->mapTo(this,QPoint(0,40)).y() &&
+             review->mapTo(this,QPoint(0,review->height())).y() <= list->mapTo(this,QPoint()).y());
+    UI_CHECK(list && list->horizontalScrollBar()->maximum() == 0 && width() >= minimumWidth());
+    lastCheck = previousCheck;
+    pageAttempted = previousAttempt;
     catalog = std::move(snapshot);
     checked = wasChecked;
     render();
@@ -1240,6 +1292,121 @@ void Window::verifySearchFlow() {
     container->setFocus();
 }
 
+void Window::verifyPageChecks() {
+    const auto original = catalog;
+    const auto previousCheck = lastCheck;
+    const auto previousMonitor = monitorCheck;
+    const auto wasChecked = checked;
+    const auto wasAttempted = pageAttempted;
+    const auto wasLocal = localApt;
+    catalog = {};
+    checked = false;
+    lastCheck = QDateTime::currentDateTime();
+    App editor;
+    editor.id = editor.name = "Editor";
+    editor.installed = true;
+    editor.version = "1";
+    App unconfigured;
+    unconfigured.source = Source::AppImage;
+    unconfigured.installed = true;
+    auto image = std::make_shared<Image::Entry>();
+    image->suggestion = "https://example.org/app.AppImage";
+    unconfigured.image = image;
+    catalog.apps = {editor,unconfigured};
+    catalog.prepareIndex();
+    auto gate = std::make_shared<QSemaphore>();
+    std::atomic<int> calls = 0, forced = 0;
+    simulateCheck = [&,gate,editor](Source source,bool force) {
+        ++calls;
+        if (force) ++forced;
+        Catalog result;
+        result.confirmedUpdates.insert(source);
+        if (source == Source::Apt) {
+            result.apps = {editor};
+            result.apps[0].next = "2";
+        } else if (source == Source::Flatpak && !force) gate->tryAcquire(1,5000);
+        if (source == Source::Flatpak && force) result.warnings << "Offline";
+        return result;
+    };
+    auto waitFor = [](auto ready) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!ready() && timer.elapsed() < 2500)
+            QApplication::processEvents(QEventLoop::WaitForMoreEvents,10);
+        return ready();
+    };
+    catalogLoaded = false;
+    navigate(Filter::Updates);
+    UI_CHECK(!loading && calls == 0);
+    catalogLoaded = true;
+    render();
+    UI_CHECK(loading);
+    if (loading) {
+        UI_CHECK(waitFor([&] { return list && model && model->rowCount() == 1; }));
+        UI_CHECK(loading && !checked && catalog.pendingUpdates().size() == 1);
+        UI_CHECK(capture("checking-updates"));
+        auto bar = container->findChild<QProgressBar *>("updateProgress");
+        UI_CHECK(bar && bar->isVisible() && bar->value() == 50 && bar->accessibleName().contains("Flatpak"));
+        UI_CHECK(footer->isHidden());
+        navigate(Filter::Installed);
+        back();
+        UI_CHECK(section == Filter::Updates && loading);
+        forward();
+        QPointer<QWidget> installedHeader = layout->itemAt(0)->widget();
+        gate->release();
+        UI_CHECK(waitFor([&] { return !loading; }));
+        UI_CHECK(section == Filter::Installed && checked && calls == 2 && forced == 0);
+        UI_CHECK(installedHeader && installedHeader == layout->itemAt(0)->widget());
+        UI_CHECK(monitorCheck == previousMonitor);
+        const auto lastSuccess = lastCheck;
+        navigate(Filter::Updates);
+        render();
+        UI_CHECK(!loading && calls == 2);
+        auto refresh = layout->itemAt(0)->widget()->findChild<QPushButton *>("checkUpdates");
+        UI_CHECK(refresh && refresh->isEnabled());
+        if (refresh) refresh->click();
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(!checked && lastCheck == lastSuccess && catalog.incomplete.contains(Source::Flatpak));
+        UI_CHECK(calls == 4 && forced == 2 && catalog.canUpdate(catalog.apps.first()));
+        dismiss->click();
+        UI_CHECK(capture("partial-pending"));
+        const auto labels = container->findChildren<QLabel *>();
+        UI_CHECK(std::any_of(labels.cbegin(),labels.cend(),[](auto label) {
+            return label->isVisible() && label->text().contains("Flatpak") &&
+                   label->text().contains("incomplete",Qt::CaseInsensitive);
+        }));
+        UI_CHECK(!queue.current && autoMode == 0);
+        for (auto shortcut : findChildren<QShortcut *>())
+            if (shortcut->key() == QKeySequence(QKeySequence::Refresh)) {
+                shortcut->activated();
+                break;
+            }
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(calls == 6 && forced == 4);
+        gate->release();
+        navigate(Filter::Installed);
+        back();
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(checked && calls == 8 && forced == 4);
+        lastCheck = lastCheck.addSecs(-900);
+        gate->release();
+        navigate(Filter::Updates);
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(checked && calls == 10 && forced == 4 && monitorCheck == previousMonitor);
+    }
+    gate->release();
+    UI_CHECK(pool.waitForDone(6000) && catalogs.waitForDone(6000));
+    QApplication::processEvents();
+    simulateCheck = {};
+    catalog = original;
+    checked = wasChecked;
+    pageAttempted = wasAttempted;
+    localApt = wasLocal;
+    lastCheck = previousCheck;
+    notice({});
+    navigate(Filter::Discover);
+}
+
 void Window::verifyUpdatePreferences(int searchTop) {
     {
         const auto snapshot = catalog;
@@ -1573,6 +1740,7 @@ void Window::verifyUi() {
     UI_CHECK(capture("sidebar"));
     verifySidebar();
     const auto searchTop = search->mapTo(this,QPoint()).y();
+    verifyPageChecks();
     verifyUpdatePreferences(searchTop);
     verifyBatch("batch");
     navigate(Filter::Discover);
