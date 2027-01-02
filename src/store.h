@@ -17,7 +17,7 @@ enum class Source { Flatpak, Apt, Brew, Desktop, File, AppImage };
 enum class FlatpakState { Missing, Unavailable, NoSources, Disabled, Configured };
 enum class Toolkit { Qt6, Qt5, Gtk4, Gtk3, Other };
 enum class Action { Install, Update, Remove };
-enum class Filter { Discover, AllApps, Installed, Updates, Flatpak, Debian, Brew, System, Packages };
+enum class Filter { Discover, AllApps, Installed, Updates, Flatpak, Debian, Brew, System, Packages, Activity };
 
 struct App {
     Source source = Source::Apt;

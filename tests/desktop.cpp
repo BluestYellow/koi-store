@@ -94,8 +94,9 @@ void Window::verifyAbout(const QString &name) {
 }
 
 void Window::verifySidebar() {
-    UI_CHECK(navigation.size() == 3 && navigation.at(0).first == Filter::Discover &&
-             navigation.at(1).first == Filter::Installed && navigation.at(2).first == Filter::Updates);
+    UI_CHECK(navigation.size() == 4 && navigation.at(0).first == Filter::Discover &&
+             navigation.at(1).first == Filter::Installed && navigation.at(2).first == Filter::Updates &&
+             navigation.at(3).second->text() == "Activity");
     for (const auto &[filter,b] : std::as_const(navigation)) {
         UI_CHECK(b->focusPolicy() == Qt::TabFocus);
         UI_CHECK(b->isChecked() == (filter == section));
@@ -1585,7 +1586,7 @@ void Window::verifyDarkTheme(Store::Deb apt, int searchTop) {
 
 void Window::verifyActivityQueue() {
     {
-        // Exercise the production dispatcher and Activity window without
+        // Exercise the production dispatcher and Activity page without
         // touching a real provider, history file, or notification service.
         App editor;
         editor.id = "org.example.QueueEditor";
@@ -1605,27 +1606,45 @@ void Window::verifyActivityQueue() {
         catalog.apps.append(player);
         queue.pending.append(Job{editor,Action::Update});
         busy("In progress",true,&player);
-        QTimer::singleShot(0,this,[&] {
-            auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!modal) { UI_CHECK(false); return; }
-            auto filter = modal->findChild<QComboBox *>();
-            if (!filter) { UI_CHECK(false); modal->reject(); return; }
-            auto visible = [&](const QString &word) {
-                for (auto caption : modal->findChildren<QLabel *>())
-                    if (caption->isVisible() && caption->text().contains(word)) return true;
-                return false;
-            };
-            UI_CHECK(visible("Queued") && !visible("No matching activity"));
-            for (int index : {2,1}) {
-                filter->setCurrentIndex(index);
-                filter->activated(index);
-                QApplication::processEvents();
-                UI_CHECK(!visible("Queued") && !visible("In progress") && visible("No matching activity"));
+        if (navigation.size() != 4) { UI_CHECK(false); return; }
+        auto timeline = navigation.at(3).second;
+        const auto previous = section;
+        timeline->click();
+        QApplication::processEvents();
+        UI_CHECK(!QApplication::activeModalWidget() && timeline->isChecked() && !list);
+        UI_CHECK(!layout->itemAt(0)->widget()->findChild<QPushButton *>("refreshCatalog"));
+        auto visible = [&](const QString &word) {
+            for (auto caption : scrollArea->findChildren<QLabel *>())
+                if (caption->isVisible() && caption->text().contains(word)) return true;
+            return false;
+        };
+        auto choose = [&](const QString &name) {
+            for (auto b : container->findChildren<QPushButton *>()) {
+                if (b->isVisible() && b->text() == name) {
+                    b->click();
+                    QApplication::processEvents();
+                    return;
+                }
             }
-            modal->reject();
-        });
-        activityDialog();
-        queue.pending.clear();
+            UI_CHECK(false);
+        };
+        UI_CHECK(scrollArea && visible("Queued") && footer->isVisible());
+        for (auto name : {"Completed","Needs attention"}) {
+            choose(name);
+            UI_CHECK(!visible("Queued") && visible("No matching activity"));
+        }
+        choose("All activity");
+        UI_CHECK(visible("Queued"));
+        choose("Cancel");
+        UI_CHECK(queue.pending.isEmpty() && !visible("Queued"));
+        back();
+        UI_CHECK(section == previous && !timeline->isChecked());
+        forward();
+        UI_CHECK(timeline->isChecked());
+        navigate(Filter::Discover);
+        for (auto shortcut : findChildren<QShortcut *>())
+            if (shortcut->key() == QKeySequence("Ctrl+J")) shortcut->activated();
+        UI_CHECK(timeline->isChecked() && !QApplication::activeModalWidget());
         busy({});
         simulateJob = [player](const Job &job) {
             return job.app.id == player.id ? Result{false,"The source is offline."} : Result{true,{}};
@@ -1640,22 +1659,18 @@ void Window::verifyActivityQueue() {
         enqueue({Job{editor,Action::Update},Job{player,Action::Update},Job{editor,Action::Update}});
         finish();
         UI_CHECK(failures.size() == 1 && log.records.size() == 2 && statusMessage.startsWith("1 completed, 1 failed"));
-        QTimer::singleShot(0,this,[&] {
-            auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!modal) { UI_CHECK(false); return; }
-            if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/activity-dark.png"));
-            UI_CHECK(modal->findChildren<QLabel *>("activityTime").size() == 2);
-            UI_CHECK(modal->findChildren<QLabel *>("activityOutcome").size() == 2);
-            UI_CHECK(modal->findChildren<QLabel *>("activityReason").size() == 1);
-            int playerRows = 0;
-            for (auto caption : modal->findChildren<QLabel *>())
-                if (caption->text().startsWith(player.name)) ++playerRows;
-            UI_CHECK(playerRows == 1 && modal->findChild<QComboBox *>());
-            auto retry = modal->findChild<QPushButton *>("retry");
-            if (retry) retry->click();
-            else { UI_CHECK(false); modal->reject(); }
-        });
-        activityDialog();
+        UI_CHECK(capture("activity-dark"));
+        UI_CHECK(visible("Update failed") && visible("Update completed"));
+        choose("Completed");
+        UI_CHECK(!visible("Update failed") && visible("Update completed"));
+        choose("Needs attention");
+        UI_CHECK(visible("Update failed") && !visible("Update completed"));
+        choose("All activity");
+        UI_CHECK(scrollArea->horizontalScrollBar()->maximum() == 0);
+        UI_CHECK(scrollArea->findChildren<QLabel *>("activityTime").size() == 2);
+        UI_CHECK(scrollArea->findChildren<QLabel *>("activityOutcome").size() == 2);
+        UI_CHECK(scrollArea->findChildren<QLabel *>("activityReason").size() == 1);
+        choose("Review and Retry");
         UI_CHECK(selected && selected->key() == player.key());
         simulateJob = [](const Job &) { return Result{true,{}}; };
         enqueue({Job{player,Action::Update}});

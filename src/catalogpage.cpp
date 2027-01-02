@@ -141,6 +141,7 @@ void Window::render(std::optional<QList<int>> matches) {
     auto title = label(section == Filter::Discover && !home ? Koi::tr("Search") : titleFor(section),12);
     bar->addWidget(title);
     bar->addStretch();
+    if (!selected && section == Filter::Activity) return activityPage();
     if (!selected) {
         if (section == Filter::Brew && !catalog.brew.isEmpty()) {
             auto update = button(Koi::tr("Update Homebrew…"),"secondary");

@@ -3,7 +3,7 @@
 #include "controls.h"
 #include "widgets.h"
 #include <QDialog>
-#include <QComboBox>
+#include <QScrollBar>
 #include <QScrollArea>
 #include <QSignalBlocker>
 
@@ -180,6 +180,7 @@ void Window::enqueue(const QList<Store::Job> &jobs) {
         failures.removeIf([&](const auto &failure) { return failure.first.app.updateId() == job.app.updateId(); });
     }
     syncAction();
+    if (queue.current) refreshActivity();
     runNext();
 }
 
@@ -274,136 +275,135 @@ void Window::runNext() {
     });
 }
 
-void Window::activityDialog() {
-    QDialog dialog(this);
-    auto body = dialogBody(dialog,Koi::tr("Activity"));
-    dialog.resize(qMin(700,width()-32),qMin(600,height()-48));
+void Window::activityPage() {
+    auto filters = Controls::tabs({Koi::tr("All activity"),Koi::tr("Needs attention"),Koi::tr("Completed")},
+        [this](int index) {
+            if (activityFilter == index) return;
+            activityFilter = index;
+            scrollArea->verticalScrollBar()->setValue(0);
+            refreshActivity();
+        });
+    filters->setAccessibleName(Koi::tr("Show activity"));
+    Controls::selectTab(filters,activityFilter);
+    layout->addWidget(filters,0,Qt::AlignHCenter);
     auto area = new QScrollArea;
+    area->setAccessibleName(Koi::tr("Activity"));
     area->setWidgetResizable(true);
     area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    Controls::useScrollBar(area);
+    layout->addWidget(area,1);
+    restoreScroll(area);
+    refreshActivity();
+}
+
+// Progress and cancellation stay in the shared footer. Rebuild the history
+// only when its contents or filter change, never on progress ticks.
+void Window::refreshActivity() {
+    if (section != Filter::Activity || selected) return;
+    auto area = qobject_cast<QScrollArea *>(scrollArea.data());
+    if (!area) return;
+    const bool all = activityFilter == 0;
     auto content = new QWidget;
     content->setObjectName("sheet");
     auto rows = new QVBoxLayout(content);
-    rows->setContentsMargins(4,4,4,4);
-    area->setWidget(content);
-    body->addWidget(area,1);
-    auto done = button(Koi::tr("Done"),"action");
-    connect(done,&QPushButton::clicked,&dialog,&QDialog::accept);
-    body->addWidget(done,0,Qt::AlignRight);
-    std::optional<Store::Job> retry;
-    auto filter = Controls::picker();
-    filter->setAccessibleName(Koi::tr("Show activity"));
-    filter->addItems({Koi::tr("All activity"),Koi::tr("Needs attention"),Koi::tr("Completed")});
-    body->insertWidget(0,filter,0,Qt::AlignLeft);
-    auto progressText = paragraph({});
-    body->insertWidget(0,progressText);
-    auto version = QString();
-    auto refresh = [&] {
-        const bool all = filter->currentIndex() == 0;
-        progressText->setVisible(all && writing);
-        progressText->setText(statusMessage + "  " + activity.stage +
-            (activity.percent < 0 ? "" : QString("  %1%").arg(activity.percent)));
-        const auto state = QString("%1/%2/%3/%4").arg(queue.pending.size()).arg(log.records.size())
-            .arg(failures.size()).arg(queue.current ? queue.current->app.key() : QString());
-        const auto revision = state + "/" + QString::number(filter->currentIndex()) +
-            (log.records.isEmpty() ? QString() : log.records.first().toObject()["event"].toString());
-        if (version == revision) return;
-        version = revision;
-        while (auto item = rows->takeAt(0)) {
-            if (item->widget()) { item->widget()->hide(); item->widget()->deleteLater(); }
-            delete item;
+    rows->setContentsMargins(0,8,16,16);
+    rows->setSpacing(12);
+    auto entry = [&](const QString &name,const QString &info,const QString &time = {},
+                     const QString &outcome = {},const QString &reason = {}) {
+        auto box = panel(rows);
+        auto line = row(box);
+        auto title = label(name,13,QFont::DemiBold);
+        title->setWordWrap(true);
+        line->addWidget(title,1);
+        if (!time.isEmpty()) {
+            auto timestamp = label(time,12,QFont::Normal,true);
+            timestamp->setObjectName("activityTime");
+            line->addWidget(timestamp);
         }
-        auto entry = [&](const QString &name,const QString &info,const QString &time = {},
-                         const QString &outcome = {},const QString &reason = {}) {
-            auto box = panel(rows);
-            auto line = row(box);
-            auto title = label(name,13,QFont::DemiBold);
-            title->setWordWrap(true);
-            line->addWidget(title,1);
-            if (!time.isEmpty()) {
-                auto timestamp = label(time,12,QFont::Normal,true);
-                timestamp->setObjectName("activityTime");
-                line->addWidget(timestamp);
-            }
-            if (!outcome.isEmpty()) {
-                auto status = label(outcome,13,QFont::Medium);
-                status->setObjectName("activityOutcome");
-                box->addWidget(status);
-            }
-            box->addWidget(paragraph(info));
-            if (!reason.isEmpty()) {
-                auto message = paragraph(reason,false);
-                message->setObjectName("activityReason");
-                box->addWidget(message);
-            }
-            return line;
-        };
-        if (all) for (const auto &job : std::as_const(queue.pending)) {
-            auto line = entry(job.app.name,Koi::tr(job.verb().toUtf8().constData()) + Koi::tr("  ·  Queued  ·  ") + job.app.provider());
-            auto cancel = button(Koi::tr("Cancel"),"cancel");
-            line->addWidget(cancel);
-            connect(cancel,&QPushButton::clicked,&dialog,[this,key=job.app.updateId(),cancel] {
-                queue.cancel(key);
-                cancel->setEnabled(false);
-                syncAction();
+        if (!outcome.isEmpty()) {
+            auto status = label(outcome,13,QFont::Medium);
+            status->setObjectName("activityOutcome");
+            box->addWidget(status);
+        }
+        box->addWidget(paragraph(info));
+        if (!reason.isEmpty()) {
+            auto message = paragraph(reason,false);
+            message->setObjectName("activityReason");
+            box->addWidget(message);
+        }
+        return line;
+    };
+    if (all) for (const auto &job : std::as_const(queue.pending)) {
+        auto line = entry(job.app.name,Koi::tr(job.verb().toUtf8().constData()) + Koi::tr("  ·  Queued  ·  ") + job.app.provider());
+        auto cancel = button(Koi::tr("Cancel"),"cancel");
+        line->addWidget(cancel);
+        connect(cancel,&QPushButton::clicked,cancel,[this,key=job.app.updateId(),cancel] {
+            queue.cancel(key);
+            cancel->setEnabled(false);
+            syncAction();
+            refreshActivity();
+        });
+    }
+    int count = 0;
+    for (auto record : std::as_const(log.records)) {
+        auto o = record.toObject();
+        const bool attention = (!o["success"].toBool() && !o["canceled"].toBool()) || o["cleanup"] == "skipped";
+        if ((activityFilter == 1 && !attention) ||
+            (activityFilter == 2 && (!o["success"].toBool() || attention))) continue;
+        if (!count++) {
+            auto heading = row(rows,0);
+            heading->setContentsMargins(16,0,16,0);
+            heading->addWidget(label(Koi::tr("History"),15,QFont::DemiBold));
+        }
+        QStringList fields;
+        const auto time = QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime();
+        const auto timestamp = QLocale().toString(time,QLocale::ShortFormat);
+        if (o["scope"] == "user") fields << Koi::tr("Current user");
+        if (o["scope"] == "system") fields << Koi::tr("All users");
+        for (auto key : {"source","origin","arch","branch","version"})
+            if (!o[key].toString().isEmpty()) fields << o[key].toString();
+        if (o["success"].toBool() && !o["auxiliary"].toBool() && o["action"] != "Remove") {
+            const auto version = o["installedVersion"].toString();
+            fields << (version.isEmpty() ? Koi::tr("Installed version unconfirmed")
+                                        : Koi::tr("Installed %1").arg(version.size() == 64 ? version.left(12) : version));
+        } else if (!o["next"].toString().isEmpty()) fields << Koi::tr("Requested %1").arg(o["next"].toString());
+        if (o["cleanup"] == "skipped") fields << Koi::tr("Data cleanup skipped. Check the app folder and Trash.");
+        if (o["cleanup"] == "trashed") fields << Koi::tr("Private data moved to Trash");
+        if (o["restart"].toBool()) fields << Koi::tr("Restart required");
+        const auto action = Koi::tr(o["action"].toString().toUtf8().constData());
+        const auto outcome = o["canceled"].toBool() ? Koi::tr("%1 canceled") :
+            o["success"].toBool() ? Koi::tr("%1 completed") : Koi::tr("%1 failed");
+        auto line = entry(o["name"].toString(),fields.join("  ·  "),timestamp,
+                          outcome.arg(action),Store::recoveryHint(o));
+        for (const auto &[job,error] : std::as_const(failures)) {
+            if (job.eventId != o["event"].toString()) continue;
+            auto details = button(Koi::tr("Details"),"text");
+            line->addWidget(details);
+            connect(details,&QPushButton::clicked,details,[this,error] {
+                messageDialog(this,Koi::tr("Provider message"),error);
+            });
+            auto again = button(Koi::tr("Review and Retry"),"secondary");
+            again->setObjectName("retry");
+            line->addWidget(again);
+            connect(again,&QPushButton::clicked,again,[this,job] {
+                if (job.file.staging) return showApp(job.app,job.file);
+                const int index = catalog.find(job.app.key());
+                if (index < 0) return notice(Koi::tr("This package is no longer available. Refresh the catalog."));
+                showApp(catalog.apps.at(index));
             });
         }
-        int count = 0;
-        for (auto record : std::as_const(log.records)) {
-            auto o = record.toObject();
-            const bool attention = (!o["success"].toBool() && !o["canceled"].toBool()) || o["cleanup"] == "skipped";
-            if ((filter->currentIndex() == 1 && !attention) ||
-                (filter->currentIndex() == 2 && (!o["success"].toBool() || attention))) continue;
-            if (!count++) rows->addWidget(label(Koi::tr("History"),15,QFont::DemiBold));
-            QStringList fields;
-            const auto time = QDateTime::fromString(o["time"].toString(),Qt::ISODate).toLocalTime();
-            const auto timestamp = QLocale().toString(time,QLocale::ShortFormat);
-            if (o["scope"] == "user") fields << Koi::tr("Current user");
-            if (o["scope"] == "system") fields << Koi::tr("All users");
-            for (auto key : {"source","origin","arch","branch","version"})
-                if (!o[key].toString().isEmpty()) fields << o[key].toString();
-            if (o["success"].toBool() && !o["auxiliary"].toBool() && o["action"] != "Remove") {
-                const auto version = o["installedVersion"].toString();
-                fields << (version.isEmpty() ? Koi::tr("Installed version unconfirmed")
-                                            : Koi::tr("Installed %1").arg(version.size() == 64 ? version.left(12) : version));
-            } else if (!o["next"].toString().isEmpty()) fields << Koi::tr("Requested %1").arg(o["next"].toString());
-            if (o["cleanup"] == "skipped") fields << Koi::tr("Data cleanup skipped. Check the app folder and Trash.");
-            if (o["cleanup"] == "trashed") fields << Koi::tr("Private data moved to Trash");
-            if (o["restart"].toBool()) fields << Koi::tr("Restart required");
-            const auto action = Koi::tr(o["action"].toString().toUtf8().constData());
-            const auto outcome = o["canceled"].toBool() ? Koi::tr("%1 canceled") :
-                o["success"].toBool() ? Koi::tr("%1 completed") : Koi::tr("%1 failed");
-            auto line = entry(o["name"].toString(),fields.join("  ·  "),timestamp,
-                              outcome.arg(action),Store::recoveryHint(o));
-            for (const auto &[job,error] : std::as_const(failures)) {
-                if (job.eventId != o["event"].toString()) continue;
-                auto details = button(Koi::tr("Details"),"text");
-                line->addWidget(details);
-                connect(details,&QPushButton::clicked,&dialog,[&dialog,error] {
-                    messageDialog(&dialog,Koi::tr("Provider message"),error);
-                });
-                auto again = button(Koi::tr("Review and Retry"),"secondary");
-                again->setObjectName("retry");
-                line->addWidget(again);
-                connect(again,&QPushButton::clicked,&dialog,[&,job] { retry = job; dialog.accept(); });
-            }
-        }
-        if (!count && (!all || (!writing && queue.pending.isEmpty())))
-            rows->addWidget(paragraph(all ? Koi::tr("No activity yet.") : Koi::tr("No matching activity.")));
-        rows->addStretch();
-    };
-    connect(filter,&QComboBox::activated,&dialog,refresh);
-    QTimer timer;
-    connect(&timer,&QTimer::timeout,&dialog,refresh);
-    timer.start(300);
-    refresh();
-    dialog.exec();
-    if (!retry) return;
-    if (retry->file.staging) showApp(retry->app,retry->file);
-    else {
-        const int i = catalog.find(retry->app.key());
-        if (i < 0) { notice(Koi::tr("This package is no longer available. Refresh the catalog.")); return; }
-        showApp(catalog.apps.at(i));
     }
+    if (!count && (!all || queue.pending.isEmpty())) {
+        rows->addStretch();
+        auto empty = label(!all ? Koi::tr("No matching activity.") :
+                           writing ? Koi::tr("Operation in progress") : Koi::tr("No activity yet."),
+                           17,QFont::DemiBold);
+        empty->setAlignment(Qt::AlignCenter);
+        empty->setWordWrap(true);
+        rows->addWidget(empty);
+    }
+    rows->addStretch();
+    const int offset = area->verticalScrollBar()->value();
+    if (auto previous = area->takeWidget()) previous->deleteLater();
+    area->setWidget(content);
+    area->verticalScrollBar()->setValue(offset);
 }

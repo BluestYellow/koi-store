@@ -138,7 +138,9 @@ private:
     void perform(App app, const QString &operation, const QString &message, Work work,
                  std::function<void(Store::Result)> finish);
     void aboutDialog();
-    void activityDialog();
+    void activityPage();
+    void refreshActivity();
+    int activityFilter = 0;
     void manageSources();
     void reviewSource(Store::Remote remote, Store::RemoteAction action, const QString &verb, QDialog *dialog = nullptr);
     void sourceSuggestions(QVBoxLayout *body);

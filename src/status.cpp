@@ -164,6 +164,7 @@ void Window::busy(QString message, bool changing, const App *app) {
             if (!loading && !autoMode && !isVisible() && !QApplication::activeModalWidget()) QApplication::quit();
         });
     }
+    const bool updateQueue = writing || changing;
     writing = changing;
     syncRequests();
     for (auto button : centralWidget()->findChildren<QPushButton *>())
@@ -175,4 +176,5 @@ void Window::busy(QString message, bool changing, const App *app) {
     activity = {app ? Koi::tr("Preparing…") : ""};
     syncFooter();
     syncAction();
+    if (updateQueue) refreshActivity();
 }

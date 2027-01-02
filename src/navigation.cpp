@@ -17,6 +17,7 @@ QString Window::titleFor(Filter section) {
     switch (section) {
     case Filter::Installed: case Filter::System: case Filter::Packages: return Koi::tr("Installed");
     case Filter::AllApps: return Koi::tr("All Apps");
+    case Filter::Activity: return Koi::tr("Activity");
     case Filter::Updates: return Koi::tr("Updates");
     case Filter::Flatpak: return Koi::tr("Flatpak");
     case Filter::Brew: return Koi::tr("Homebrew");
@@ -62,7 +63,7 @@ void Window::build() {
         query = text;
         searchGroup = -1;
         scrollPosition = 0;
-        if (section == Filter::Updates || section == Filter::Flatpak || section == Filter::Brew) section = Filter::Discover;
+        if (section == Filter::Activity || section == Filter::Updates || section == Filter::Flatpak || section == Filter::Brew) section = Filter::Discover;
         if (section == Filter::Discover && query.trimmed().isEmpty()) {
             debounce.stop();
             render();
@@ -99,9 +100,8 @@ void Window::build() {
     nav(Filter::Discover,"discover");
     nav(Filter::Installed,"installed");
     nav(Filter::Updates,"updates");
-    auto timeline = sidebarButton(Koi::tr("Activity"),"activity");
-    timeline->setToolTip(Koi::tr("Activity (Ctrl+J)"));
-    connect(timeline,&QPushButton::clicked,this,&Window::activityDialog);
+    nav(Filter::Activity,"activity");
+    navigation.last().second->setToolTip(Koi::tr("Activity (Ctrl+J)"));
     side->addStretch();
     auto manage = sidebarButton(Koi::tr("Software Sources"),"sources");
     whenIdle(manage);
