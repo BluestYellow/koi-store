@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef STORE_CUTEFISH_CONTROLS
+#include <QFocusEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -150,9 +151,18 @@ public:
         case QEvent::Leave: window.pointerLeave(); break;
         case QEvent::FocusIn:
             window.setKeyboardFocus(true);
-            if (view->acceptsFocus()) view->setFocus(ui::FocusReason::Keyboard);
+            if (view->acceptsFocus()) {
+                const auto reason = static_cast<QFocusEvent *>(event)->reason();
+                const bool keyboard = reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason ||
+                                      reason == Qt::ShortcutFocusReason;
+                view->setFocus(keyboard ? ui::FocusReason::Keyboard : ui::FocusReason::Other);
+            }
             break;
-        case QEvent::FocusOut: window.setKeyboardFocus(false); break;
+        case QEvent::FocusOut:
+            // Each embedded window remembers its own focus ring after losing the keyboard.
+            if (auto focused = window.focusView()) focused->setFocus(ui::FocusReason::Other);
+            window.setKeyboardFocus(false);
+            break;
         default: break;
         }
         return false;

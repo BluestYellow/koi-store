@@ -1629,11 +1629,51 @@ void Window::verifyAppImage(const QString &suffix) {
         auto items = dialog->findChildren<QPushButton *>();
         auto run = std::find_if(items.begin(),items.end(),[](auto b) { return b->text() == "Run Once"; });
         UI_CHECK(run != items.end() && (*run)->isEnabled());
-        if (mode) mode->click();
-        UI_CHECK(run != items.end() && !(*run)->isEnabled());
-        dialog->reject();
+        auto cancel = dialog->findChild<QPushButton *>("cancel");
+        auto install = dialog->findChild<QPushButton *>("action");
+        auto source = dialog->findChild<QCheckBox *>("imageSourceChoice");
+        if (!scroll || !mode || !cancel || !install || !source || run == items.end()) {
+            UI_CHECK(false);
+            dialog->reject();
+            return;
+        }
+        dialog->activateWindow();
+        QApplication::processEvents();
+        UI_CHECK(cancel->isDefault() && scroll->hasFocus());
+        const QList<QWidget *> controls{cancel,*run,install,mode,source};
+        // Qt can report the correct focus while several embedded controls still draw rings.
+        QHash<QWidget *,QImage> idle;
+        for (auto control : controls) idle.insert(control,control->grab().toImage());
+        for (bool reverse : {false,true}) {
+            QSet<QWidget *> visited;
+            while (!visited.contains(dialog->focusWidget())) {
+                auto previous = dialog->focusWidget();
+                if (!previous) { UI_CHECK(false); break; }
+                visited.insert(previous);
+                QKeyEvent key(QEvent::KeyPress,reverse ? Qt::Key_Backtab : Qt::Key_Tab,
+                              reverse ? Qt::ShiftModifier : Qt::NoModifier);
+                QApplication::sendEvent(previous,&key);
+                QApplication::processEvents();
+                auto current = dialog->focusWidget();
+                if (idle.contains(previous)) UI_CHECK(previous->grab().toImage() == idle.value(previous));
+#ifdef STORE_CUTEFISH_CONTROLS
+                if (idle.contains(current)) UI_CHECK(current->grab().toImage() != idle.value(current));
+#endif
+                if (!reverse && current == *run && !saveDir.isEmpty())
+                    UI_CHECK(dialog->grab().save(saveDir + "/appimage-focus"+suffix+".png"));
+            }
+            for (auto control : controls) UI_CHECK(visited.contains(control));
+            UI_CHECK(scroll->hasFocus());
+        }
+        UI_CHECK(cancel->isDefault() && mode->isChecked() && !source->isChecked());
+        mode->click();
+        UI_CHECK(!(*run)->isEnabled());
+        QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+        QApplication::sendEvent(dialog,&escape);
+        UI_CHECK(!dialog->isVisible() && dialog->result() == QDialog::Rejected);
+        if (dialog->isVisible()) dialog->reject();
     });
-    reviewImage({record->current,"/Downloads/Example.AppImage",{}},{});
+    reviewImage({record->current,"/Downloads/Example.AppImage",{},{},record->suggestion},{});
     auto replacement = record->current;
     replacement.withoutFuse = false;
     QTimer::singleShot(0,this,[this] {
@@ -1641,7 +1681,10 @@ void Window::verifyAppImage(const QString &suffix) {
         if (!dialog) { UI_CHECK(false); return; }
         const auto mode = dialog->findChild<QCheckBox *>("withoutFuse");
         UI_CHECK(mode && mode->isEnabled() && mode->isChecked());
-        dialog->reject();
+        QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+        QApplication::sendEvent(dialog,&enter);
+        UI_CHECK(!dialog->isVisible() && dialog->result() == QDialog::Rejected);
+        if (dialog->isVisible()) dialog->reject();
     });
     reviewImage({replacement,"/Downloads/New.AppImage",{}},{true,true,true},record);
     activateWindow();
