@@ -177,6 +177,47 @@ QString copyDigest(const QString &path, QIODevice *copy) {
     return QString::fromLatin1(digest.result().toHex());
 }
 
+// Only read the named ELF section inside the validated runtime. Never call
+// --appimage-updateinformation on an untrusted executable.
+static QString hint(QFile &file,qint64 end) {
+    Elf64_Ehdr header{};
+    if (end <= 0 || !file.seek(0) ||
+        file.read(reinterpret_cast<char *>(&header),sizeof(header)) != sizeof(header) ||
+        !header.e_shstrndx || header.e_shstrndx >= header.e_shnum || header.e_shnum > 4096 ||
+        header.e_shoff > quint64(end) || header.e_shnum * sizeof(Elf64_Shdr) > end-header.e_shoff ||
+        !file.seek(header.e_shoff)) return {};
+    QList<Elf64_Shdr> sections(header.e_shnum);
+    const auto size = qint64(sections.size()*sizeof(Elf64_Shdr));
+    if (file.read(reinterpret_cast<char *>(sections.data()),size) != size) return {};
+    auto contents = [&](const Elf64_Shdr &s,quint64 limit) -> QByteArray {
+        if (!s.sh_size || s.sh_size > limit || s.sh_offset >= quint64(end) ||
+            s.sh_size > quint64(end)-s.sh_offset || !file.seek(s.sh_offset)) return {};
+        auto data = file.read(s.sh_size);
+        return data.size() == qint64(s.sh_size) ? data : QByteArray();
+    };
+    const auto &strings = sections.at(header.e_shstrndx);
+    if (strings.sh_type != SHT_STRTAB) return {};
+    const auto names = contents(strings,65536);
+    for (const auto &section : std::as_const(sections)) {
+        if (section.sh_name >= names.size() || names.mid(section.sh_name,10) != QByteArray(".upd_info\0",10)) continue;
+        const auto bytes = contents(section,8192);
+        const auto parts = QString::fromUtf8(bytes.split('\0').first()).split('|');
+        QString source;
+        if (parts.size() == 2 && parts.first() == "zsync") source = parts[1];
+        if (parts.size() == 5 && parts.first() == "gh-releases-zsync" && parts[3] == "latest" &&
+            parts[4].endsWith(".AppImage.zsync",Qt::CaseInsensitive) && !parts[4].contains('/'))
+            source = "https://github.com/"+parts[1]+"/"+parts[2]+"/releases/latest/download/"+parts[4].chopped(6);
+        return validSource(source) ? source : QString();
+    }
+    return {};
+}
+
+QString updateHint(const QString &path) {
+    QFile file(path);
+    if (!openRegular(file)) return {};
+    return hint(file,boundary(file));
+}
+
 Review inspect(const QString &path) {
     Review result;
     result.path = QFileInfo(path).absoluteFilePath();
@@ -193,6 +234,7 @@ Review inspect(const QString &path) {
     const auto offset = boundary(copy);
     if (offset < 0 || !copy.seek(0)) return fail(Koi::tr("The AppImage changed during review."));
     const auto runtime = copy.read(offset);
+    result.suggestion = hint(copy,offset);
     image.legacy = runtime.contains("libfuse.so.2");
     image.extract = runtime.contains("--appimage-extract-and-run");
     image.bytes = copy.size();

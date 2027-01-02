@@ -125,6 +125,13 @@ int main(int argc, char **argv) {
     CHECK(writeFile(file,one));
     CHECK(apply({Change::Install,target,review}).isEmpty());
     auto first = lookup(target.id);
+    CHECK(!first.source && updateHint(first.path()).isEmpty());
+    CHECK(!apply({Change::Configure,first,{},false,"http://localhost/app.AppImage"}).isEmpty());
+    const QString source = "https://github.com/example/editor";
+    CHECK(apply({Change::Configure,first,{},false,source}).isEmpty());
+    CHECK(!apply({Change::Remove,first}).isEmpty());
+    first = lookup(target.id);
+    CHECK(first.source == source);
     CHECK(installed().size() == 1 && first.current.digest == review.image.digest);
     CHECK(copyDigest(first.path()) == first.current.digest && QFileInfo(first.path()).isExecutable());
     CHECK(!QFileInfo(file).isExecutable());
@@ -167,6 +174,10 @@ int main(int argc, char **argv) {
     CHECK(!apply({Change::Remove,first}).isEmpty());
     CHECK(apply({Change::Rollback,second}).isEmpty());
     auto restored = lookup(target.id);
+    CHECK(restored.source == source);
+    CHECK(apply({Change::Configure,restored,{},false,QString()}).isEmpty());
+    restored = lookup(target.id);
+    CHECK(restored.source && restored.source->isEmpty());
     CHECK(restored.current.digest == first.current.digest && restored.current.withoutFuse);
     CHECK(copyDigest(restored.path()) == first.current.digest);
     CHECK(!apply({Change::Remove,Entry{"../external"}}).isEmpty());

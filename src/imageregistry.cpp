@@ -127,6 +127,7 @@ Entry lookup(const QString &id) {
     auto obj = QJsonDocument::fromJson(readSmall(manifest(id))).object();
     if (obj["schema"].toInt() != 1 || obj["id"].toString() != id) return {};
     Entry result{id,decode(obj["current"].toObject()),{}};
+    if (obj.contains("updateSource")) result.source = obj["updateSource"].toString();
     if (!valid(result.current)) return {};
     if (obj.contains("previous")) {
         result.previous = decode(obj["previous"].toObject());
@@ -172,7 +173,7 @@ QString apply(const Request &request) {
     if (!lease.lock()) return busy;
     auto entry = lookup(id);
     if (installing) entry.id = id;
-    else if (entry.id != id || entry.current != old.current || entry.previous != old.previous ||
+    else if (entry.id != id || entry.current != old.current || entry.previous != old.previous || entry.source != old.source ||
              !matches(id,entry.current) || (!entry.previous.digest.isEmpty() && !matches(id,entry.previous)) ||
              (present(old.desktop()) && readSmall(old.desktop()) != launcher(old))) return changed;
 
@@ -186,6 +187,11 @@ QString apply(const Request &request) {
         retireIcon(id,old.previous);
         QDir().rmdir(folder(id));
         return {};
+    }
+    if (installing || request.change == Change::Configure) {
+        if (request.source && !request.source->isEmpty() && !validSource(*request.source))
+            return Koi::tr("Choose a valid HTTPS update source.");
+        entry.source = request.source;
     }
     const bool copying = installing || request.change == Change::Replace;
     if (copying) {
@@ -224,12 +230,13 @@ QString apply(const Request &request) {
     } else if (request.change == Change::Rollback) {
         if (entry.previous.digest.isEmpty()) return changed;
         std::swap(entry.current,entry.previous);
-    } else {
+    } else if (request.change == Change::Preference) {
         entry.current.withoutFuse = request.withoutFuse;
         if (!valid(entry.current)) return changed;
     }
 
     QJsonObject obj{{"schema",1},{"id",id},{"current",encode(entry.current)}};
+    if (entry.source) obj["updateSource"] = *entry.source;
     if (!entry.previous.digest.isEmpty()) obj["previous"] = encode(entry.previous);
     const bool hadMenu = present(entry.desktop());
     if (!writeFile(entry.desktop(),launcher(entry)) ||
@@ -271,6 +278,7 @@ void addInstalled(Catalog &catalog) {
         app.icon = menuIcon(entry);
         app.summary = Koi::tr("Local AppImage");
         entry.host = host;
+        if (!entry.source && !catalog.monitorOnly) entry.suggestion = updateHint(entry.path());
         app.image = std::make_shared<Entry>(entry);
         if (readSmall(app.desktop) == launcher(entry)) owned.insert(app.desktop);
         catalog.apps.append(app);

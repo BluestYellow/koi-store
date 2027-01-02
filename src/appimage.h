@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QIODevice>
+#include <optional>
 namespace Store {
 struct App;
 struct InstallPlan;
@@ -18,6 +19,7 @@ struct Review {
     Revision image;
     QString path, error;
     QByteArray icon = {};
+    QString suggestion = {};
 };
 struct Host {
     bool library = false, device = false, helper = false;
@@ -27,23 +29,36 @@ struct Compatibility {
     QString warning;
 };
 QString copyDigest(const QString &path, QIODevice *copy = nullptr);
+QString updateHint(const QString &path);
+bool validSource(const QString &source);
 Review inspect(const QString &path);
 Compatibility check(const Revision &image, Host host);
 Host probe();
 
+struct Update {
+    QString url, version, sha256, sha1, etag;
+    qint64 bytes = 0;
+    bool operator==(const Update &) const = default;
+};
 struct Entry {
     QString id;
     Revision current, previous;
     Host host = {};
+    // Null means no choice yet. An empty string explicitly disables checks.
+    std::optional<QString> source = {};
+    QString suggestion = {};
+    Update offer = {};
+    QString checkError = {};
     QString path() const;
     QString desktop() const;
 };
-enum class Change { Install, Replace, Rollback, Preference, Remove };
+enum class Change { Install, Replace, Rollback, Preference, Remove, Configure };
 struct Request {
     Change change;
     Entry target;
     Review review = {};
     bool withoutFuse = false;
+    std::optional<QString> source = {};
 };
 QString newId();
 QString root();
