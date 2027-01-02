@@ -24,13 +24,16 @@ static bool writeFile(const QString &path, const QByteArray &data) {
     return f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.flush();
 }
 
-static QByteArray fixture(const QString &root, const QByteArray &version, bool legacy) {
+static QByteArray fixture(const QString &root, const QByteArray &version, bool legacy, const QString &link = {}) {
     auto dir = root + "/AppDir";
     if (!QDir().mkpath(dir) ||
         !writeFile(dir + "/AppRun","#!/bin/sh\nexit 0\n") ||
         !QFile::setPermissions(dir + "/AppRun",QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) ||
         !writeFile(dir + "/Demo.desktop","[Desktop Entry]\nName=Demo Tool\nType=Application\n"
             "Exec=do-not-import %U\nX-AppImage-Version=" + version + "\n")) return {};
+    if (!link.isEmpty() && (!QDir().mkpath(dir+"/usr/bin") ||
+        !QFile::rename(dir+"/AppRun",dir+"/usr/bin/Tool") ||
+        !QFile::link("usr/bin/Tool",dir+"/start") || !QFile::link(link,dir+"/AppRun"))) return {};
     QImage icon(32,32,QImage::Format_RGB32);
     icon.fill(Qt::blue);
     if (legacy ? !icon.save(dir+"/.DirIcon","PNG") : !writeFile(dir+"/.DirIcon","invalid")) return {};
@@ -100,6 +103,15 @@ int main(int argc, char **argv) {
     auto next = inspect(file);
     CHECK(next.error.isEmpty() && !next.image.legacy && next.image.version == "2");
     CHECK(check(next.image,Host{false,true,true}).normal && !check(next.image,Host{}).missingLibrary);
+    QByteArray broken;
+    for (const QString link : {"start","missing","AppRun","Demo.desktop","usr/bin","/bin/sh","../external"}) {
+        QTemporaryDir temp;
+        const auto linked = fixture(temp.path(),"2",false,link);
+        CHECK(!linked.isEmpty() && writeFile(file,linked));
+        CHECK(inspect(file).error.isEmpty() == (link == "start"));
+        if (link == "missing") broken = linked;
+    }
+    CHECK(writeFile(file,two));
     Store::App apt;
     apt.id = "libfuse2t64";
     apt.arch = "amd64";
@@ -184,7 +196,7 @@ int main(int argc, char **argv) {
             request.file->write(payload);
             return {{},payload.size()};
         }
-        QJsonObject asset{{"name","demo-x86_64.AppImage"},{"size",two.size()},{"digest","sha256:"+expected}};
+        QJsonObject asset{{"name","demo-x86_64.AppImage"},{"size",payload.size()},{"digest","sha256:"+expected}};
         return {QJsonDocument(QJsonObject{{"tag_name","v2.0.0"},{"assets",QJsonArray{asset}}}).toJson()};
     };
     checkUpdates(monitor,{},fetch);
@@ -199,6 +211,14 @@ int main(int argc, char **argv) {
     payload[340] = 'x';
     CHECK(!installUpdate(update,{},{},fetch).ok && downloads == 1);
     CHECK(lookup(target.id).current == first.current);
+    payload = broken;
+    expected = QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex());
+    checkUpdates(monitor,{},fetch);
+    CHECK(!installUpdate(monitor.apps.first(),{},{},fetch).ok);
+    CHECK(lookup(target.id).current == first.current && lookup(target.id).previous.digest.isEmpty());
+    CHECK(launcher.open(QIODevice::ReadOnly) && launcher.readAll() == generated);
+    launcher.close();
+    expected = next.image.digest;
     payload = two;
     CHECK(installUpdate(update,{},{},fetch).ok);
     auto upgraded = lookup(target.id);

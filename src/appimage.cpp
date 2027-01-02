@@ -5,6 +5,7 @@
 #include <QImageReader>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHash>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTemporaryFile>
@@ -77,6 +78,8 @@ QByteArray readPayload(const QString &path, qint64 offset, const QString &entry 
         "--","/reader","-processors","1","-data-queue","4","-frag-queue","4",
         "-offset",QString::number(offset),"-no-wildcards","-strict-errors"};
     if (entry.isEmpty()) args << "-lln" << "-max-depth" << "1" << "/image";
+    else if (entry == "AppRun")
+        args << "-lln" << "-follow-symlinks" << "-match" << "/image" << entry;
     else args << "-cat" << "/image" << entry;
     QElapsedTimer elapsed;
     elapsed.start();
@@ -94,7 +97,52 @@ QByteArray readPayload(const QString &path, qint64 offset, const QString &entry 
     return process.readAll();
 }
 
-QString desktopFile(const QByteArray &listing) {
+// A followed directory may list executables below it. Check the exact link
+// destination in the image, never a descendant or a path on the host.
+bool linkedExecutable(const QByteArray &listing) {
+    struct Node { QByteArray mode, target; };
+    QHash<QByteArray,Node> nodes;
+    for (const auto &line : listing.split('\n')) {
+        if (line.isEmpty() || line.endsWith(" squashfs-root")) continue;
+        const int start = line.indexOf(" squashfs-root/");
+        if (start < 10) return false;
+        auto name = line.mid(start+15);
+        Node node{line.left(10),{}};
+        if (line.startsWith('l')) {
+            const auto arrow = name.indexOf(" -> ");
+            if (arrow <= 0) return false;
+            node.target = name.mid(arrow+4);
+            name.truncate(arrow);
+        }
+        if (name.isEmpty() || nodes.contains(name)) return false;
+        nodes.insert(name,node);
+    }
+    QByteArrayList path, pending{"AppRun"};
+    int links = 0;
+    while (!pending.isEmpty()) {
+        const auto part = pending.takeFirst();
+        if (part.isEmpty() || part == ".") continue;
+        if (part == "..") {
+            if (path.isEmpty()) return false;
+            path.removeLast();
+            continue;
+        }
+        path.append(part);
+        const auto node = nodes.value(path.join('/'));
+        if (node.mode.startsWith('l')) {
+            if (++links > 16 || node.target.isEmpty() || node.target.startsWith('/') ||
+                node.target.size() > 4096) return false;
+            path.removeLast();
+            pending = node.target.split('/') + pending;
+        } else if (pending.isEmpty()) {
+            return node.mode.startsWith('-') && node.mode.at(3) == 'x';
+        } else if (!node.mode.startsWith('d')) return false;
+    }
+    return false;
+}
+
+QString desktopFile(const QString &image,qint64 offset) {
+    const auto listing = readPayload(image,offset);
     bool executable = false;
     QString desktop;
     static const QRegularExpression valid("^[a-zA-Z0-9_][a-zA-Z0-9_. +()-]{0,180}\\.desktop$");
@@ -116,7 +164,8 @@ QString desktopFile(const QByteArray &listing) {
             }
         }
         if (name == "AppRun")
-            executable = line.startsWith('l') || (line.startsWith('-') && line.at(3) == 'x');
+            executable = line.startsWith('l') ? linkedExecutable(readPayload(image,offset,"AppRun"))
+                                              : line.startsWith('-') && line.at(3) == 'x';
         if (!name.endsWith(".desktop")) continue;
         if (!desktop.isEmpty() || (!line.startsWith('-') && !line.startsWith('l'))) return {};
         desktop = QString::fromUtf8(name);
@@ -245,7 +294,7 @@ Review inspect(const QString &path) {
     image.legacy = runtime.contains("libfuse.so.2");
     image.extract = runtime.contains("--appimage-extract-and-run");
     image.bytes = copy.size();
-    const auto desktop = desktopFile(readPayload(copy.fileName(),offset));
+    const auto desktop = desktopFile(copy.fileName(),offset);
     if (desktop.isEmpty()) return fail(Koi::tr("Cannot safely inspect this AppImage. Check its contents, bubblewrap, user namespaces and squashfs-tools."));
     const auto data = readPayload(copy.fileName(),offset,desktop);
     g_autoptr(GKeyFile) file = g_key_file_new();
