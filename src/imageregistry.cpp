@@ -75,10 +75,16 @@ Revision decode(const QJsonObject &obj) {
             obj["bytes"].toInteger(),obj["icon"].toString()};
 }
 
-QByteArray launcher(const Entry &entry) {
+QByteArray launcher(const Entry &entry,const QByteArray &command = "koi-store") {
     return "[Desktop Entry]\nType=Application\nName="+entry.current.name.toUtf8()+
-           "\nIcon="+menuIcon(entry).toUtf8()+"\nExec=koi-store --launch-appimage "+entry.id.toLatin1()+
+           "\nIcon="+menuIcon(entry).toUtf8()+"\nExec="+command+" --launch-appimage "+entry.id.toLatin1()+
            "\nTerminal=false\nCategories=Utility;\n";
+}
+
+bool previewLauncher(const Entry &entry,const QByteArray &bytes) {
+    const auto home = QDir::homePath().toUtf8();
+    return bytes == launcher(entry,home+"/.local/lib/koi-store-appimage-test/koi-store") ||
+           bytes == launcher(entry,home+"/.local/bin/koi-store-appimage-test");
 }
 
 QByteArray readSmall(const QString &path) {
@@ -116,6 +122,23 @@ struct DirectoryLock {
     bool lock() const { return fd >= 0 && flock(fd,LOCK_EX|LOCK_NB) == 0; }
     ~DirectoryLock() { if (fd >= 0) close(fd); }
 };
+
+// Adopt only exact shortcuts from the preview. Busy installations can retry
+// on the next full inventory without showing a duplicate local launcher.
+bool reconcileLauncher(const Entry &entry) {
+    if (!directory(menu())) return false;
+    const auto path = entry.desktop();
+    const auto bytes = readSmall(path);
+    if (bytes == launcher(entry)) return true;
+    if (!previewLauncher(entry,bytes)) return false;
+    DirectoryLock registry(root());
+    if (!registry.lock()) return true;
+    DirectoryLock lease(folder(entry.id));
+    if (!lease.lock()) return true;
+    if (lookup(entry.id).current != entry.current || !matches(entry.id,entry.current) ||
+        readSmall(path) != bytes) return false;
+    return writeFile(path,launcher(entry));
+}
 }
 
 QString root() { return data()+"/koi-store/appimages"; }
@@ -175,11 +198,12 @@ QString apply(const Request &request) {
     DirectoryLock lease(folder(id));
     if (!lease.lock()) return busy;
     auto entry = lookup(id);
+    const auto originalMenu = readSmall(old.desktop());
     if (installing) entry.id = id;
     else if (entry.id != id || entry.current != old.current || entry.previous != old.previous || entry.source != old.source ||
              (!entry.currentMissing && !matches(id,entry.current)) ||
              (!entry.previousMissing && !entry.previous.digest.isEmpty() && !matches(id,entry.previous)) ||
-             (present(old.desktop()) && readSmall(old.desktop()) != launcher(old))) return changed;
+             (present(old.desktop()) && originalMenu != launcher(old) && !previewLauncher(old,originalMenu))) return changed;
 
     if (request.change == Change::Remove) {
         if (present(old.desktop()) && !QFile::remove(old.desktop())) return failed;
@@ -258,7 +282,7 @@ QString apply(const Request &request) {
     if (!writeFile(entry.desktop(),launcher(entry)) ||
         !writeFile(manifest(id),QJsonDocument(obj).toJson(QJsonDocument::Compact))) {
         if (readSmall(entry.desktop()) == launcher(entry)) {
-            if (hadMenu) writeFile(old.desktop(),launcher(old));
+            if (hadMenu) writeFile(old.desktop(),originalMenu);
             else QFile::remove(entry.desktop());
         }
         if (copying) {
@@ -282,7 +306,7 @@ QString apply(const Request &request) {
 void addInstalled(Catalog &catalog) {
     auto entries = installed();
     if (entries.isEmpty()) return;
-    auto host = probe();
+    const auto host = catalog.monitorOnly ? Host{} : probe();
     QSet<QString> owned;
     for (auto &entry : entries) {
         if (catalog.monitorOnly && (!entry.source || entry.source->isEmpty())) continue;
@@ -293,14 +317,16 @@ void addInstalled(Catalog &catalog) {
         app.version = entry.current.version;
         app.arch = "amd64";
         app.scope = "user";
-        app.desktop = entry.desktop();
         app.graphical = app.installed = true;
-        app.icon = menuIcon(entry);
-        app.summary = Koi::tr("Local AppImage");
+        if (!catalog.monitorOnly) {
+            app.desktop = entry.desktop();
+            app.icon = menuIcon(entry);
+            app.summary = Koi::tr("Local AppImage");
+            if (reconcileLauncher(entry)) owned.insert(app.desktop);
+        }
         entry.host = host;
         if ((!entry.source || entry.source->isEmpty()) && !catalog.monitorOnly) entry.suggestion = updateHint(entry.path());
         app.image = std::make_shared<Entry>(entry);
-        if (readSmall(app.desktop) == launcher(entry)) owned.insert(app.desktop);
         catalog.apps.append(app);
     }
     catalog.apps.removeIf([&](const App &app) {

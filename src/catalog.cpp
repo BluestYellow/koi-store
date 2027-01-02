@@ -19,7 +19,9 @@
 
 namespace Store {
 QString App::key() const {
-    return QString::number(int(source)) + "|" + scope + "|" + origin + (isRuntime ? "|runtime/" : "|") + ref + "|" + id + "|" + arch + "|" + desktop +
+    // The AppImage UUID identifies the installation even in the headless monitor.
+    return QString::number(int(source)) + "|" + scope + "|" + origin + (isRuntime ? "|runtime/" : "|") + ref + "|" + id + "|" + arch + "|" +
+           (source == Source::AppImage ? QString() : desktop) +
            (source == Source::Apt && desktop.isEmpty() && listing ? "|" + listing->component : QString());
 }
 

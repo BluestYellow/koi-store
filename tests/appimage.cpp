@@ -179,6 +179,27 @@ int main(int argc, char **argv) {
     CHECK(generated.contains("Icon="+icon.toUtf8()));
     CHECK(!generated.contains("do-not-import") && generated.contains(target.id.toUtf8()));
     CHECK(QProcess::execute("desktop-file-validate",{first.desktop()}) == 0);
+    // Both preview launchers have a known template. Preserve hand-edited files.
+    for (auto command : {"/.local/lib/koi-store-appimage-test/koi-store","/.local/bin/koi-store-appimage-test"}) {
+        auto preview = generated;
+        const int exec = preview.indexOf("\nExec=")+6;
+        preview.replace(exec,preview.indexOf(" --launch-appimage",exec)-exec,
+                        (QDir::homePath()+command).toUtf8());
+        CHECK(writeFile(first.desktop(),preview+"Comment=custom\n"));
+        Store::Catalog custom;
+        addInstalled(custom);
+        CHECK(launcher.open(QIODevice::ReadOnly) && launcher.readAll() == preview+"Comment=custom\n");
+        launcher.close();
+        CHECK(!apply({Change::Remove,first}).isEmpty());
+        CHECK(writeFile(first.desktop(),preview));
+        Store::Catalog migrated;
+        migrated.apps << shortcut;
+        addInstalled(migrated);
+        CHECK(migrated.apps.size() == 1 && migrated.apps.first().source == Store::Source::AppImage);
+        CHECK(launcher.open(QIODevice::ReadOnly) && launcher.readAll() == generated);
+        launcher.close();
+        CHECK(lookup(first.id).current == first.current && lookup(first.id).source == first.source);
+    }
     CHECK(apply({Change::Preference,first,{},true}).isEmpty());
     first = lookup(target.id);
     CHECK(first.current.withoutFuse);
@@ -187,6 +208,8 @@ int main(int argc, char **argv) {
     monitor.monitorOnly = true;
     addInstalled(monitor);
     CHECK(monitor.apps.size() == 1 && monitor.apps.front().image->source == source);
+    CHECK(monitor.apps.front().desktop.isEmpty() && monitor.apps.front().icon.isEmpty());
+    CHECK(monitor.apps.front().key() == inventory.apps.front().key());
     QByteArray payload = two;
     QString expected = next.image.digest;
     int downloads = 0;
@@ -201,6 +224,10 @@ int main(int argc, char **argv) {
     };
     checkUpdates(monitor,{},fetch);
     CHECK(monitor.pendingUpdates().size() == 1);
+    Store::Catalog visible;
+    addInstalled(visible);
+    visible.retainUpdates(monitor,false,{},{});
+    CHECK(visible.pendingUpdates().size() == 1 && visible.canUpdate(visible.apps.first()));
     auto update = monitor.apps.first();
     std::stop_source stop;
     stop.request_stop();
