@@ -1,3 +1,8 @@
+#include "imageupdates.h"
+#include "updatepolicy.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "appimage.h"
 #include <QCoreApplication>
 #include <QDebug>
@@ -55,5 +60,76 @@ int main(int argc,char **argv) {
                           "https://user:pass@example.org/t.AppImage","https://example.org:1234/a.AppImage",
                           "https://example.org/a.AppImage#secret","https://example.org/a.AppImage?token=test",
                           "https://github.com/user/../repo","https://example.org/dir/*"}) CHECK(!validSource(s));
+    CHECK(!publicAddress("127.0.0.1") && !publicAddress("::1") && !publicAddress("::ffff:10.1.2.3"));
+    CHECK(!publicAddress("169.254.169.254") && !publicAddress("fc00::2") && publicAddress("1.1.1.1"));
+    CHECK(!allowedRedirect(QUrl("https://example.org/file"),QUrl("https://other.org/file")));
+    CHECK(!allowedRedirect(QUrl("https://example.org/file"),QUrl("http://example.org/file")));
+    CHECK(allowedRedirect(QUrl("https://github.com/o/r/releases/download/v2/a.AppImage"),
+                          QUrl("https://release-assets.githubusercontent.com/a?sig=download")));
+    Entry entry{newId()};
+    entry.current = {"Demo","1.0",QString(64,'a'),false,true,true,4096};
+    entry.source = embedded(github);
+    const QString digest(64,'b');
+    const QJsonObject asset{{"name","LocalSend-2.0-linux-x86-64.AppImage"},{"size",12345},
+                            {"digest","sha256:"+digest}};
+    QJsonObject release{{"tag_name","v2.0"},{"assets",QJsonArray{asset}}};
+    int requests = 0;
+    Fetch fetch = [&](const Transfer &request) -> Response {
+        ++requests;
+        if (request.url.toString() != "https://api.github.com/repos/localsend/localsend/releases/latest") return {};
+        return {QJsonDocument(release).toJson()};
+    };
+    Store::App app;
+    app.id = entry.id;
+    app.name = entry.current.name;
+    app.installed = app.graphical = true;
+    app.version = entry.current.version;
+    app.source = Store::Source::AppImage;
+    app.image = std::make_shared<Entry>(entry);
+    Store::Catalog catalog;
+    catalog.apps << app;
+    catalog.prepareIndex();
+    CHECK(catalog.pendingUpdates().isEmpty());
+    checkUpdates(catalog,{},fetch);
+    CHECK(requests == 1 && catalog.checkedSource(app.source));
+    auto pending = catalog.pendingUpdates();
+    CHECK(pending.size() == 1 && pending[0].next == "2.0" && pending[0].updateBytes == 12345);
+    CHECK(pending[0].image->offer.sha256 == digest && catalog.canUpdate(pending[0]));
+    CHECK(Store::scheduleUpdates(catalog,true,false).manual == 1);
+    CHECK(Store::scheduleUpdates(catalog,true,false).automatic.isEmpty());
+    Store::Catalog reload;
+    reload.apps << app;
+    reload.retainUpdates(catalog,false,{},{});
+    CHECK(reload.apps.first().next == "2.0" && reload.canUpdate(reload.apps.first()));
+    release["assets"] = QJsonArray{asset,asset};
+    checkUpdates(reload,{},fetch);
+    reload.retainUpdates(catalog,true,{},{});
+    CHECK(reload.incomplete.contains(app.source) && reload.pendingUpdates().isEmpty());
+    release["assets"] = QJsonArray{asset};
+    for (auto tag : {"v0.9","v1.0"}) {
+        release["tag_name"] = tag;
+        checkUpdates(catalog,{},fetch);
+        CHECK(catalog.pendingUpdates().isEmpty());
+    }
+    entry.source = QString();
+    app.image = std::make_shared<Entry>(entry);
+    reload.apps = {app};
+    requests = 0;
+    checkUpdates(reload,{},fetch);
+    reload.retainUpdates(catalog,false,{},{});
+    CHECK(!requests && !reload.apps.first().image->checked && reload.pendingUpdates().isEmpty());
+    entry.source = "https://example.org/demo.AppImage.zsync";
+    QByteArray target = "demo-2.AppImage";
+    auto zsync = [&](const Transfer &) -> Response {
+        return {"zsync: 0.6.2\nLength: 5000\nSHA-1: "+QByteArray(40,'d')+"\nURL: "+target+"\n\nbinary"};
+    };
+    auto result = resolve(entry,zsync);
+    CHECK(result.error.isEmpty() && result.offer.url == "https://example.org/demo-2.AppImage" && result.offer.bytes == 5000);
+    target = "https://unrelated.example/demo.AppImage";
+    CHECK(!resolve(entry,zsync).error.isEmpty());
+    entry.source = "https://example.org/demo.AppImage";
+    auto direct = [](const Transfer &t) -> Response { return {{},t.head ? 9999 : 0,"tag"}; };
+    CHECK(resolve(entry,direct).offer.bytes == 9999);
+    CHECK(!resolve(entry,[](const Transfer &) -> Response { return {}; }).error.isEmpty());
     return 0;
 }

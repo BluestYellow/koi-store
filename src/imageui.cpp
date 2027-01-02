@@ -94,6 +94,14 @@ void Window::reviewImage(const Image::Review &review,Image::Host host,std::share
     body->addWidget(paragraph(Koi::tr("Only run software you trust. This app can access your personal files."),false));
     body->addWidget(paragraph(Koi::tr("Koi keeps the original. Copies use a separate location and may use a different profile.")));
     auto mode = launchChoice(panel(body),image,host,true);
+    QCheckBox *updates = nullptr;
+    if (!target && !review.suggestion.isEmpty()) {
+        auto source = panel(body);
+        updates = Controls::checkBox(Koi::tr("Check this source for updates"));
+        updates->setObjectName("imageSourceChoice");
+        source->addWidget(updates);
+        source->addWidget(Controls::detailValue(review.suggestion));
+    }
     auto technical = Controls::disclosure(Koi::tr("File details"));
     body->addWidget(technical);
     auto facts = paragraph(Koi::tr("Install folder") + "\n" + Image::root() + "\nSHA-256  " + image.digest);
@@ -141,7 +149,9 @@ void Window::reviewImage(const Image::Review &review,Image::Host host,std::share
         Image::Entry entry;
         if (target) entry = *target;
         else entry.id = Image::newId();
-        saveImage({target ? Image::Change::Replace : Image::Change::Install,entry,review,mode->isChecked()});
+        Image::Request request{target ? Image::Change::Replace : Image::Change::Install,entry,review,mode->isChecked()};
+        if (updates) request.source = updates->isChecked() ? review.suggestion : QString();
+        saveImage(request);
     }
 }
 
@@ -156,6 +166,8 @@ void Window::saveImage(const Image::Request &request) {
     QString verb;
     switch (request.change) {
     case Image::Change::Install: verb = QT_TRANSLATE_NOOP("Koi","Install"); break;
+    case Image::Change::Configure: verb = QT_TRANSLATE_NOOP("Koi","Change update source"); break;
+    case Image::Change::Update: verb = QT_TRANSLATE_NOOP("Koi","Update"); break;
     case Image::Change::Preference: verb = QT_TRANSLATE_NOOP("Koi","Save launch mode"); break;
     case Image::Change::Replace: verb = QT_TRANSLATE_NOOP("Koi","Replace"); break;
     case Image::Change::Rollback: verb = QT_TRANSLATE_NOOP("Koi","Roll Back"); break;
@@ -164,8 +176,10 @@ void Window::saveImage(const Image::Request &request) {
     perform(app,verb,Koi::tr("Saving AppImage changes…"),[request] {
         auto error = Image::apply(request);
         return Result{error.isEmpty(),error};
-    },[this](Result result) {
+    },[this,request](Result result) {
         if (!result.ok) notice(Koi::tr("AppImage change failed."),result.text);
+        else if (request.change == Image::Change::Configure && request.source && !request.source->isEmpty() &&
+                 selected && selected->id == request.target.id) reload(false,true);
         else reload(false,false,Koi::tr("AppImage changes saved."));
     });
 }
@@ -197,6 +211,95 @@ void Window::repairImage(const Image::Revision &image, App candidate) {
             else reload(false,false,Koi::tr("Legacy FUSE support installed. Review the app again."));
         });
     });
+}
+
+QList<Image::Request> Window::chooseImageSources() {
+    QList<Image::Request> choices;
+    for (const auto &app : std::as_const(catalog.apps)) {
+        if (app.source == Source::AppImage && app.image && !app.image->source && !app.image->suggestion.isEmpty())
+            choices.append({Image::Change::Configure,*app.image});
+    }
+    if (choices.isEmpty()) return {};
+    QDialog dialog(this);
+    auto body = dialogBody(dialog,Koi::tr("AppImage Updates"));
+    dialog.setFixedWidth(dialogWidth(*this,520));
+    body->addWidget(paragraph(Koi::tr("Choose which AppImages to check for updates. Only select sources you trust. You can change these choices on each app’s page."),false));
+    auto area = new QScrollArea;
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    Controls::useScrollBar(area);
+    auto sheet = new QWidget;
+    auto rows = new QVBoxLayout(sheet);
+    rows->setContentsMargins(0,0,8,0);
+    QList<QCheckBox *> checks;
+    for (const auto &request : std::as_const(choices)) {
+        const auto &entry = request.target;
+        auto box = panel(rows);
+        auto choice = Controls::checkBox(entry.current.name);
+        choice->setObjectName("imageSourceChoice");
+        choice->setAccessibleDescription(entry.suggestion);
+        choice->setMinimumWidth(0);
+        choice->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        box->addWidget(choice);
+        auto source = Controls::detailValue(entry.suggestion);
+        box->addWidget(source);
+        checks << choice;
+    }
+    rows->addStretch();
+    area->setWidget(sheet);
+    sheet->setAutoFillBackground(false);
+    body->addWidget(area,1);
+    auto buttons = row(body);
+    auto skip = button(Koi::tr("Skip for Now"),"cancel");
+    auto save = button(Koi::tr("Save and Check"),"action");
+    buttons->addWidget(skip);
+    buttons->addStretch();
+    buttons->addWidget(save);
+    skip->setDefault(true);
+    connect(skip,&QPushButton::clicked,&dialog,&QDialog::reject);
+    connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
+    dialog.resize(dialog.width(),qMin(460,205+int(choices.size())*104));
+    if (dialog.exec() != QDialog::Accepted) return {};
+    for (int i=0;i<checks.size();++i)
+        choices[i].source = checks[i]->isChecked() ? choices.at(i).target.suggestion : QString();
+    return choices;
+}
+
+void Window::editImageSource(const Image::Entry &entry) {
+    if (loading) return;
+    QDialog dialog(this);
+    auto body = dialogBody(dialog,Koi::tr("AppImage Update Source"));
+    dialog.setFixedWidth(dialogWidth(*this,510));
+    auto title = label(entry.current.name,17,QFont::DemiBold);
+    title->setWordWrap(true);
+    body->addWidget(title);
+    body->addWidget(paragraph(Koi::tr("Enter a GitHub project URL or an HTTPS link to an AppImage or .zsync file. Only enable sources you trust."),false));
+    auto input = Controls::textField(body,Koi::tr("Update source"),entry.source && !entry.source->isEmpty() ?
+                                     *entry.source : entry.suggestion);
+    input->setObjectName("imageSource");
+    input->setCursorPosition(0);
+    body->addWidget(paragraph(Koi::tr("GitHub checks the latest stable release. Direct AppImage links only detect changes in file size.")));
+    auto buttons = row(body);
+    auto cancel = button(Koi::tr("Cancel"),"cancel");
+    buttons->addWidget(cancel);
+    cancel->setDefault(true);
+    connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
+    buttons->addStretch();
+    if (entry.source && !entry.source->isEmpty()) {
+        auto disable = button(Koi::tr("Disable"),"secondary");
+        buttons->addWidget(disable);
+        connect(disable,&QPushButton::clicked,&dialog,[&dialog] { dialog.done(2); });
+    }
+    auto save = button(Koi::tr("Save and Check"),"action");
+    auto validate = [input,save] { save->setEnabled(Image::validSource(input->text().trimmed())); };
+    connect(input,&QLineEdit::textChanged,&dialog,validate);
+    validate();
+    buttons->addWidget(save);
+    connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
+    const auto choice = dialog.exec();
+    if (!choice || loading || smoke) return;
+    saveImage({Image::Change::Configure,entry,{},false,choice == 2 ? QString() : input->text().trimmed()});
 }
 
 void Window::imageDetail(QVBoxLayout *body,QHBoxLayout *actions,const App &app,const PackageReview &review) {
@@ -237,6 +340,32 @@ void Window::imageDetail(QVBoxLayout *body,QHBoxLayout *actions,const App &app,c
         whenIdle(repair);
         options->addWidget(repair,0,Qt::AlignLeft);
         connect(repair,&QPushButton::clicked,this,[this,image,candidate] { repairImage(image,*candidate); });
+    }
+    auto updates = panel(body);
+    auto line = row(updates);
+    line->addWidget(label(Koi::tr("Updates"),15,QFont::DemiBold));
+    line->addStretch();
+    const bool enabled = entry->source && !entry->source->isEmpty();
+    if (enabled) {
+        auto check = button(Koi::tr("Check for Updates"),"secondary");
+        whenIdle(check);
+        line->addWidget(check);
+        connect(check,&QPushButton::clicked,this,[this] { reload(false,true); });
+    }
+    auto configure = button(enabled ? Koi::tr("Edit Source…") : Koi::tr("Set Up Updates…"),"secondary");
+    whenIdle(configure);
+    line->addWidget(configure);
+    connect(configure,&QPushButton::clicked,this,[this,entry] { editImageSource(*entry); });
+    if (enabled) {
+        if (!entry->checkError.isEmpty()) updates->addWidget(paragraph(entry->checkError,false));
+        else if (!app.next.isEmpty())
+            updates->addWidget(paragraph(Koi::tr("Available: %1  ·  %2").arg(app.next,updateSize({app})),false));
+        else if (entry->checked) updates->addWidget(paragraph(Koi::tr("No update found."),false));
+        updates->addWidget(Controls::detailValue(*entry->source));
+    } else {
+        updates->addWidget(paragraph(entry->suggestion.isEmpty()
+            ? Koi::tr("Add an update source to include this AppImage in Updates.")
+            : Koi::tr("This AppImage suggests an update source. Review it to enable checks.")));
     }
     if (!entry->previous.digest.isEmpty()) {
         auto prior = row(panel(body));

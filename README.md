@@ -43,7 +43,7 @@ Building from source requires CMake 3.22+, a C++20 compiler, Qt 6.8+, AppStream 
 
 ```sh
 sudo apt install git g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins \
-    libappstream-dev libapt-pkg-dev libpackagekit-glib2-dev libflatpak-dev \
+    libappstream-dev libapt-pkg-dev libpackagekit-glib2-dev libflatpak-dev libcurl4-openssl-dev \
     packagekit flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core appstream desktop-file-utils gzip dpkg-dev bubblewrap squashfs-tools
 ```
 

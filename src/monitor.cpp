@@ -116,7 +116,7 @@ void Window::updateOptions() {
     options->setCurrentIndex(autoMode);
     body->addWidget(options);
     body->addWidget(paragraph(Koi::tr("Automatic checks run every six hours from sign-in, including while the window is closed. Cutefish handles system update notifications when its update service is available."),false));
-    body->addWidget(paragraph(Koi::tr("Automatic installation applies to stable Flathub apps in your account and their dependencies. System installations, other remotes, APT, Homebrew, and changes to the reviewed permissions require manual review."),false));
+    body->addWidget(paragraph(Koi::tr("Automatic installation applies to stable Flathub apps in your account and their dependencies. System installations, other remotes, APT, Homebrew, AppImages, and changes to the reviewed permissions require manual review."),false));
     auto buttons = row(body);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     auto save = button(Koi::tr("Save"),"action");

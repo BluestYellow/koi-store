@@ -40,6 +40,16 @@ dpkg-deb -x "$deb" "$root/image"
 cd "$root/image"
 test ! -e etc/xdg/autostart
 test "$(find . -type f -perm /111)" = ./usr/bin/koi-store
+case $(readelf -d usr/bin/koi-store) in
+    *libcurl-gnutls.so.4*) curl_package=libcurl3t64-gnutls ;;
+    *libcurl.so.4*) curl_package=libcurl4t64 ;;
+    *) echo "Missing libcurl shared library" >&2; exit 1 ;;
+esac
+curl_deps=$(echo "$deps" | tr ',' '\n' | awk '$1 ~ /^libcurl/ { print $1 }' | sort -u)
+if test "$curl_deps" != "$curl_package"; then
+    echo "Expected only $curl_package for AppImage downloads" >&2
+    exit 1
+fi
 test -s usr/share/applications/org.koi.Store.desktop
 grep -q "application/vnd.appimage;" usr/share/applications/org.koi.Store.desktop
 if echo "$deps" | grep -Eq "(^|, *)(fuse|fuse3|libfuse2t64)(,| |$)"; then exit 1; fi

@@ -121,7 +121,7 @@ void Window::syncAction() {
         changeButton->setText(current ? Koi::tr("Installing…") : Koi::tr("Install"));
     const bool scheduled = queue.contains(*selected) || completedUpdates.contains(selected->updateId());
     if (scheduled && !current) changeButton->setText(queue.contains(*selected) ? Koi::tr("Queued") : Koi::tr("Done"));
-    const bool uncertain = selected->installed && !selected->next.isEmpty() && !catalog.checkedSource(selected->source);
+    const bool uncertain = selected->installed && !selected->next.isEmpty() && !catalog.canUpdate(*selected);
     if (uncertain && !scheduled) changeButton->setText(Koi::tr("Check source first"));
     changeButton->setEnabled(!uncertain && (!loading || queue.current.has_value()) && !scheduled &&
                              (!inspecting && (selected->installed ? details.plan.blocked.isEmpty() : details.canInstall())));
@@ -140,6 +140,7 @@ void Window::catalogWarning(const QString &completion, bool updates) {
     if (catalog.incomplete.contains(Source::Flatpak)) providers << "Flatpak";
     if (catalog.incomplete.contains(Source::Apt)) providers << "APT";
     if (catalog.incomplete.contains(Source::Brew)) providers << "Homebrew";
+    if (catalog.incomplete.contains(Source::AppImage)) providers << "AppImage";
     const auto warning = Koi::tr("Incomplete results from %1. Check Software Sources or retry.").arg(providers.join(", "));
     notice(completion.isEmpty() ? warning : completion + " · " + warning,catalog.warnings.join("\n\n"));
     retryCatalog->setProperty("updates",updates);

@@ -1,3 +1,4 @@
+#include "imageupdates.h"
 #include "store.h"
 #include "i18n.h"
 #include "brewsetup.h"
@@ -697,9 +698,9 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
     return catalog;
 }
 
-Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background, CatalogReady progress) {
+Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background, CatalogReady progress, const QString &imageId) {
     const auto includes = [&](Source source) { return !only || source == *only; };
-    return readSources([&](Catalog &data) {
+    auto catalog = readSources([&](Catalog &data) {
         addFlatpaks(data, refresh && includes(Source::Flatpak), checkUpdates && includes(Source::Flatpak));
     },[&](Catalog &data) {
         if (refresh && !background && checkUpdates && includes(Source::Apt)) {
@@ -707,9 +708,12 @@ Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool b
             if (!result.ok) data.warnings << "APT refresh — " + result.text;
         }
         addDebian(data);
+        Image::addInstalled(data);
     },[&](Catalog &data) {
         addBrew(data, checkUpdates && includes(Source::Brew), brewPath());
     },std::move(progress),background);
+    if (checkUpdates && includes(Source::AppImage)) Image::checkUpdates(catalog,imageId);
+    return catalog;
 }
 
 void sortCatalog(Catalog &catalog) {

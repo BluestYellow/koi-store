@@ -193,7 +193,9 @@ QString apply(const Request &request) {
             return Koi::tr("Choose a valid HTTPS update source.");
         entry.source = request.source;
     }
-    const bool copying = installing || request.change == Change::Replace;
+    const bool updating = request.change == Change::Update;
+    const bool restore = updating && !old.previous.digest.isEmpty() && old.previous.digest == request.review.image.digest;
+    const bool copying = installing || request.change == Change::Replace || (updating && !restore);
     if (copying) {
         const auto &review = request.review;
         if (!review.error.isEmpty() || !valid(review.image)) return changed;
@@ -227,9 +229,11 @@ QString apply(const Request &request) {
                 return failed;
             }
         }
-    } else if (request.change == Change::Rollback) {
+    } else if (request.change == Change::Rollback || restore) {
         if (entry.previous.digest.isEmpty()) return changed;
         std::swap(entry.current,entry.previous);
+        if (restore) entry.current.withoutFuse = old.current.withoutFuse;
+        if (!valid(entry.current)) return changed;
     } else if (request.change == Change::Preference) {
         entry.current.withoutFuse = request.withoutFuse;
         if (!valid(entry.current)) return changed;
@@ -260,12 +264,12 @@ QString apply(const Request &request) {
 }
 
 void addInstalled(Catalog &catalog) {
-    if (catalog.monitorOnly) return;
     auto entries = installed();
     if (entries.isEmpty()) return;
     auto host = probe();
     QSet<QString> owned;
     for (auto &entry : entries) {
+        if (catalog.monitorOnly && (!entry.source || entry.source->isEmpty())) continue;
         App app;
         app.source = Source::AppImage;
         app.id = entry.id;
@@ -278,7 +282,7 @@ void addInstalled(Catalog &catalog) {
         app.icon = menuIcon(entry);
         app.summary = Koi::tr("Local AppImage");
         entry.host = host;
-        if (!entry.source && !catalog.monitorOnly) entry.suggestion = updateHint(entry.path());
+        if ((!entry.source || entry.source->isEmpty()) && !catalog.monitorOnly) entry.suggestion = updateHint(entry.path());
         app.image = std::make_shared<Entry>(entry);
         if (readSmall(app.desktop) == launcher(entry)) owned.insert(app.desktop);
         catalog.apps.append(app);

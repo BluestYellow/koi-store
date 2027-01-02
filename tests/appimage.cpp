@@ -1,3 +1,8 @@
+#include "imageupdates.h"
+#include "activity.h"
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QImage>
 #include "store.h"
 #include "appimage.h"
@@ -163,6 +168,52 @@ int main(int argc, char **argv) {
     CHECK(apply({Change::Preference,first,{},true}).isEmpty());
     first = lookup(target.id);
     CHECK(first.current.withoutFuse);
+    // Exercise the same replacement path as an online update with a local response.
+    Store::Catalog monitor;
+    monitor.monitorOnly = true;
+    addInstalled(monitor);
+    CHECK(monitor.apps.size() == 1 && monitor.apps.front().image->source == source);
+    QByteArray payload = two;
+    QString expected = next.image.digest;
+    int downloads = 0;
+    Fetch fetch = [&](const Transfer &request) -> Response {
+        if (request.file) {
+            ++downloads;
+            request.file->write(payload);
+            return {{},payload.size()};
+        }
+        QJsonObject asset{{"name","demo-x86_64.AppImage"},{"size",two.size()},{"digest","sha256:"+expected}};
+        return {QJsonDocument(QJsonObject{{"tag_name","v2"},{"assets",QJsonArray{asset}}}).toJson()};
+    };
+    checkUpdates(monitor,{},fetch);
+    CHECK(monitor.pendingUpdates().size() == 1);
+    auto update = monitor.apps.first();
+    std::stop_source stop;
+    stop.request_stop();
+    CHECK(installUpdate(update,{},stop.get_token(),fetch).canceled && !downloads);
+    expected = QString(64,'b');
+    CHECK(!installUpdate(update,{},{},fetch).ok && !downloads);
+    expected = next.image.digest;
+    payload[340] = 'x';
+    CHECK(!installUpdate(update,{},{},fetch).ok && downloads == 1);
+    CHECK(lookup(target.id).current == first.current);
+    payload = two;
+    CHECK(installUpdate(update,{},{},fetch).ok);
+    auto upgraded = lookup(target.id);
+    CHECK(upgraded.current.digest == expected && upgraded.current.withoutFuse && upgraded.source == source);
+    CHECK(upgraded.previous == first.current && upgraded.desktop() == first.desktop());
+    CHECK(Store::Job(update,Store::Action::Update).installedVersion({}) == "2");
+    CHECK(!installUpdate(update,{},{},fetch).ok);
+    CHECK(apply({Change::Rollback,upgraded}).isEmpty());
+    monitor = {};
+    addInstalled(monitor);
+    checkUpdates(monitor,{},fetch);
+    CHECK(installUpdate(monitor.apps.first(),{},{},fetch).ok);
+    CHECK(lookup(target.id).current.digest == expected);
+    CHECK(apply({Change::Remove,lookup(target.id)}).isEmpty());
+    CHECK(writeFile(file,one));
+    CHECK(apply({Change::Install,target,review,true,source}).isEmpty());
+    first = lookup(target.id);
     CHECK(writeFile(file,two));
     CHECK(apply({Change::Replace,first,next}).isEmpty());
     auto second = lookup(target.id);

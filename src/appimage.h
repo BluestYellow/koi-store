@@ -29,6 +29,7 @@ struct Compatibility {
     QString warning;
 };
 QString copyDigest(const QString &path, QIODevice *copy = nullptr);
+QString zsyncDigest(const QString &path);
 QString updateHint(const QString &path);
 bool validSource(const QString &source);
 Review inspect(const QString &path);
@@ -49,10 +50,11 @@ struct Entry {
     QString suggestion = {};
     Update offer = {};
     QString checkError = {};
+    bool checked = false;
     QString path() const;
     QString desktop() const;
 };
-enum class Change { Install, Replace, Rollback, Preference, Remove, Configure };
+enum class Change { Install, Replace, Rollback, Preference, Remove, Configure, Update };
 struct Request {
     Change change;
     Entry target;

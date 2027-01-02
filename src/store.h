@@ -64,6 +64,7 @@ struct Catalog {
     QStringList warnings;
     // No warning can also mean that this snapshot only read the inventory.
     QSet<Source> incomplete, confirmedUpdates;
+    bool canUpdate(const App &app) const;
     bool checkedSource(Source source) const {
         return confirmedUpdates.contains(source) && !incomplete.contains(source);
     }
@@ -138,7 +139,7 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable);
 using CatalogReady = std::function<void(Catalog)>;
 using Reader = std::function<void(Catalog &)>;
 Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady progress = {}, bool monitorOnly = false);
-Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false, CatalogReady progress = {});
+Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false, CatalogReady progress = {}, const QString &imageId = {});
 void sortCatalog(Catalog &catalog);
 Deb inspectDeb(const QString &path);
 Result refreshApt();

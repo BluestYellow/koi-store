@@ -212,6 +212,13 @@ static QString hint(QFile &file,qint64 end) {
     return {};
 }
 
+QString zsyncDigest(const QString &path) {
+    QFile file(path);
+    if (!openRegular(file)) return {};
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    return hash.addData(&file) ? QString::fromLatin1(hash.result().toHex()) : QString();
+}
+
 QString updateHint(const QString &path) {
     QFile file(path);
     if (!openRegular(file)) return {};
