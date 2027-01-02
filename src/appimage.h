@@ -7,6 +7,7 @@ struct Revision {
     QString name, version, digest;
     bool legacy = false, extract = false, withoutFuse = false;
     qint64 bytes = 0;
+    bool operator==(const Revision &) const = default;
 };
 struct Review {
     Revision image;
@@ -23,4 +24,25 @@ QString copyDigest(const QString &path, QIODevice *copy = nullptr);
 Review inspect(const QString &path);
 Compatibility check(const Revision &image, Host host);
 Host probe();
+}
+
+namespace Store::Image {
+struct Entry {
+    QString id;
+    Revision current, previous;
+    QString path() const;
+    QString desktop() const;
+};
+enum class Change { Install, Replace, Rollback, Preference, Remove };
+struct Request {
+    Change change;
+    Entry target;
+    Review review = {};
+    bool withoutFuse = false;
+};
+QString newId();
+QString root();
+Entry lookup(const QString &id);
+QList<Entry> installed();
+QString apply(const Request &request);
 }
