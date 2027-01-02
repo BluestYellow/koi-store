@@ -1,3 +1,4 @@
+#include "imageupdates.h"
 #include "activity.h"
 #include "i18n.h"
 #include "monitorentry.h"
@@ -114,6 +115,13 @@ QString App::updateId() const {
     return source == Source::Apt ? "apt/" + id + "/" + arch : key();
 }
 
+bool Catalog::canUpdate(const App &app) const {
+    if (app.lastKnownOnly) return false;
+    if (app.source != Source::AppImage) return checkedSource(app.source);
+    return app.image && app.image->checked && !app.image->offer.url.isEmpty() &&
+        !app.next.isEmpty() && app.next == app.image->offer.version && app.image->checkError.isEmpty();
+}
+
 QList<App> Catalog::pendingUpdates() const {
     QList<App> result;
     for (int index : search(Filter::Updates,{})) result.append(apps.at(index));
@@ -127,7 +135,7 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
     for (const auto &app : before.apps) {
         if (!app.installed || app.next.isEmpty() || completed.contains(app.updateId())) continue;
         const bool queried = app.source == Source::Apt || (checking && (!only || app.source == *only));
-        if (queried && checkedSource(app.source)) continue;
+        if (app.source != Source::AppImage && queried && checkedSource(app.source)) continue;
         pending.insert(app.updateId(),app);
     }
     if (pending.isEmpty()) return;
@@ -139,6 +147,15 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
         if (!app.next.isEmpty()) continue;
         auto old = pending.constFind(key);
         if (old != pending.cend() && app.version == old->version) {
+            if (app.source == Source::AppImage) {
+                if (!app.image || !old->image || app.image->checked || app.image->source != old->image->source ||
+                    app.image->current.digest != old->image->current.digest ||
+                    Image::rejectedUpdate(*app.image,old->image->offer)) continue;
+                auto entry = std::make_shared<Image::Entry>(*app.image);
+                entry->offer = old->image->offer;
+                entry->checked = old->image->checked;
+                app.image = entry;
+            }
             app.next = old->next;
             app.catalogCommit = old->catalogCommit;
             app.updateBytes = old->updateBytes;
@@ -149,7 +166,7 @@ void Catalog::retainUpdates(const Catalog &before, bool checking, std::optional<
     // installation. A later complete inventory can retire it normally.
     const bool indexed = indexedSize == apps.size();
     for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
-        if (observed.contains(it.key())) continue;
+        if (it->source == Source::AppImage || observed.contains(it.key())) continue;
         // Homebrew is optional on first use. Its disappearance after a known
         // pending upgrade is an outage, even if there was no command to run.
         if (it->source == Source::Brew && brew.isEmpty() && !incomplete.contains(Source::Brew)) {

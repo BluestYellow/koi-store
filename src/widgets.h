@@ -14,6 +14,7 @@ bool cacheDialog(QWidget *parent, const Store::App &app, const QStringList &fold
 void packageSummary(QVBoxLayout *body, const Store::App &app, const Store::Preview &preview,
                     const Store::PackageReview &review);
 QWidget *technicalDetails(const Store::PackageReview &review, const Store::Preview &preview);
+QWidget *fileLocation(const QString &value, const QString &path);
 void requireAccessConsent(QVBoxLayout *layout, QPushButton *confirm);
 bool installDialog(QWidget *parent, const Store::App &app, const Store::Preview &preview);
 int dialogWidth(const QWidget &parent, int base);

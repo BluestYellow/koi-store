@@ -1,3 +1,4 @@
+#include "imageupdates.h"
 #include "store.h"
 #include "i18n.h"
 #include "brewsetup.h"
@@ -483,6 +484,9 @@ Result transact(const App &app, Action action, const QString &brew, const Progre
         return run(brew, {action == Action::Install ? "install" : action == Action::Update ? "upgrade" : "uninstall",
                           "--formula", target}, -1,onLine);
     }
+    case Source::AppImage:
+        if (action == Action::Update) return Image::installUpdate(app,progress,stop);
+        break;
     case Source::Desktop: break;
     }
     return {false, Koi::tr("This application has no supported package manager.")};

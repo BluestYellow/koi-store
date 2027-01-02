@@ -6,6 +6,6 @@ Icon=org.koi.Store
 Exec=koi-store -- %u
 Terminal=false
 Categories=Settings;PackageManager;Qt;
-MimeType=application/vnd.flatpak;application/vnd.flatpak.ref;application/vnd.flatpak.repo;x-scheme-handler/appstream;application/vnd.debian.binary-package;application/x-deb;
+MimeType=application/vnd.appimage;application/vnd.flatpak;application/vnd.flatpak.ref;application/vnd.flatpak.repo;x-scheme-handler/appstream;application/vnd.debian.binary-package;application/x-deb;
 Keywords=Apps;Software;Flatpak;APT;Homebrew;Debian;
 StartupNotify=true

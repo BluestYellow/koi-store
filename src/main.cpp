@@ -1,10 +1,13 @@
 #include "controls.h"
+#include "appimage.h"
+#include <QMessageBox>
 #include "i18n.h"
 #include "window.h"
 #include "sources.h"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
+#include <QDir>
 #include <QLocale>
 #include <QUrl>
 #include <QDBusConnection>
@@ -60,6 +63,9 @@ int main(int argc, char **argv) {
     parser.addOption({"smoke-test", "Render the interface offscreen and exit without installing software."});
 #endif
     parser.addOption({"show-app", Koi::tr("Open a catalog entry by package ID."), "id"});
+    parser.addOption({"launch-appimage",Koi::tr("Open a managed AppImage by installation ID."),"id"});
+    parser.addOption({"run-appimage-once",Koi::tr("Run one reviewed local AppImage."),"sha256"});
+    parser.addOption({"without-fuse",Koi::tr("Use extraction for a one-time launch.")});
     parser.process(app);
     const auto path = parser.positionalArguments().value(0);
 #ifdef STORE_UI_TESTS
@@ -67,6 +73,26 @@ int main(int argc, char **argv) {
 #else
     constexpr bool smoke = false;
 #endif
+    // Menu launches need an independent lifetime, even when a store window is open.
+    if (parser.isSet("launch-appimage") || parser.isSet("run-appimage-once")) {
+        const auto id = parser.value("launch-appimage");
+        const auto digest = parser.value("run-appimage-once");
+        const bool extract = parser.isSet("without-fuse");
+        if (smoke || parser.isSet("background") || parser.isSet("show-app") ||
+            (parser.isSet("launch-appimage") && parser.isSet("run-appimage-once")) ||
+            (parser.isSet("launch-appimage") ? (id.isEmpty() || !parser.positionalArguments().isEmpty() || extract)
+             : (digest.size() != 64 || parser.positionalArguments().size() != 1 || !QDir::isAbsolutePath(path)))) return 2;
+        app.setQuitOnLastWindowClosed(false);
+        QThreadPool::globalInstance()->start([&app,id,digest,path,extract] {
+            auto error = id.isEmpty() ? Store::Image::runOnce(path,digest,extract) : Store::Image::launch(id);
+            QMetaObject::invokeMethod(&app,[error] {
+                if (!error.isEmpty()) QMessageBox::warning(nullptr,Koi::tr("AppImage launch failed"),error);
+                QCoreApplication::exit(error.isEmpty() ? 0 : 1);
+            });
+        });
+        return app.exec();
+    }
+    if (parser.isSet("without-fuse")) return 2;
     const bool background = !smoke && parser.isSet("background");
     const int mode = QSettings().value("updates/mode",0).toInt();
     if (background && (mode < 1 || mode > 2)) return 0;
@@ -81,6 +107,12 @@ int main(int argc, char **argv) {
     const auto link = Store::appstreamId(path);
     if (path.startsWith("appstream:",Qt::CaseInsensitive) && link.isEmpty()) {
         qWarning("Invalid AppStream link.");
+        return 2;
+    }
+    const QUrl url(path);
+    if (link.isEmpty() && !path.isEmpty() && !QDir::isAbsolutePath(path) && !url.scheme().isEmpty() &&
+        (!url.isLocalFile() || (!url.host().isEmpty() && url.host() != "localhost"))) {
+        qWarning("Only local packages and AppStream links are supported.");
         return 2;
     }
     const auto file = !link.isEmpty() || path.isEmpty() ? QString() :

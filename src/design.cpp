@@ -113,6 +113,10 @@ QFont font(int size, int weight) {
 }
 
 QString style(const Theme &t) {
+    const auto location = QString(R"(
+        QTextBrowser#detailValue { background: transparent; color: %1; border: 1px solid transparent; }
+        QTextBrowser#detailValue:focus { border-color: %1; border-radius: 3px; }
+    )").arg(t.dark ? "#8ac1ff" : "#075eb8");
 #ifdef STORE_CUTEFISH_CONTROLS
     return QString(R"(
         QWidget#root, QWidget#page, QWidget#sheet, QScrollArea, QListView { background: %1; color: %2; border: 0; }
@@ -127,7 +131,7 @@ QString style(const Theme &t) {
         QScrollBar:vertical { width: 8px; background: transparent; }
         QPushButton { border: 0; padding: 0; background: transparent; }
     )").arg(t.background.name(),t.ink.name(),t.rail.name(),t.line.name(QColor::HexArgb),
-            t.muted.name(),t.accent.name(),QColor::fromRgba(cutefish::ui::color(cutefish::ui::ColorId::AlertBackground).argb()).name());
+            t.muted.name(),t.accent.name(),QColor::fromRgba(cutefish::ui::color(cutefish::ui::ColorId::AlertBackground).argb()).name()) + location;
 #else
     auto hover = t.tint;
     hover.setAlpha(hover.alpha()/2);
@@ -136,6 +140,12 @@ QString style(const Theme &t) {
     return QString(R"(
         QWidget#root, QWidget#page, QWidget#sheet, QScrollArea, QListView { background: %1; color: %2; border: 0; }
         QDialog#storeDialog { background: %1; color: %2; }
+        QCheckBox#withoutFuse, QCheckBox#imageSourceChoice, QCheckBox#updateChoice {
+            color: %2; background: transparent;
+        }
+        QCheckBox#withoutFuse:disabled, QCheckBox#imageSourceChoice:disabled, QCheckBox#updateChoice:disabled {
+            color: %5;
+        }
         QPlainTextEdit { background: transparent; border: none; color: %2; }
         QTextEdit#detailValue { background: transparent; color: %2; border: 1px solid transparent; }
         QTextEdit#detailValue:focus { border-color: %6; }
@@ -167,7 +177,7 @@ QString style(const Theme &t) {
         QProgressBar::chunk { background: %6; }
     )").arg(t.background.name(), t.ink.name(), t.rail.name(), t.line.name(QColor::HexArgb), t.muted.name(),
             t.accent.name(), t.tint.name(QColor::HexArgb), t.panel.name(), t.danger.name(),
-            hover.name(QColor::HexArgb),thumb,drag,field);
+            hover.name(QColor::HexArgb),thumb,drag,field) + location;
 #endif
 }
 

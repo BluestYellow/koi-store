@@ -1,3 +1,4 @@
+#include "appimage.h"
 #include "i18n.h"
 #include "window.h"
 #include "surface.h"
@@ -27,6 +28,7 @@
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTextBrowser>
 #include <QUrl>
 
 using namespace Widgets;
@@ -653,6 +655,20 @@ void Window::verifyUpdates(int searchTop) {
     UI_CHECK(qAbs(check->geometry().center().y() - header->rect().center().y()) <= 1);
     UI_CHECK(width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18);
     UI_CHECK(qAbs(check->geometry().center().y() - history->geometry().center().y()) <= 1);
+
+    auto snapshot = std::exchange(catalog,Catalog{});
+    const bool wasChecked = std::exchange(checked,false);
+    render();
+    UI_CHECK(capture(darkPreview ? "update-sources-dark" : "update-sources"));
+    const auto labels = container->findChildren<QLabel *>();
+    UI_CHECK(std::any_of(labels.cbegin(),labels.cend(),[](auto label) {
+        const auto text = label->text();
+        return label->isVisible() && text.contains("Flatpak") && text.contains("APT") &&
+               text.contains("Homebrew") && text.contains("AppImage");
+    }));
+    catalog = std::move(snapshot);
+    checked = wasChecked;
+    render();
 }
 
 void Window::previewCapture(const QString &name) {
@@ -1329,6 +1345,7 @@ void Window::verifyDarkTheme(Store::Deb apt, int searchTop) {
     resize(minimumSize());
     UI_CHECK(capture("narrow"));
     verifySetup("-dark");
+    verifyAppImage("-dark");
     navigate(Filter::Updates);
     UI_CHECK(capture("updates-dark"));
     verifyUpdates(searchTop);
@@ -1536,6 +1553,8 @@ void Window::verifyUi() {
     verifyInstall("install");
     verifyInstall("install-local",true);
     verifySetup("-light");
+    verifyAppImage("-light");
+    navigate(Filter::Discover);
     verifySources("sources");
     verifyDialog("confirmation");
     QTimer::singleShot(0,this,[&] {
@@ -1571,4 +1590,178 @@ void Window::verifyUi() {
         UI_CHECK(!isVisible());
     }
     QCoreApplication::exit(uiPassed ? 0 : 1);
+}
+
+void Window::verifyAppImage(const QString &suffix) {
+    QMimeData input;
+    input.setUrls({QUrl::fromLocalFile("/tmp/Local.AppImage")});
+    QDragEnterEvent drag({},Qt::CopyAction,&input,Qt::LeftButton,Qt::NoModifier);
+    dragEnterEvent(&drag);
+    UI_CHECK(drag.isAccepted());
+    App app;
+    app.source = Source::AppImage;
+    app.graphical = app.installed = true;
+    app.scope = "user";
+    app.name = "Example Editor";
+    app.icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+        "icons/Cutefish/apps/scalable/accessories-text-editor.svg");
+    app.arch = "amd64";
+    app.version = "2.0";
+    app.id = Image::newId();
+    auto record = std::make_shared<Image::Entry>();
+    record->id = app.id;
+    record->current = {app.name,app.version,QString(64,'a'),true,true,true,12345678};
+    record->suggestion = "https://github.com/example/editor/releases/latest/download/Example-*-linux-x86-64.AppImage";
+    if (darkPreview) record->previous = {app.name,"1.0",QString(64,'b'),false,true,false,12000000};
+    else record->host = {true,true,true};
+    app.image = record;
+    QTimer::singleShot(0,this,[this,suffix] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(dialog); return; }
+        auto mode = dialog->findChild<QCheckBox *>("withoutFuse");
+        auto scroll = dialog->findChild<QScrollArea *>();
+        UI_CHECK(scroll && scroll->widget() && !scroll->widget()->autoFillBackground());
+        UI_CHECK(mode && mode->isChecked());
+#ifndef STORE_CUTEFISH_CONTROLS
+        UI_CHECK(mode && mode->palette().color(QPalette::WindowText).name() == theme.ink.name());
+#endif
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/appimage-review"+suffix+".png"));
+        auto items = dialog->findChildren<QPushButton *>();
+        auto run = std::find_if(items.begin(),items.end(),[](auto b) { return b->text() == "Run Once"; });
+        UI_CHECK(run != items.end() && (*run)->isEnabled());
+        if (mode) mode->click();
+        UI_CHECK(run != items.end() && !(*run)->isEnabled());
+        dialog->reject();
+    });
+    reviewImage({record->current,"/Downloads/Example.AppImage",{}},{});
+    auto replacement = record->current;
+    replacement.withoutFuse = false;
+    QTimer::singleShot(0,this,[this] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(false); return; }
+        const auto mode = dialog->findChild<QCheckBox *>("withoutFuse");
+        UI_CHECK(mode && mode->isEnabled() && mode->isChecked());
+        dialog->reject();
+    });
+    reviewImage({replacement,"/Downloads/New.AppImage",{}},{true,true,true},record);
+    activateWindow();
+    QApplication::processEvents();
+    UI_CHECK(!loading && !writing);
+    showApp(app,{},false);
+    UI_CHECK(capture("appimage"+suffix));
+    auto area = qobject_cast<QScrollArea *>(scrollArea.data());
+    if (!area || !area->widget()) { UI_CHECK(false); return; }
+    UI_CHECK(area->horizontalScrollBar()->maximum() == 0);
+    auto page = area->widget();
+    QHash<QString,QPushButton *> actions;
+    for (auto button : page->findChildren<QPushButton *>())
+        if (button->isVisible()) actions.insert(button->text(),button);
+    UI_CHECK(actions.contains("Roll Back") == !record->previous.digest.isEmpty());
+    UI_CHECK(!actions.contains("Check for Updates") && !actions.contains("Clear Cache"));
+    auto open = actions.value("Open");
+    auto replace = actions.value("Replace from File");
+    auto remove = actions.value("Remove…");
+    if (!open || !replace || !remove) { UI_CHECK(false); return; }
+    UI_CHECK(open->objectName() == "action" && replace->objectName() == "secondary" && remove->objectName() == "remove");
+    UI_CHECK(page->findChild<QHBoxLayout *>("appActions"));
+    QLabel *title = nullptr;
+    for (auto label : page->findChildren<QLabel *>())
+        if (label->text() == app.name) title = label;
+    UI_CHECK(title && title->x() == open->x() && title->geometry().bottom() < open->y());
+    const int gap = replace->x() - open->geometry().right();
+    UI_CHECK(gap > 0 && remove->x() - replace->geometry().right() == gap);
+    UI_CHECK(open->y() == replace->y() && replace->y() == remove->y());
+    UI_CHECK(remove->geometry().right() < area->viewport()->width());
+    auto facts = page->findChild<QVBoxLayout *>("productFacts");
+    auto mode = page->findChild<QCheckBox *>("withoutFuse");
+    UI_CHECK(mode && mode->isChecked() && mode->isEnabled());
+    if (!facts || !mode) { UI_CHECK(false); return; }
+    UI_CHECK(facts->parentWidget()->geometry().bottom() < mode->mapTo(page,QPoint()).y());
+    QStringList values;
+    for (auto field : facts->parentWidget()->findChildren<QWidget *>("detailValue"))
+        values << field->accessibleName();
+    UI_CHECK(values.contains(app.version) && values.contains(QLocale().formattedDataSize(record->current.bytes)));
+    UI_CHECK(values.contains("x86-64") && values.join('\n').contains(record->current.digest+".AppImage"));
+    auto location = facts->parentWidget()->findChild<QTextBrowser *>("detailValue");
+    UI_CHECK(location && location->isVisible() && location->toPlainText().endsWith(record->current.digest+".AppImage"));
+    UI_CHECK(location && location->height() >= location->heightForWidth(location->width()) &&
+             location->horizontalScrollBar()->maximum() == 0 && location->verticalScrollBar()->maximum() == 0);
+    UI_CHECK(actions.contains("Set Up Updates…"));
+    auto inventory = std::exchange(catalog.apps,QList<App>{app});
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(false); return; }
+        auto choices = dialog->findChildren<QCheckBox *>();
+        UI_CHECK(choices.size() == 1 && !choices.last()->isChecked());
+#ifndef STORE_CUTEFISH_CONTROLS
+        UI_CHECK(!choices.isEmpty() && choices.last()->palette().color(QPalette::WindowText).name() == theme.ink.name());
+#endif
+        if (!choices.isEmpty()) choices.last()->click();
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir+"/appimage-consent"+suffix+".png"));
+        dialog->accept();
+    });
+    const auto approved = chooseImageSources();
+    UI_CHECK(!approved.isEmpty() && approved.last().target.id == app.id && approved.last().source == record->suggestion);
+    catalog.apps = std::move(inventory);
+    if (auto setup = actions.value("Set Up Updates…")) {
+        QTimer::singleShot(0,this,[&] {
+            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) { UI_CHECK(false); return; }
+            auto edit = dialog->findChild<QLineEdit *>("imageSource");
+            auto save = dialog->findChild<QPushButton *>("action");
+            UI_CHECK(edit && edit->text() == record->suggestion && save && save->isEnabled());
+            UI_CHECK(edit && edit->cursorPosition() == 0);
+            if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir+"/appimage-source"+suffix+".png"));
+            if (edit) edit->setText("file:///tmp/not-an-update");
+            UI_CHECK(save && !save->isEnabled());
+            dialog->reject();
+        });
+        setup->click();
+    }
+    record->source = record->suggestion;
+    record->checked = true;
+    record->offer = {"https://github.com/example/editor/releases/download/v3.0/Editor.AppImage",
+                     "3.0",QString(64,'b'),{},{},14000000};
+    app.next = record->offer.version;
+    app.updateBytes = record->offer.bytes;
+    showApp(app,{},false);
+    UI_CHECK(capture("appimage-update"+suffix));
+    UI_CHECK(changeButton && changeButton->isEnabled() && changeButton->text() == "Update");
+    UI_CHECK(scrollArea && scrollArea->horizontalScrollBar()->maximum() == 0);
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(false); return; }
+        auto choice = dialog->findChild<QCheckBox *>("updateChoice");
+        auto apply = dialog->findChild<QPushButton *>("action");
+        UI_CHECK(choice && choice->isEnabled() && !choice->isChecked() && apply && !apply->isEnabled());
+        UI_CHECK(choice && choice->accessibleDescription().contains("github.com"));
+#ifndef STORE_CUTEFISH_CONTROLS
+        UI_CHECK(choice && choice->palette().color(QPalette::WindowText).name() == theme.ink.name());
+#endif
+        if (choice) choice->click();
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir+"/appimage-batch"+suffix+".png"));
+        UI_CHECK(apply && apply->isEnabled() && apply->text() == "Update");
+        dialog->accept();
+    });
+    UI_CHECK(reviewUpdates({app}).size() == 1);
+    record->offer.sha256.clear();
+    QTimer::singleShot(0,this,[&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(false); return; }
+        auto choice = dialog->findChild<QCheckBox *>("updateChoice");
+        UI_CHECK(choice && choice->accessibleDescription().contains("no checksum"));
+        dialog->reject();
+    });
+    UI_CHECK(reviewUpdates({app}).isEmpty());
+    record->currentMissing = true;
+    record->previousMissing = !record->previous.digest.isEmpty();
+    showApp(app,{},false);
+    QApplication::processEvents();
+    actions.clear();
+    for (auto button : scrollArea->findChildren<QPushButton *>())
+        if (button->isVisible()) actions.insert(button->text(),button);
+    UI_CHECK(actions.contains("Open") && !actions.value("Open")->isEnabled());
+    UI_CHECK(!actions.contains("Roll Back") && actions.contains("Replace from File"));
+    activateWindow();
+    QApplication::processEvents();
 }

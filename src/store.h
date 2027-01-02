@@ -12,7 +12,8 @@
 class QTemporaryDir;
 
 namespace Store {
-enum class Source { Flatpak, Apt, Brew, Desktop, File };
+namespace Image { struct Entry; }
+enum class Source { Flatpak, Apt, Brew, Desktop, File, AppImage };
 enum class FlatpakState { Missing, Unavailable, NoSources, Disabled, Configured };
 enum class Toolkit { Qt6, Qt5, Gtk4, Gtk3, Other };
 enum class Action { Install, Update, Remove };
@@ -24,6 +25,7 @@ struct App {
     QString id, name, summary, icon, version, next, desktop, arch;
     QString scope, origin, ref, runtime;
     std::shared_ptr<Listing> listing;
+    std::shared_ptr<const Image::Entry> image;
     bool flathub = false, isRuntime = false;
     QStringList extends;
     qint64 updateBytes = -1;
@@ -62,6 +64,7 @@ struct Catalog {
     QStringList warnings;
     // No warning can also mean that this snapshot only read the inventory.
     QSet<Source> incomplete, confirmedUpdates;
+    bool canUpdate(const App &app) const;
     bool checkedSource(Source source) const {
         return confirmedUpdates.contains(source) && !incomplete.contains(source);
     }
@@ -136,7 +139,7 @@ void addBrew(Catalog &catalog, bool checkUpdates, const QString &executable);
 using CatalogReady = std::function<void(Catalog)>;
 using Reader = std::function<void(Catalog &)>;
 Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &homebrew, CatalogReady progress = {}, bool monitorOnly = false);
-Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false, CatalogReady progress = {});
+Catalog load(bool refresh = false, bool checkUpdates = false, std::optional<Source> only = {}, bool background = false, CatalogReady progress = {}, const QString &imageId = {});
 void sortCatalog(Catalog &catalog);
 Deb inspectDeb(const QString &path);
 Result refreshApt();

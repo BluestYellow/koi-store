@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Review and install local x86-64 Type 2 AppImages without mounting them. Open them from the menu or manage them in Installed. The app page groups Open, Replace from File, and Remove under the app name and shows file details, launch options, and rollback when available.
+- Review optional legacy FUSE library support separately from AppImage installation.
+- Check approved AppImage sources in Updates and receive scheduled notifications. Review GitHub releases, zsync feeds, and direct HTTPS downloads before updating individual apps.
+- Open the installation folder from an AppImage’s Location link and highlight the current file in supported file managers.
+
+### Fixed
+
+- Prevent AppImage downgrades, skip rejected rebuilds and check linked AppRun targets before replacing an installation.
+- Recover missing AppImage copies, preserve the launch preference during manual replacement and recognize shortcuts from preview builds.
+
 ## [0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2) - 2026-12-28
 
 ### Added

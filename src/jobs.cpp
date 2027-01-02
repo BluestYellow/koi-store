@@ -1,3 +1,4 @@
+#include "appimage.h"
 #include "activity.h"
 #include "i18n.h"
 #include <QDir>
@@ -20,6 +21,7 @@ QString Job::verb() const {
 
 QString Job::installedVersion(const QString &brew) const {
     if (action == Action::Remove || !validId(app.id)) return {};
+    if (app.source == Source::AppImage) return Image::lookup(app.id).current.version;
     if (app.source == Source::Flatpak) {
         const auto result = run("flatpak",{"info","--"+app.scope,"--show-commit",app.flatpakRef()},3000);
         const auto commit = result.text.trimmed();

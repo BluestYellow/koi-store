@@ -8,11 +8,20 @@ koi-store \- find and manage software on Cutefish
 .RI [ "file or link" ]
 .SH DESCRIPTION
 Browse Flatpak applications, Debian packages and Homebrew formulae.
-Open a local .deb, .flatpak, .flatpakref or .flatpakrepo file to review it,
+Open a local .AppImage, .deb, .flatpak, .flatpakref or .flatpakrepo file to review it,
 or follow an appstream:// link to a catalog entry.
 Run the program as the desktop user.
 The system authorization agent handles privileged operations.
 .SH OPTIONS
+.TP
+.BI \-\-launch-appimage " id"
+Launch a managed AppImage using its stored preference.
+.TP
+.BI \-\-run-appimage-once " sha256"
+Run an explicitly trusted local AppImage after checking its absolute path and reviewed SHA-256 digest.
+.TP
+.B \-\-without-fuse
+Request runtime extraction for a one-time AppImage launch.
 .TP
 .BI \-\-show-app " id"
 Open an application by package or component identifier.

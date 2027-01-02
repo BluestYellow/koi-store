@@ -37,7 +37,8 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     for (const auto &app : updates) {
         const auto size = app.updateBytes < 0 ? Koi::tr("Size unknown") :
             QLocale().formattedDataSize(app.updateBytes,1,QLocale::DataSizeSIFormat);
-        const auto identity = app.updateCategory() + "  ·  " + app.provider() + "  ·  " + (app.source == Store::Source::Flatpak ?
+        const auto identity = app.updateCategory() + "  ·  " + app.provider() + "  ·  " + (app.source == Store::Source::AppImage && app.image ?
+            QUrl(app.image->offer.url).host() : app.source == Store::Source::Flatpak ?
             app.origin + "  ·  " + app.scope + "  ·  " + app.ref.section('/',2) : app.id) + "  " + app.arch;
         const auto installed = app.version.isEmpty() ? Koi::tr("Unknown") : app.version;
         if (!choices.isEmpty()) rows->addWidget(rule());
@@ -75,11 +76,21 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
             if (app.accessChanges.text.isEmpty())
                 rows->addWidget(paragraph(Koi::tr("Could not verify permissions. Refresh this source.")));
         }
-        if (app.lastKnownOnly || !catalog.checkedSource(app.source)) {
+        if (!catalog.canUpdate(app)) {
             choice->setEnabled(false);
             rows->addWidget(paragraph(Koi::tr("Last known update. Check this source again before installing.")));
         }
-        if (choice->isEnabled() && app.accessChanges.changed) {
+        if (choice->isEnabled() && app.source == Store::Source::AppImage) {
+            const auto &offer = app.image->offer;
+            rows->addWidget(Controls::detailValue(offer.url));
+            if (!offer.sha256.isEmpty()) rows->addWidget(Controls::detailValue("SHA-256  "+offer.sha256));
+            else if (!offer.sha1.isEmpty()) rows->addWidget(Controls::detailValue("SHA-1  "+offer.sha1));
+            auto hint = Koi::tr("Select this AppImage to replace your managed copy. Only update from a source you trust.");
+            if (offer.sha256.isEmpty() && offer.sha1.isEmpty())
+                hint += " "+Koi::tr("This source provides no checksum. Verify the download address.");
+            rows->addWidget(paragraph(hint));
+            choice->setAccessibleDescription(choice->accessibleDescription()+" "+hint);
+        } else if (choice->isEnabled() && app.accessChanges.changed) {
             auto hint = Koi::tr("Review these changes and select this app individually.");
             rows->addWidget(paragraph(hint));
             choice->setAccessibleDescription(choice->accessibleDescription() + " " + hint);
@@ -109,6 +120,7 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
     apply->setAutoDefault(false);
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     connect(apply,&QPushButton::clicked,&dialog,&QDialog::accept);
+    if (bulk.isEmpty()) toggle->hide();
     auto allChecked = [&] {
         return std::all_of(bulk.begin(),bulk.end(),[](auto b) { return b->isChecked(); });
     };
@@ -121,7 +133,10 @@ QList<Store::App> Window::reviewUpdates(const QList<App> &updates) {
         toggle->setEnabled(!bulk.isEmpty() || !selection.isEmpty());
         toggle->setText(allChecked() ? Koi::tr("Deselect All") :
                         (bulk.size() == choices.size() ? Koi::tr("Select All") : Koi::tr("Select Eligible")));
-        apply->setText(selection.size() == updates.size() ? Koi::tr("Update All") : Koi::tr("Update Selected"));
+        if (updates.size() == 1 && updates.first().source == Store::Source::AppImage)
+            apply->setText(Koi::tr("Update"));
+        else
+            apply->setText(selection.size() == updates.size() ? Koi::tr("Update All") : Koi::tr("Update Selected"));
         apply->setEnabled(!selection.isEmpty());
     };
     for (auto choice : choices)

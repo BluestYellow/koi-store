@@ -1,6 +1,6 @@
 # Koi Store
 
-Koi Store is an independent software store for the [Cutefish desktop](https://cutefish.org/) on Debian 13. Compare Flatpak and Debian versions of an app, review permissions and dependencies, and choose what to install or update. You can also manage Homebrew formulae on Linux.
+Koi Store is an independent software store for the [Cutefish desktop](https://cutefish.org/) on Debian 13. Compare Flatpak and Debian versions of an app, review permissions and dependencies, and choose what to install or update. You can also manage Homebrew formulae and local x86-64 Type 2 AppImages on Linux.
 
 **[Download 0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2)** · [Install on Cutefish](#install-on-cutefish) · [Build from source](#build-and-run)
 
@@ -43,8 +43,8 @@ Building from source requires CMake 3.22+, a C++20 compiler, Qt 6.8+, AppStream 
 
 ```sh
 sudo apt install git g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins \
-    libappstream-dev libapt-pkg-dev libpackagekit-glib2-dev libflatpak-dev \
-    packagekit flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core appstream desktop-file-utils gzip dpkg-dev
+    libappstream-dev libapt-pkg-dev libpackagekit-glib2-dev libflatpak-dev libcurl4-openssl-dev \
+    packagekit flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core appstream desktop-file-utils gzip dpkg-dev bubblewrap squashfs-tools
 ```
 
 For the interface shown above, install [Cutefish Toolkit](https://github.com/cutefishos/cutefish-toolkit) before configuring CMake. On a Cutefish system with its package sources enabled, the following packages also enable translucent menus on Wayland.
