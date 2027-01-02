@@ -123,6 +123,8 @@ void Window::syncAction() {
     if (scheduled && !current) changeButton->setText(queue.contains(*selected) ? Koi::tr("Queued") : Koi::tr("Done"));
     const bool uncertain = selected->installed && !selected->next.isEmpty() && !catalog.canUpdate(*selected);
     if (uncertain && !scheduled) changeButton->setText(Koi::tr("Check source first"));
+    // The embedded button's initial size hint only covers its original caption.
+    changeButton->setMinimumWidth(qMax(88,changeButton->fontMetrics().horizontalAdvance(changeButton->text()) + 32));
     changeButton->setEnabled(!uncertain && (!loading || queue.current.has_value()) && !scheduled &&
                              (!inspecting && (selected->installed ? details.plan.blocked.isEmpty() : details.canInstall())));
 }

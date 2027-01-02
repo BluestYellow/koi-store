@@ -703,7 +703,18 @@ void Window::verifyUpdates(int searchTop) {
             if (l->isVisible()) return l->text();
         return QString();
     };
+    auto readableTitle = [&] {
+        for (auto l : container->findChildren<QLabel *>("emptyTitle"))
+            if (l->isVisible()) return l->height() >= l->heightForWidth(l->width());
+        return false;
+    };
     UI_CHECK(title() != "Update check incomplete");
+    UI_CHECK(readableTitle());
+    const bool loaded = std::exchange(catalogLoaded,false);
+    render();
+    QApplication::processEvents();
+    UI_CHECK(title() == "Finding installed software…" && readableTitle());
+    catalogLoaded = loaded;
     checkingSources = {Source::Apt,Source::Flatpak};
     sourceCount = checkingSources.size();
     render();
@@ -850,6 +861,8 @@ void Window::verifyActions(const QString &name) {
     }
     UI_CHECK(right < area->viewport()->width());
     if (darkPreview) {
+        UI_CHECK(changeButton && changeButton->text() == "Check source first");
+        UI_CHECK(changeButton && changeButton->width() >= changeButton->fontMetrics().horizontalAdvance(changeButton->text()) + 16);
         queue.current.emplace(app,Action::Remove);
         busy("Removing Player",true,&app);
         UI_CHECK(changeButton && changeButton->text() == "Removing…" && !changeButton->isEnabled());
@@ -1481,6 +1494,10 @@ void Window::verifyUpdatePreferences(int searchTop) {
         if (!modal) { UI_CHECK(false); return; }
         auto picker = modal->findChild<QComboBox *>();
         UI_CHECK(picker && picker->width() >= picker->fontMetrics().horizontalAdvance(picker->itemText(2)) + 36);
+        auto text = modal->findChild<QScrollArea *>();
+        UI_CHECK(text && text->widget() && text->horizontalScrollBar()->maximum() == 0);
+        if (text && text->widget()) for (auto l : text->widget()->findChildren<QLabel *>())
+            UI_CHECK(l->height() >= l->heightForWidth(l->width()));
         if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/preferences-large.png"));
         modal->reject();
     });

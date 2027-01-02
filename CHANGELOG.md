@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Keep update status messages and source checks readable. Scroll long descriptions in Update Preferences on small screens.
 - Update system Flatpaks without requesting a root-only commit override. Reject changes to the reviewed revision.
 - Keep a filtered provider error in Activity for failed updates when available.
 - Prevent AppImage downgrades, skip rejected rebuilds and check linked AppRun targets before replacing an installation.

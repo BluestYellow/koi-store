@@ -309,7 +309,9 @@ void Window::updateSummary() {
     auto heading = label(title,17,QFont::DemiBold);
     heading->setWordWrap(true);
     if (empty) heading->setObjectName("emptyTitle");
-    lines->addWidget(heading,0,empty ? Qt::AlignCenter : Qt::AlignLeft);
+    // Let the layout measure wrapped text at the full available width.
+    if (empty) heading->setAlignment(Qt::AlignCenter);
+    lines->addWidget(heading);
     if (!state.isEmpty()) {
         auto caption = paragraph(state);
         if (empty) caption->setAlignment(Qt::AlignCenter);

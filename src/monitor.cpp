@@ -12,6 +12,7 @@
 #include <QDBusReply>
 #include <QScrollBar>
 #include <QSettings>
+#include <QScreen>
 #include <QStandardPaths>
 #include <utility>
 
@@ -118,11 +119,22 @@ void Window::updateOptions() {
     body->addWidget(label(Koi::tr("Automatic updates"),13,QFont::DemiBold));
     auto options = Controls::picker();
     options->setAccessibleName(Koi::tr("Automatic updates"));
-    options->addItems({Koi::tr("No background checks"),Koi::tr("Notify me about available updates"),Koi::tr("Automatically update my Flatpak apps")});
+    options->addItems({Koi::tr("No background checks"),Koi::tr("Notify me about updates"),Koi::tr("Auto-update my Flatpak apps")});
     options->setCurrentIndex(autoMode);
     body->addWidget(options);
-    body->addWidget(paragraph(Koi::tr("Opening Updates checks installed software. If enabled, background checks run every six hours, even when the window is closed. Cutefish handles system notifications when available."),false));
-    body->addWidget(paragraph(Koi::tr("Automatic installation applies to stable Flathub apps in your account and their dependencies. System installations, other remotes, APT, Homebrew, AppImages, and changes to the reviewed permissions require manual review."),false));
+    auto scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    Controls::useScrollBar(scroll);
+    auto sheet = new QWidget;
+    auto notes = new QVBoxLayout(sheet);
+    notes->setContentsMargins(0,0,0,0);
+    notes->setSpacing(16);
+    notes->addWidget(paragraph(Koi::tr("Opening Updates checks installed software. If enabled, background checks run every six hours, even when the window is closed. Cutefish handles system notifications when available."),false));
+    notes->addWidget(paragraph(Koi::tr("Automatic installation applies to stable Flathub apps in your account and their dependencies. System installations, other remotes, APT, Homebrew, AppImages, and changes to the reviewed permissions require manual review."),false));
+    scroll->setWidget(sheet);
+    sheet->setAutoFillBackground(false);
+    body->addWidget(scroll,1);
     auto buttons = row(body);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     auto save = button(Koi::tr("Save"),"action");
@@ -131,6 +143,9 @@ void Window::updateOptions() {
     cancel->setDefault(true);
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
+    const int fixed = dialog.layout()->minimumSize().height() - scroll->minimumSizeHint().height();
+    const int content = notes->heightForWidth(dialog.width()-32);
+    dialog.setFixedHeight(qMin(screen()->availableGeometry().height()-48,fixed + content));
     if (dialog.exec() != QDialog::Accepted || smoke) return;
     const int requested = options->currentIndex();
     const auto root = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
