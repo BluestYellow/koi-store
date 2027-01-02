@@ -28,6 +28,7 @@
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTextBrowser>
 #include <QUrl>
 
 using namespace Widgets;
@@ -1671,6 +1672,10 @@ void Window::verifyAppImage(const QString &suffix) {
         values << field->accessibleName();
     UI_CHECK(values.contains(app.version) && values.contains(QLocale().formattedDataSize(record->current.bytes)));
     UI_CHECK(values.contains("x86-64") && values.join('\n').contains(record->current.digest+".AppImage"));
+    auto location = facts->parentWidget()->findChild<QTextBrowser *>("detailValue");
+    UI_CHECK(location && location->isVisible() && location->toPlainText().endsWith(record->current.digest+".AppImage"));
+    UI_CHECK(location && location->height() >= location->heightForWidth(location->width()) &&
+             location->horizontalScrollBar()->maximum() == 0 && location->verticalScrollBar()->maximum() == 0);
     UI_CHECK(actions.contains("Set Up Updates…"));
     auto inventory = std::exchange(catalog.apps,QList<App>{app});
     QTimer::singleShot(0,this,[&] {

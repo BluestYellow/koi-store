@@ -22,13 +22,13 @@ QLabel *wrapped(const QString &text, int size = 13, int weight = QFont::Normal, 
 void fields(QVBoxLayout *box, const PackageReview::Rows &rows) {
     box->setContentsMargins(14,12,14,12);
     box->setSpacing(8);
-    for (const auto &[key,value] : rows) {
+    for (const auto &[key,value,revealPath] : rows) {
         auto line = row(box);
         auto caption = label(key,12,QFont::Normal,true);
         caption->setWordWrap(true);
         caption->setFixedWidth(Design::font(12).pixelSize()*8);
         line->addWidget(caption,0,Qt::AlignTop);
-        auto text = Controls::detailValue(value);
+        auto text = revealPath.isEmpty() ? Controls::detailValue(value) : fileLocation(value,revealPath);
         caption->setBuddy(text);
         line->addWidget(text,1);
     }

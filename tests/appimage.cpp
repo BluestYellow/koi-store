@@ -156,6 +156,7 @@ int main(int argc, char **argv) {
     CHECK(summary.facts.contains({"Installed",first.current.version}));
     CHECK(summary.facts.contains({"Architecture","x86-64"}));
     CHECK(summary.facts.contains({"On disk",QLocale().formattedDataSize(first.current.bytes)}));
+    CHECK(summary.facts.last().revealPath == first.path());
     const auto icon = inventory.apps.front().icon;
     CHECK(QFileInfo(icon).isAbsolute() && QImage(icon).pixelColor(0,0) == Qt::blue);
     QFile launcher(first.desktop());

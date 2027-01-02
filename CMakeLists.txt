@@ -28,7 +28,7 @@ target_link_libraries(store PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::Network PkgCo
 target_compile_definitions(store PUBLIC QT_NO_KEYWORDS)
 target_include_directories(store PUBLIC src)
 add_library(store-widgets OBJECT src/widgets.cpp src/controls.cpp src/pickers.cpp src/glass.cpp
-    src/content.cpp src/chrome.cpp src/installdialog.cpp src/design.cpp assets/resources.qrc)
+    src/content.cpp src/chrome.cpp src/installdialog.cpp src/filelocation.cpp src/design.cpp assets/resources.qrc)
 target_link_libraries(store-widgets PUBLIC store Qt6::Widgets Qt6::DBus)
 set(STORE_APP_SOURCES src/main.cpp src/about.cpp src/window.h src/window.cpp src/navigation.cpp
     src/catalogpage.cpp src/imageui.cpp src/details.cpp src/status.cpp src/operations.cpp src/activity.cpp
@@ -97,6 +97,12 @@ if(BUILD_TESTING)
     add_executable(homebrew-tests EXCLUDE_FROM_ALL tests/homebrew.cpp)
     target_link_libraries(homebrew-tests PRIVATE store)
     find_program(DBUS_RUN_SESSION dbus-run-session)
+    if(DBUS_RUN_SESSION AND NOT CMAKE_CROSSCOMPILING)
+        add_executable(file-location-tests tests/filelocation.cpp)
+        target_link_libraries(file-location-tests PRIVATE store-widgets)
+        add_test(NAME file-location COMMAND "${DBUS_RUN_SESSION}" -- "$<TARGET_FILE:file-location-tests>")
+        set_tests_properties(file-location PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+    endif()
     find_program(FLATPAK_EXECUTABLE flatpak)
     if(FLATPAK_EXECUTABLE)
         add_executable(flatpak-tests tests/flatpak.cpp)

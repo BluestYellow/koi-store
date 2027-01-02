@@ -651,14 +651,15 @@ PackageReview Preview::review(const App &app, const QString &digest) const {
     result.source = app.provider();
     if (app.source == Source::AppImage && app.image) {
         const auto &image = app.image->current;
-        auto location = app.image->path();
+        const auto path = app.image->path();
+        auto location = path;
         if (location.startsWith(QDir::homePath()+"/")) location.replace(0,QDir::homePath().size(),"~");
         result.source += Koi::tr(" · Current user");
         result.facts = {
             {Koi::tr("Installed"),image.version.isEmpty() ? Koi::tr("Unknown version") : image.version},
             {Koi::tr("On disk"),QLocale().formattedDataSize(image.bytes)},
             {Koi::tr("Architecture"),"x86-64"},
-            {Koi::tr("Location"),location}
+            {Koi::tr("Location"),location,app.installed ? path : QString()}
         };
         return result;
     }
