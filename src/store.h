@@ -12,7 +12,8 @@
 class QTemporaryDir;
 
 namespace Store {
-enum class Source { Flatpak, Apt, Brew, Desktop, File };
+namespace Image { struct Entry; }
+enum class Source { Flatpak, Apt, Brew, Desktop, File, AppImage };
 enum class FlatpakState { Missing, Unavailable, NoSources, Disabled, Configured };
 enum class Toolkit { Qt6, Qt5, Gtk4, Gtk3, Other };
 enum class Action { Install, Update, Remove };
@@ -24,6 +25,7 @@ struct App {
     QString id, name, summary, icon, version, next, desktop, arch;
     QString scope, origin, ref, runtime;
     std::shared_ptr<Listing> listing;
+    std::shared_ptr<const Image::Entry> image;
     bool flathub = false, isRuntime = false;
     QStringList extends;
     qint64 updateBytes = -1;

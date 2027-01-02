@@ -109,6 +109,12 @@ int main(int argc, char **argv) {
         qWarning("Invalid AppStream link.");
         return 2;
     }
+    const QUrl url(path);
+    if (link.isEmpty() && !path.isEmpty() && !QDir::isAbsolutePath(path) && !url.scheme().isEmpty() &&
+        (!url.isLocalFile() || (!url.host().isEmpty() && url.host() != "localhost"))) {
+        qWarning("Only local packages and AppStream links are supported.");
+        return 2;
+    }
     const auto file = !link.isEmpty() || path.isEmpty() ? QString() :
         QUrl(path).isLocalFile() ? QUrl(path).toLocalFile() : QFileInfo(path).absoluteFilePath();
     const auto component = link.isEmpty() ? parser.value("show-app") : link;

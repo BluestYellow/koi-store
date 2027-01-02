@@ -136,6 +136,8 @@ QString style(const Theme &t) {
     return QString(R"(
         QWidget#root, QWidget#page, QWidget#sheet, QScrollArea, QListView { background: %1; color: %2; border: 0; }
         QDialog#storeDialog { background: %1; color: %2; }
+        QCheckBox#withoutFuse { color: %2; background: transparent; }
+        QCheckBox#withoutFuse:disabled { color: %5; }
         QPlainTextEdit { background: transparent; border: none; color: %2; }
         QTextEdit#detailValue { background: transparent; color: %2; border: 1px solid transparent; }
         QTextEdit#detailValue:focus { border-color: %6; }

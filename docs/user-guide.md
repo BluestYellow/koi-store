@@ -12,6 +12,17 @@ APT installs Flatpak as a dependency of the Koi Store Debian package. Homebrew a
 
 Setup needs an internet connection for downloads. Offline, you can still read the instructions and browse cached listings. To undo a source change, use **Software Sources** to disable or remove the remote. Flatpak can refuse removal while installed apps depend on it. If Homebrew setup fails, any installed Debian prerequisites and partial files remain. Removing Koi leaves Homebrew in place.
 
+## Local AppImages
+
+Open one local `.AppImage` with **Open Package**, drop it onto Koi or select Koi in **Open With**. The file manager keeps your default handler. Koi supports conventional x86-64 Type 2 images with a SquashFS payload and an application desktop entry. The reader needs bubblewrap, user namespaces and squashfs-tools. Inspection does not run the file or require a FUSE mount.
+
+Check the file and its source before continuing. An AppImage supplies its own name and version. A matching checksum identifies the reviewed bytes but cannot verify the publisher. The program runs with your account's access to files. **Run Once** uses a temporary executable copy. **Install** keeps a separate copy under `$XDG_DATA_HOME/koi-store/appimages` (normally `~/.local/share/koi-store/appimages`) and adds a menu shortcut. Original permissions, existing integrations and portable profiles stay in place. A copy can start with a different profile.
+
+- Use **Run without FUSE** when available to have the runtime extract the app at startup. This takes extra time and space. Some runtimes leave extracted files in the user cache. The setting applies to the selected installation in Koi and the desktop menu.
+- **Review Legacy FUSE Support** is available for eligible older runtimes with a missing library and a compatible Debian candidate. Review the separate system-wide installation and authorize it through the desktop. It may require a network connection. Device or mount restrictions can still prevent a normal launch.
+- Find the app by name in search or **Installed**. Close it before changing it. Use **Replace from File** to review another build and **Roll Back** to switch to the retained version with its launch preference. This cannot reverse changes the application made to your data. Koi does not check AppImage updates online.
+- **Remove** deletes managed versions and the generated shortcut. It leaves personal data and system libraries in place. If Koi detects changed files, review the installation folder before proceeding. Removing Koi itself leaves the copies on disk and disables their menu launchers.
+
 ## Window controls and navigation
 
 On Cutefish, use the controls above search to close, minimize, or maximize the window. Drag an empty area in the header to move the window. Double-click it to maximize or restore. The controls follow the colored window controls preference in Cutefish Settings. Dialogs use the single close button provided by Cutefish for dialogs.

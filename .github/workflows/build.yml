@@ -15,7 +15,7 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins libapt-pkg-dev libappstream-dev libpackagekit-glib2-dev libflatpak-dev flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core appstream desktop-file-utils gzip dpkg-dev lintian
+          apt-get install -y --no-install-recommends g++ cmake ninja-build pkg-config qt6-base-dev qt6-svg-plugins libapt-pkg-dev libappstream-dev libpackagekit-glib2-dev libflatpak-dev flatpak libglib2.0-bin dbus-daemon fonts-dejavu-core appstream desktop-file-utils gzip dpkg-dev lintian bubblewrap squashfs-tools
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_CutefishToolkit=ON
       - run: cmake --build build
       - name: Test as a desktop user

@@ -1,3 +1,4 @@
+#include "appimage.h"
 #include "i18n.h"
 #include "window.h"
 #include "surface.h"
@@ -1329,6 +1330,7 @@ void Window::verifyDarkTheme(Store::Deb apt, int searchTop) {
     resize(minimumSize());
     UI_CHECK(capture("narrow"));
     verifySetup("-dark");
+    verifyAppImage("-dark");
     navigate(Filter::Updates);
     UI_CHECK(capture("updates-dark"));
     verifyUpdates(searchTop);
@@ -1536,6 +1538,8 @@ void Window::verifyUi() {
     verifyInstall("install");
     verifyInstall("install-local",true);
     verifySetup("-light");
+    verifyAppImage("-light");
+    navigate(Filter::Discover);
     verifySources("sources");
     verifyDialog("confirmation");
     QTimer::singleShot(0,this,[&] {
@@ -1571,4 +1575,54 @@ void Window::verifyUi() {
         UI_CHECK(!isVisible());
     }
     QCoreApplication::exit(uiPassed ? 0 : 1);
+}
+
+void Window::verifyAppImage(const QString &suffix) {
+    QMimeData input;
+    input.setUrls({QUrl::fromLocalFile("/tmp/Local.AppImage")});
+    QDragEnterEvent drag({},Qt::CopyAction,&input,Qt::LeftButton,Qt::NoModifier);
+    dragEnterEvent(&drag);
+    UI_CHECK(drag.isAccepted());
+    App app;
+    app.source = Source::AppImage;
+    app.graphical = app.installed = true;
+    app.scope = "user";
+    app.name = "Example Editor";
+    app.arch = "amd64";
+    app.version = "2.0";
+    app.id = Image::newId();
+    auto record = std::make_shared<Image::Entry>();
+    record->id = app.id;
+    record->current = {app.name,app.version,QString(64,'a'),true,true,true,12345678};
+    record->previous = {app.name,"1.0",QString(64,'b'),false,true,false,12000000};
+    app.image = record;
+    QTimer::singleShot(0,this,[this,suffix] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { UI_CHECK(dialog); return; }
+        auto mode = dialog->findChild<QCheckBox *>("withoutFuse");
+        auto scroll = dialog->findChild<QScrollArea *>();
+        UI_CHECK(scroll && scroll->widget() && !scroll->widget()->autoFillBackground());
+        UI_CHECK(mode && mode->isChecked());
+#ifndef STORE_CUTEFISH_CONTROLS
+        UI_CHECK(mode && mode->palette().color(QPalette::WindowText).name() == theme.ink.name());
+#endif
+        if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/appimage-review"+suffix+".png"));
+        auto items = dialog->findChildren<QPushButton *>();
+        auto run = std::find_if(items.begin(),items.end(),[](auto b) { return b->text() == "Run Once"; });
+        UI_CHECK(run != items.end() && (*run)->isEnabled());
+        if (mode) mode->click();
+        UI_CHECK(run != items.end() && !(*run)->isEnabled());
+        dialog->reject();
+    });
+    reviewImage({record->current,"/Downloads/Example.AppImage",{}},{});
+    activateWindow();
+    QApplication::processEvents();
+    UI_CHECK(!loading && !writing);
+    showApp(app,{},false);
+    UI_CHECK(capture("appimage"+suffix));
+    QStringList actions;
+    for (auto button : centralWidget()->findChildren<QPushButton *>())
+        if (button->isVisible()) actions << button->text();
+    UI_CHECK(actions.contains("Replace from File") && actions.contains("Roll Back") && actions.contains("Open"));
+    UI_CHECK(!actions.contains("Check for Updates") && !actions.contains("Clear Cache"));
 }

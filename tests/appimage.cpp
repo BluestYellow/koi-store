@@ -104,6 +104,11 @@ int main(int argc, char **argv) {
     CHECK(safeRepair(apt,plan));
     plan.operations << "12|fuse3;1;amd64;debian";
     CHECK(!safeRepair(apt,plan));
+    for (const auto operation : {"13|libfuse2t64;2.9.9-9;amd64;debian", "12|libfuse2t64;1;amd64;debian",
+                                 "12|fuse3;2.9.9-9;amd64;debian", "12|libfuse2t64;2.9.9-9;amd64;debian|extra"}) {
+        plan.operations = {operation};
+        CHECK(!safeRepair(apt,plan));
+    }
     plan.operations = {"12|libfuse2t64;2.9.9-9;i386;debian"};
     CHECK(!safeRepair(apt,plan));
     apt.installed = true;
@@ -119,6 +124,17 @@ int main(int argc, char **argv) {
     CHECK(installed().size() == 1 && first.current.digest == review.image.digest);
     CHECK(copyDigest(first.path()) == first.current.digest && QFileInfo(first.path()).isExecutable());
     CHECK(!QFileInfo(file).isExecutable());
+    Store::Catalog inventory;
+    Store::App shortcut;
+    shortcut.source = Store::Source::Desktop;
+    shortcut.desktop = first.desktop();
+    inventory.apps << shortcut;
+    addInstalled(inventory);
+    inventory.prepareIndex();
+    CHECK(inventory.apps.size() == 1 && inventory.apps.front().source == Store::Source::AppImage);
+    CHECK(inventory.search(Store::Filter::Installed,"demo").size() == 1);
+    CHECK(inventory.search(Store::Filter::Discover,"demo").size() == 1);
+    CHECK(inventory.apps.front().provider() == "AppImage" && inventory.pendingUpdates().isEmpty());
     QFile launcher(first.desktop());
     CHECK(launcher.open(QIODevice::ReadOnly));
     auto generated = launcher.readAll();

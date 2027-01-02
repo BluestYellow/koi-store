@@ -147,8 +147,12 @@ void Window::change(App app, Action action, Store::Deb deb) {
 void Window::installFile(const QString &path) {
     if (loading || smoke) return;
     const auto file = path.isEmpty() ? QFileDialog::getOpenFileName(this,Koi::tr("Open Package"),
-        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),Koi::tr("Software") + " (*.deb *.flatpak *.flatpakref *.flatpakrepo)") : path;
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),Koi::tr("Software") + " (*.AppImage *.appimage *.deb *.flatpak *.flatpakref *.flatpakrepo)") : path;
     if (file.isEmpty()) return;
+    if (file.endsWith(".appimage",Qt::CaseInsensitive)) {
+        openImage(file);
+        return;
+    }
     busy(Koi::tr("Reading package metadata…"));
     if (!file.endsWith(".deb",Qt::CaseInsensitive)) {
         async([file] { return inspectFlatpak(file); },[this](FlatpakFile data) {
@@ -170,7 +174,10 @@ void Window::installFile(const QString &path) {
 
 void Window::launch(const App &app) {
     if (smoke) return;
-    if (app.source == Source::Flatpak)
+    if (app.source == Source::AppImage) {
+        if (!QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--launch-appimage",app.id}))
+            notice(Koi::tr("Could not start the AppImage launcher."));
+    } else if (app.source == Source::Flatpak)
         watchLaunch("flatpak",{"run","--"+app.scope,app.ref},app.name);
     else watchLaunch("gio",{"launch",app.desktop},app.name);
 }

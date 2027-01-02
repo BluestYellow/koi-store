@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Review and install local x86-64 Type 2 AppImages without mounting them. Open them from the menu, choose a per-app extraction mode, replace a build or roll back to the previous one.
+- Review optional legacy FUSE library support separately from AppImage installation.
+
 ## [0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2) - 2026-12-28
 
 ### Added

@@ -1,4 +1,5 @@
 #include "appimage.h"
+#include "store.h"
 #include "i18n.h"
 #include <QDir>
 #include <QFile>
@@ -215,5 +216,33 @@ QString apply(const Request &request) {
     if (!installing && copying && !old.previous.digest.isEmpty() && matches(id,old.previous))
         QFile::remove(executable(id,old.previous));
     return {};
+}
+
+void addInstalled(Catalog &catalog) {
+    if (catalog.monitorOnly) return;
+    auto entries = installed();
+    if (entries.isEmpty()) return;
+    auto host = probe();
+    QSet<QString> owned;
+    for (auto &entry : entries) {
+        App app;
+        app.source = Source::AppImage;
+        app.id = entry.id;
+        app.name = entry.current.name;
+        app.version = entry.current.version;
+        app.arch = "amd64";
+        app.scope = "user";
+        app.desktop = entry.desktop();
+        app.graphical = app.installed = true;
+        app.icon = "application-x-executable";
+        app.summary = Koi::tr("Local AppImage");
+        entry.host = host;
+        app.image = std::make_shared<Entry>(entry);
+        if (readSmall(app.desktop) == launcher(entry)) owned.insert(app.desktop);
+        catalog.apps.append(app);
+    }
+    catalog.apps.removeIf([&](const App &app) {
+        return app.source == Source::Desktop && owned.contains(app.desktop);
+    });
 }
 }

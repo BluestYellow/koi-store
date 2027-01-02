@@ -10,6 +10,14 @@ The catalog reads the APT cache in read-only mode through libapt-pkg. AppStream 
 
 Flatpak entries preserve the user or system scope, origin, architecture, and branch. The initial display reads cached listings. Refresh requests query remotes and keep a cached fallback on failure. A missing provider or an error is reported in the window. Linux Homebrew uses the installed brew executable for formula names, installed versions, updates, and package changes. It supports unqualified formula names. Taps with qualified names and macOS casks are outside this release.
 
+### Local AppImages
+
+The Debian inventory worker also merges Koi's per-user AppImage records after it reads desktop entries. Only an exact generated shortcut is suppressed as a duplicate. The installation UUID remains stable across replacements. The monitor skips this local inventory. Automatic checks do not contact AppImage publishers.
+
+The reader verifies ELF and SquashFS boundaries and stages a private copy. It invokes Debian's unsquashfs in a restricted bubblewrap process to list the root and read one desktop entry. Metadata never supplies executable commands. Installation copies the reviewed bytes again and compares SHA-256 before publication. Koi records two revisions and their individual launch preferences. It locks the installation during a write and checks the existing shortcut before changing it. Removal targets specific managed files and leaves unrelated files in place.
+
+The menu and store start a separate Koi process. A worker holds a shared installation lock, checks the digest and executes the verified file descriptor. Normal startup checks device and helper availability plus a legacy library hint. Extraction uses a private temporary directory. Any unrecognized contents left by a runtime remain untouched. The [FUSE study](appimage-fuse.md) explains compatibility limits. Optional legacy support reuses the APT plan simulation and rejects proposals beyond the one requested library.
+
 ### App identities and extensions
 
 Discover and All Apps use matching AppStream IDs, including the legacy desktop suffix, to choose one row per graphical app. An installed variant takes precedence, followed by stable releases, the preferred channel, Flatpak, and the user installation. The selector resolves the full package key every time the user changes variants. An app with a different component ID stays separate even when the names match.

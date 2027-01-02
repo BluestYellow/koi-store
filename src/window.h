@@ -1,5 +1,6 @@
 #pragma once
 #include "design.h"
+#include "appimage.h"
 #include "activity.h"
 #include "sources.h"
 #include "discovercache.h"
@@ -110,6 +111,12 @@ private:
     void notice(const QString &message, const QString &details = {});
     void catalogWarning(const QString &completion, bool updates);
     void installFile(const QString &path);
+    void openImage(const QString &file, std::shared_ptr<const Store::Image::Entry> target = {});
+    void reviewImage(const Store::Image::Review &review, Store::Image::Host host,
+                     std::shared_ptr<const Store::Image::Entry> target = {});
+    void imageDetail(QVBoxLayout *body, const App &app);
+    void saveImage(const Store::Image::Request &request);
+    void repairImage(const Store::Image::Revision &image, App candidate);
     void launch(const App &app);
     void watchLaunch(const QString &program, const QStringList &args, const QString &name);
     void change(App app, Action action, Store::Deb deb = {});
@@ -174,6 +181,7 @@ private:
     Store::Deb debianFixture();
     void verifyPreviewFlow();
     void verifyUi();
+    void verifyAppImage(const QString &suffix);
 #endif
     Design::Theme theme;
     QThreadPool pool, previews, listingWorkers;

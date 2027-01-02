@@ -1,5 +1,6 @@
 #include "i18n.h"
 #include "store.h"
+#include "appimage.h"
 #include "packagepolicy.h"
 #include <QCryptographicHash>
 #include <QDir>
@@ -342,6 +343,7 @@ void addDebian(Catalog &catalog) {
         Index launchers;
         metadata(catalog,packages,launchers);
         desktops(catalog,packages,launchers);
+        Image::addInstalled(catalog);
     }
     // APT also counts virtual packages and foreign architectures in its reserve.
     catalog.apps.squeeze();

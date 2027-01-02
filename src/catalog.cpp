@@ -117,6 +117,7 @@ QString App::provider() const {
     case Source::Apt: return "Debian / APT";
     case Source::Brew: return "Homebrew";
     case Source::File: return "Local Debian package";
+    case Source::AppImage: return "AppImage";
     case Source::Desktop: return system ? "System" : "Local launcher";
     }
     return {};

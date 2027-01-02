@@ -52,7 +52,7 @@ void Window::showApp(App app, Store::Deb local, bool remember) {
     selected = app;
     paths.clear();
     reviewed = std::move(local);
-    inspecting = app.source != Source::File;
+    inspecting = app.source != Source::File && app.source != Source::AppImage;
     details = reviewed.preview;
     if (!app.installed && inspecting) {
         details.version = app.version;
@@ -62,7 +62,7 @@ void Window::showApp(App app, Store::Deb local, bool remember) {
         }
     }
     render();
-    if (app.installed) inspectFolders(app);
+    if (app.installed && inspecting) inspectFolders(app);
     else if (inspecting) {
         async([app,brew=catalog.brew,offline=smoke && !qEnvironmentVariableIsSet("STORE_TEST_LIVE")] {
             auto info = Store::preview(app,brew,offline);
@@ -127,6 +127,10 @@ void Window::detail(QVBoxLayout *body, const App &app) {
     if (!app.installed && !summary.isEmpty()) text->addWidget(paragraph(summary,false));
     text->addWidget(paragraph(review.source));
     heading->addLayout(text,1);
+    if (app.source == Source::AppImage) {
+        imageDetail(body,app);
+        return;
+    }
     const auto variants = catalog.alternatives(app);
     if (variants.size() > 1) {
         auto sources = row(body);

@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 required = {
-    "engine", "flatpak-lifecycle", "activation", "documentation", "desktop",
+    "engine", "appimages", "flatpak-lifecycle", "activation", "documentation", "desktop",
     "desktop-scaled", "packaged-store", "production-cli", "appstream-metadata",
     "desktop-entries",
 }

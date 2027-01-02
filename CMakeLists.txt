@@ -31,7 +31,7 @@ add_library(store-widgets OBJECT src/widgets.cpp src/controls.cpp src/pickers.cp
     src/content.cpp src/chrome.cpp src/installdialog.cpp src/design.cpp assets/resources.qrc)
 target_link_libraries(store-widgets PUBLIC store Qt6::Widgets Qt6::DBus)
 set(STORE_APP_SOURCES src/main.cpp src/about.cpp src/window.h src/window.cpp src/navigation.cpp
-    src/catalogpage.cpp src/details.cpp src/status.cpp src/operations.cpp src/activity.cpp
+    src/catalogpage.cpp src/imageui.cpp src/details.cpp src/status.cpp src/operations.cpp src/activity.cpp
     src/sourcesdialog.cpp src/monitor.cpp src/previewpage.cpp)
 add_executable(koi-store ${STORE_APP_SOURCES})
 target_link_libraries(koi-store PRIVATE store-widgets)
@@ -188,7 +188,7 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "admin")
 string(TIMESTAMP package_date "%a, %d %b %Y %H:%M:%S +0000" UTC)
 configure_file(packaging/changelog.Debian.in changelog.Debian @ONLY)
 install_compressed("${CMAKE_CURRENT_BINARY_DIR}/changelog.Debian" changelog.Debian "${CMAKE_INSTALL_DATADIR}/doc/koi-store")
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6core6t64 (>= 6.8), libqt6gui6 (>= 6.8), libqt6widgets6 (>= 6.8), libqt6dbus6, libqt6network6, apt, libqt6svg6, qt6-svg-plugins, libappstream5, libapt-pkg7.0, libpackagekit-glib2-18 (>= 1.3), packagekit (>= 1.3), flatpak, libflatpak0 (>= 1.14), libglib2.0-bin, libglib2.0-0t64")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6core6t64 (>= 6.8), libqt6gui6 (>= 6.8), libqt6widgets6 (>= 6.8), libqt6dbus6, libqt6network6, apt, libqt6svg6, qt6-svg-plugins, libappstream5, libapt-pkg7.0, libpackagekit-glib2-18 (>= 1.3), packagekit (>= 1.3), flatpak, libflatpak0 (>= 1.14), libglib2.0-bin, libglib2.0-0t64, bubblewrap, squashfs-tools (>= 1:4.6)")
 # Let dpkg-shlibdeps supply the C and C++ runtimes when shlibs data is available.
 find_program(DPKG_SHLIBDEPS dpkg-shlibdeps)
 if(DPKG_SHLIBDEPS AND (NOT TARGET Cutefish::Toolkit OR EXISTS "/var/lib/dpkg/info/cutefish-toolkit.shlibs"))

@@ -28,6 +28,7 @@ bool safeRepair(const App &app,const InstallPlan &plan) {
         !plan.blocked.isEmpty() || plan.operations.size() != 1 || !plan.additional.isEmpty() ||
         !plan.upgrades.isEmpty()) return false;
     const auto operation = plan.operations.first();
+    if (operation.count('|') != 1 || operation.count(';') != 3) return false;
     const auto kind = operation.section('|',0,0).toInt();
     return (kind == PK_INFO_ENUM_INSTALL || kind == PK_INFO_ENUM_INSTALLING) &&
         operation.section('|',1,1).section(';',0,2) == app.id+";"+app.version+";"+app.arch;

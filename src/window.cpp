@@ -126,7 +126,7 @@ void Window::closeEvent(QCloseEvent *event) {
 void Window::dragEnterEvent(QDragEnterEvent *event) {
     auto urls = event->mimeData()->urls();
     if (!loading && urls.size() == 1 && urls.first().isLocalFile() &&
-        QStringList{"deb","flatpak","flatpakref","flatpakrepo"}.contains(QFileInfo(urls.first().toLocalFile()).suffix().toLower())) event->acceptProposedAction();
+        QStringList{"appimage","deb","flatpak","flatpakref","flatpakrepo"}.contains(QFileInfo(urls.first().toLocalFile()).suffix().toLower())) event->acceptProposedAction();
 }
 
 void Window::dropEvent(QDropEvent *event) {
