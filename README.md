@@ -1,5 +1,10 @@
 # Koi Store
 
+[![Version 0.26.2](https://img.shields.io/badge/version-0.26.2-2878C8?style=flat-square)](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2)
+[![License BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-238636?style=flat-square)](LICENSE)
+[![Platform Cutefish on Debian 13](https://img.shields.io/badge/platform-Cutefish%20on%20Debian%2013-008A95?style=flat-square)](#install-on-cutefish)
+![Vibe Coded with Codex](https://img.shields.io/badge/Vibe%20Coded%20with-Codex-7952B3?style=flat-square)
+
 Koi Store is an independent software store for the [Cutefish desktop](https://cutefish.org/) on Debian 13. Compare Flatpak and Debian versions of an app, review permissions and dependencies, and choose what to install or update. You can also manage Homebrew formulae and local x86-64 Type 2 AppImages on Linux.
 
 **[Download 0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2)** · [Install on Cutefish](#install-on-cutefish) · [Build from source](#build-and-run)
@@ -86,10 +91,6 @@ cpack --config build/release/CPackConfig.cmake -G DEB -B build/packages && \
 Developed by [bluex](https://github.com/BluestYellow). [Open a Koi Store issue](https://github.com/BluestYellow/koi-store/issues/new/choose) with steps to reproduce the problem and the details from **About → Copy Details**. Remove private paths from logs and screenshots.
 
 See the [contribution guide](CONTRIBUTING.md) and [architecture and test notes](docs/architecture.md). Koi is a community project. Changes to the Cutefish desktop itself follow the [upstream contribution guide](https://cutefish.org/docs/contributing/).
-
-### Development note
-
-I used Codex to assist in the development of Koi Store.
 
 ## License
 
