@@ -130,9 +130,11 @@ Entry lookup(const QString &id) {
     Entry result{id,decode(obj["current"].toObject()),{}};
     if (obj.contains("updateSource")) result.source = obj["updateSource"].toString();
     if (!valid(result.current)) return {};
+    result.currentMissing = !present(result.path());
     if (obj.contains("previous")) {
         result.previous = decode(obj["previous"].toObject());
         if (!valid(result.previous) || result.current.digest == result.previous.digest) return {};
+        result.previousMissing = !present(executable(id,result.previous));
     }
     return result;
 }
@@ -175,14 +177,15 @@ QString apply(const Request &request) {
     auto entry = lookup(id);
     if (installing) entry.id = id;
     else if (entry.id != id || entry.current != old.current || entry.previous != old.previous || entry.source != old.source ||
-             !matches(id,entry.current) || (!entry.previous.digest.isEmpty() && !matches(id,entry.previous)) ||
+             (!entry.currentMissing && !matches(id,entry.current)) ||
+             (!entry.previousMissing && !entry.previous.digest.isEmpty() && !matches(id,entry.previous)) ||
              (present(old.desktop()) && readSmall(old.desktop()) != launcher(old))) return changed;
 
     if (request.change == Change::Remove) {
         if (present(old.desktop()) && !QFile::remove(old.desktop())) return failed;
         // Never recursively remove this directory. Portable data can live here.
-        if (!QFile::remove(old.path()) ||
-            (!old.previous.digest.isEmpty() && !QFile::remove(executable(id,old.previous))) ||
+        if ((!entry.currentMissing && !QFile::remove(old.path())) ||
+            (!entry.previousMissing && !old.previous.digest.isEmpty() && !QFile::remove(executable(id,old.previous))) ||
             !QFile::remove(manifest(id))) return Koi::tr("Removal was incomplete. Check the AppImage folder.");
         retireIcon(id,old.current);
         retireIcon(id,old.previous);
@@ -195,14 +198,16 @@ QString apply(const Request &request) {
             return Koi::tr("Choose a valid HTTPS update source.");
         entry.source = request.source;
     }
+    if (entry.previousMissing) entry.previous = {};
     const bool updating = request.change == Change::Update;
-    const bool restore = updating && !old.previous.digest.isEmpty() && old.previous.digest == request.review.image.digest;
+    const bool restore = updating && !entry.previous.digest.isEmpty() && entry.previous.digest == request.review.image.digest;
     const bool copying = installing || request.change == Change::Replace || (updating && !restore);
+    bool wroteIcon = false;
     if (copying) {
         const auto &review = request.review;
         if (!review.error.isEmpty() || !valid(review.image)) return changed;
-        if (!installing && review.image.digest == old.current.digest) return Koi::tr("This version is already installed.");
-        entry.previous = entry.current;
+        if (!entry.currentMissing && review.image.digest == old.current.digest) return Koi::tr("This version is already installed.");
+        if (!entry.currentMissing) entry.previous = entry.current;
         entry.current = review.image;
         entry.current.withoutFuse = request.withoutFuse;
         if (!valid(entry.current)) return changed;
@@ -213,7 +218,7 @@ QString apply(const Request &request) {
                     return Koi::tr("This AppImage is already installed.");
                 }
         }
-        if (!installing && entry.current.digest == old.previous.digest)
+        if (!entry.previousMissing && entry.current.digest == old.previous.digest)
             return Koi::tr("Use Roll Back to restore this version.");
         QSaveFile output(entry.path());
         if (present(entry.path()) || !output.open(QIODevice::WriteOnly)) return failed;
@@ -225,15 +230,20 @@ QString apply(const Request &request) {
         if (!output.setPermissions(QFile::ReadOwner|QFile::ExeOwner) || !output.commit()) return failed;
         if (!entry.current.iconDigest.isEmpty()) {
             auto icon = iconPath(id,entry.current);
-            if (present(icon) || QCryptographicHash::hash(review.icon,QCryptographicHash::Sha256).toHex() != entry.current.iconDigest ||
-                !writeFile(icon,review.icon)) {
+            const bool reuse = present(icon);
+            const bool recorded = (entry.currentMissing && entry.current.digest == old.current.digest) ||
+                                  (entry.previousMissing && entry.current.digest == old.previous.digest);
+            if (QCryptographicHash::hash(review.icon,QCryptographicHash::Sha256).toHex() != entry.current.iconDigest ||
+                (reuse ? !recorded || copyDigest(icon) != entry.current.iconDigest : !writeFile(icon,review.icon))) {
                 QFile::remove(entry.path());
                 return failed;
             }
+            wroteIcon = !reuse;
         }
     } else if (request.change == Change::Rollback || restore) {
         if (entry.previous.digest.isEmpty()) return changed;
         std::swap(entry.current,entry.previous);
+        if (entry.currentMissing) entry.previous = {};
         if (restore) entry.current.withoutFuse = old.current.withoutFuse;
         if (!valid(entry.current)) return changed;
     } else if (request.change == Change::Preference) {
@@ -253,14 +263,17 @@ QString apply(const Request &request) {
         }
         if (copying) {
             QFile::remove(entry.path());
-            retireIcon(id,entry.current);
+            if (wroteIcon) retireIcon(id,entry.current);
         }
         if (installing) QDir().rmdir(folder(id));
         return failed;
     }
     if (request.change == Change::Configure) clearRejectedUpdate(id);
-    if (!installing && copying && !old.previous.digest.isEmpty() && matches(id,old.previous)) {
-        QFile::remove(executable(id,old.previous));
+    if (entry.currentMissing && old.current.digest != entry.current.digest)
+        retireIcon(id,old.current);
+    if (!old.previous.digest.isEmpty() && old.previous.digest != entry.previous.digest &&
+        old.previous.digest != entry.current.digest) {
+        if (!entry.previousMissing && matches(id,old.previous)) QFile::remove(executable(id,old.previous));
         retireIcon(id,old.previous);
     }
     return {};

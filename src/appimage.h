@@ -51,6 +51,7 @@ struct Entry {
     Update offer = {};
     QString checkError = {};
     bool checked = false;
+    bool currentMissing = false, previousMissing = false;
     QString path() const;
     QString desktop() const;
 };

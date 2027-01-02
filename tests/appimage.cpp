@@ -296,6 +296,48 @@ int main(int argc, char **argv) {
     CHECK(!QFileInfo::exists(icon));
     CHECK(!QFileInfo::exists(first.path()) && !QFileInfo::exists(second.path()));
     CHECK(QFileInfo::exists(profile+"/settings") && copyDigest(file) == next.image.digest);
+    // Recovery must work on a fresh inventory after a file was moved or an
+    // earlier removal stopped before it could retire the record.
+    for (int scenario = 0; scenario < 6; ++scenario) {
+        Entry test{newId()};
+        CHECK(writeFile(file,one) && apply({Change::Install,test,review,true,source}).isEmpty());
+        const auto original = lookup(test.id);
+        CHECK(writeFile(file,two) && apply({Change::Replace,original,next}).isEmpty());
+        const auto active = lookup(test.id);
+        if (scenario == 0) {
+            CHECK(QFile::remove(original.path()));
+            CHECK(apply({Change::Configure,lookup(test.id),{},false,QString()}).isEmpty());
+            CHECK(lookup(test.id).previous.digest.isEmpty());
+            CHECK(writeFile(file,one) && apply({Change::Replace,lookup(test.id),review,true}).isEmpty());
+            CHECK(lookup(test.id).previous == active.current);
+        } else if (scenario == 1) {
+            CHECK(QFile::remove(active.path()));
+            CHECK(apply({Change::Rollback,lookup(test.id)}).isEmpty());
+            auto back = lookup(test.id);
+            CHECK(back.current == original.current && back.previous.digest.isEmpty() && back.source == source);
+        } else if (scenario == 2) {
+            CHECK(QFile::remove(active.desktop()) && QFile::remove(active.path()));
+        } else if (scenario == 3) {
+            CHECK(QFile::remove(original.path()) && writeFile(original.path(),"changed"));
+            CHECK(!apply({Change::Remove,lookup(test.id)}).isEmpty());
+            CHECK(QFileInfo::exists(active.path()) && QFileInfo::exists(active.desktop()));
+            CHECK(QFile::remove(original.path()) && QFile::link(active.path(),original.path()));
+            CHECK(!apply({Change::Remove,lookup(test.id)}).isEmpty());
+            CHECK(QFile::remove(original.path()));
+        } else if (scenario == 4) {
+            CHECK(QFile::remove(original.path()));
+            CHECK(writeFile(file,one) && apply({Change::Replace,lookup(test.id),review,true}).isEmpty());
+            CHECK(lookup(test.id).current == original.current);
+        } else {
+            CHECK(QFile::remove(active.path()));
+            CHECK(lookup(test.id).currentMissing);
+            CHECK(apply({Change::Replace,lookup(test.id),next}).isEmpty());
+            CHECK(lookup(test.id).current == active.current && lookup(test.id).previous == original.current);
+        }
+        CHECK(apply({Change::Remove,lookup(test.id)}).isEmpty());
+        CHECK(lookup(test.id).id.isEmpty() && !QFileInfo::exists(active.desktop()));
+        CHECK(!QFileInfo::exists(QFileInfo(active.path()).absolutePath()));
+    }
     // A trusted test executable exercises the launch contract without a mount.
     auto proof = home.filePath("proof");
     qputenv("KOI_TEST_PROOF",proof.toUtf8());
