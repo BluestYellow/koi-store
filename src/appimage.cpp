@@ -1,6 +1,8 @@
 #include "appimage.h"
 #include "i18n.h"
+#include <QBuffer>
 #include <QCryptographicHash>
+#include <QImageReader>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QProcess>
@@ -59,7 +61,7 @@ qint64 boundary(QFile &source) {
 
 // No shell, home, session bus, host devices, network or writable host directory.
 // Never fall back to running the publisher's runtime to read metadata.
-QByteArray readPayload(const QString &path, qint64 offset, const QString &entry = {}) {
+QByteArray readPayload(const QString &path, qint64 offset, const QString &entry = {}, qint64 limit = 65536) {
     QProcess process;
     process.setProcessEnvironment(QProcessEnvironment{});
     process.setStandardInputFile(QProcess::nullDevice());
@@ -81,13 +83,13 @@ QByteArray readPayload(const QString &path, qint64 offset, const QString &entry 
     process.start("/usr/bin/bwrap",args);
     while (process.state() != QProcess::NotRunning) {
         process.waitForReadyRead(50);
-        if (elapsed.elapsed() > 5000 || process.bytesAvailable() > 65536) {
+        if (elapsed.elapsed() > 5000 || process.bytesAvailable() > limit) {
             process.kill();
             process.waitForFinished();
             return {};
         }
     }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() || process.bytesAvailable() > 65536)
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() || process.bytesAvailable() > limit)
         return {};
     return process.readAll();
 }
@@ -121,6 +123,33 @@ QString desktopFile(const QByteArray &listing) {
         if (!valid.match(desktop).hasMatch()) return {};
     }
     return executable ? desktop : QString();
+}
+
+// Only accept bounded PNG raster data from the image. Re-encode fresh pixels
+// so desktop clients never receive embedded profiles, metadata or vector markup.
+QByteArray artwork(const QString &path,qint64 offset,const QString &name) {
+    QStringList entries{".DirIcon"};
+    static const QRegularExpression safe(R"(\A[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,150}\z)");
+    if (safe.match(name).hasMatch()) entries << (name.endsWith(".png") ? name : name+".png");
+    for (const auto &entry : entries) {
+        auto bytes = readPayload(path,offset,entry,2*1024*1024);
+        if (!bytes.startsWith("\x89PNG\r\n\x1a\n")) continue;
+        QBuffer input(&bytes);
+        input.open(QIODevice::ReadOnly);
+        QImageReader reader(&input,"png");
+        reader.setAutoDetectImageFormat(false);
+        auto size = reader.size();
+        if (size.isEmpty() || size.width() > 2048 || size.height() > 2048) continue;
+        auto decoded = reader.read();
+        if (decoded.isNull()) continue;
+        auto raster = decoded.convertToFormat(QImage::Format_RGBA8888);
+        QImage pixels(raster.constBits(),raster.width(),raster.height(),raster.bytesPerLine(),raster.format());
+        QBuffer output;
+        output.open(QIODevice::WriteOnly);
+        if (pixels.scaled(256,256,Qt::KeepAspectRatio,Qt::SmoothTransformation).save(&output,"PNG"))
+            return output.data();
+    }
+    return {};
 }
 
 QString field(GKeyFile *file, const char *key) {
@@ -175,6 +204,9 @@ Review inspect(const QString &path) {
         field(file,"Type") != "Application" || (image.name = field(file,"Name")).isEmpty())
         return fail(Koi::tr("The AppImage has no readable application entry."));
     image.version = field(file,"X-AppImage-Version");
+    result.icon = artwork(copy.fileName(),offset,field(file,"Icon"));
+    if (!result.icon.isEmpty())
+        image.iconDigest = QCryptographicHash::hash(result.icon,QCryptographicHash::Sha256).toHex();
     return result;
 }
 

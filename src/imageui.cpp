@@ -75,8 +75,18 @@ void Window::reviewImage(const Image::Review &review,Image::Host host,std::share
     layout->addWidget(area,1);
     auto heading = label(image.name,19,QFont::DemiBold);
     heading->setWordWrap(true);
-    body->addWidget(heading);
-    body->addWidget(paragraph(version(image),false));
+    auto title = row(body);
+    if (!review.icon.isEmpty()) {
+        auto icon = new QLabel;
+        icon->setFixedSize(48,48);
+        auto png = QImage::fromData(review.icon,"PNG");
+        Controls::setPicture(icon,QPixmap::fromImage(png.scaled(48,48,Qt::KeepAspectRatio,Qt::SmoothTransformation)));
+        title->addWidget(icon);
+    }
+    auto names = new QVBoxLayout;
+    names->addWidget(heading);
+    names->addWidget(paragraph(version(image),false));
+    title->addLayout(names,1);
     body->addWidget(paragraph(review.path));
     if (target) {
         body->addWidget(paragraph(Koi::tr("Replaces the selected installation. Verify the publisher before continuing."),false));

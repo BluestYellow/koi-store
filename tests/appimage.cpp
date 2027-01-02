@@ -1,3 +1,4 @@
+#include <QImage>
 #include "store.h"
 #include "appimage.h"
 #include <QCoreApplication>
@@ -24,6 +25,9 @@ static QByteArray fixture(const QString &root, const QByteArray &version, bool l
         !QFile::setPermissions(dir + "/AppRun",QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) ||
         !writeFile(dir + "/Demo.desktop","[Desktop Entry]\nName=Demo Tool\nType=Application\n"
             "Exec=do-not-import %U\nX-AppImage-Version=" + version + "\n")) return {};
+    QImage icon(32,32,QImage::Format_RGB32);
+    icon.fill(Qt::blue);
+    if (legacy ? !icon.save(dir+"/.DirIcon","PNG") : !writeFile(dir+"/.DirIcon","invalid")) return {};
     if (QProcess::execute("/usr/bin/mksquashfs",{dir,root+"/test.sqfs","-noappend","-quiet","-no-progress",
             "-processors","1","-comp",legacy ? "gzip" : "zstd"}) != 0) return {};
     QFile payload(root+"/test.sqfs");
@@ -135,10 +139,13 @@ int main(int argc, char **argv) {
     CHECK(inventory.search(Store::Filter::Installed,"demo").size() == 1);
     CHECK(inventory.search(Store::Filter::Discover,"demo").size() == 1);
     CHECK(inventory.apps.front().provider() == "AppImage" && inventory.pendingUpdates().isEmpty());
+    const auto icon = inventory.apps.front().icon;
+    CHECK(QFileInfo(icon).isAbsolute() && QImage(icon).pixelColor(0,0) == Qt::blue);
     QFile launcher(first.desktop());
     CHECK(launcher.open(QIODevice::ReadOnly));
     auto generated = launcher.readAll();
     launcher.close();
+    CHECK(generated.contains("Icon="+icon.toUtf8()));
     CHECK(!generated.contains("do-not-import") && generated.contains(target.id.toUtf8()));
     CHECK(QProcess::execute("desktop-file-validate",{first.desktop()}) == 0);
     CHECK(apply({Change::Preference,first,{},true}).isEmpty());
@@ -147,6 +154,9 @@ int main(int argc, char **argv) {
     CHECK(writeFile(file,two));
     CHECK(apply({Change::Replace,first,next}).isEmpty());
     auto second = lookup(target.id);
+    CHECK(launcher.open(QIODevice::ReadOnly));
+    CHECK(launcher.readAll().contains("Icon=application-x-executable"));
+    launcher.close();
     CHECK(second.current.digest == next.image.digest && !second.current.withoutFuse);
     CHECK(second.previous.digest == first.current.digest && second.previous.withoutFuse);
     CHECK(!apply({Change::Remove,first}).isEmpty());
@@ -162,6 +172,7 @@ int main(int argc, char **argv) {
     CHECK(QDir().mkdir(profile) && writeFile(profile+"/settings","keep"));
     CHECK(apply({Change::Remove,restored}).isEmpty());
     CHECK(installed().isEmpty() && !QFileInfo::exists(first.desktop()));
+    CHECK(!QFileInfo::exists(icon));
     CHECK(!QFileInfo::exists(first.path()) && !QFileInfo::exists(second.path()));
     CHECK(QFileInfo::exists(profile+"/settings") && copyDigest(file) == next.image.digest);
     // A trusted test executable exercises the launch contract without a mount.

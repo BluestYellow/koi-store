@@ -11,11 +11,13 @@ struct Revision {
     QString name, version, digest;
     bool legacy = false, extract = false, withoutFuse = false;
     qint64 bytes = 0;
+    QString iconDigest = {};
     bool operator==(const Revision &) const = default;
 };
 struct Review {
     Revision image;
     QString path, error;
+    QByteArray icon = {};
 };
 struct Host {
     bool library = false, device = false, helper = false;

@@ -1,6 +1,7 @@
 #include "appimage.h"
 #include "store.h"
 #include "i18n.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -24,6 +25,23 @@ QString executable(const QString &id,const Revision &image) {
     return folder(id)+"/"+image.digest+".AppImage";
 }
 
+QString iconPath(const QString &id,const Revision &image) {
+    return folder(id)+"/"+image.digest+".png";
+}
+
+QString menuIcon(const Entry &entry) {
+    const auto path = iconPath(entry.id,entry.current);
+    if (entry.current.iconDigest.isEmpty() || path.contains('\\')) return "application-x-executable";
+    for (auto c : path) if (!c.isPrint()) return "application-x-executable";
+    return path;
+}
+
+void retireIcon(const QString &id,const Revision &image) {
+    if (image.iconDigest.isEmpty()) return;
+    const auto path = iconPath(id,image);
+    if (copyDigest(path) == image.iconDigest) QFile::remove(path);
+}
+
 bool directory(const QString &path) {
     QFileInfo info(path);
     return info.isDir() && info.ownerId() == getuid() && info.canonicalFilePath() == path;
@@ -35,6 +53,7 @@ bool validId(const QString &id) {
 
 bool valid(const Revision &image) {
     static const QRegularExpression digest("\\A[a-f0-9]{64}\\z");
+    if (!image.iconDigest.isEmpty() && !digest.match(image.iconDigest).hasMatch()) return false;
     if (!digest.match(image.digest).hasMatch() || image.name.isEmpty() ||
         image.bytes <= 0 || (image.withoutFuse && !image.extract)) return false;
     for (const auto &text : {image.name,image.version}) {
@@ -47,17 +66,17 @@ bool valid(const Revision &image) {
 QJsonObject encode(const Revision &image) {
     return {{"name",image.name},{"version",image.version},{"sha256",image.digest},
             {"legacy",image.legacy},{"extract",image.extract},{"withoutFuse",image.withoutFuse},
-            {"bytes",image.bytes}};
+            {"bytes",image.bytes},{"icon",image.iconDigest}};
 }
 Revision decode(const QJsonObject &obj) {
     return {obj["name"].toString(),obj["version"].toString(),obj["sha256"].toString(),
             obj["legacy"].toBool(),obj["extract"].toBool(),obj["withoutFuse"].toBool(),
-            obj["bytes"].toInteger()};
+            obj["bytes"].toInteger(),obj["icon"].toString()};
 }
 
 QByteArray launcher(const Entry &entry) {
     return "[Desktop Entry]\nType=Application\nName="+entry.current.name.toUtf8()+
-           "\nIcon=application-x-executable\nExec=koi-store --launch-appimage "+entry.id.toLatin1()+
+           "\nIcon="+menuIcon(entry).toUtf8()+"\nExec=koi-store --launch-appimage "+entry.id.toLatin1()+
            "\nTerminal=false\nCategories=Utility;\n";
 }
 
@@ -163,6 +182,8 @@ QString apply(const Request &request) {
         if (!QFile::remove(old.path()) ||
             (!old.previous.digest.isEmpty() && !QFile::remove(executable(id,old.previous))) ||
             !QFile::remove(manifest(id))) return Koi::tr("Removal was incomplete. Check the AppImage folder.");
+        retireIcon(id,old.current);
+        retireIcon(id,old.previous);
         QDir().rmdir(folder(id));
         return {};
     }
@@ -192,6 +213,14 @@ QString apply(const Request &request) {
             return changed;
         }
         if (!output.setPermissions(QFile::ReadOwner|QFile::ExeOwner) || !output.commit()) return failed;
+        if (!entry.current.iconDigest.isEmpty()) {
+            auto icon = iconPath(id,entry.current);
+            if (present(icon) || QCryptographicHash::hash(review.icon,QCryptographicHash::Sha256).toHex() != entry.current.iconDigest ||
+                !writeFile(icon,review.icon)) {
+                QFile::remove(entry.path());
+                return failed;
+            }
+        }
     } else if (request.change == Change::Rollback) {
         if (entry.previous.digest.isEmpty()) return changed;
         std::swap(entry.current,entry.previous);
@@ -209,12 +238,17 @@ QString apply(const Request &request) {
             if (hadMenu) writeFile(old.desktop(),launcher(old));
             else QFile::remove(entry.desktop());
         }
-        if (copying) QFile::remove(entry.path());
+        if (copying) {
+            QFile::remove(entry.path());
+            retireIcon(id,entry.current);
+        }
         if (installing) QDir().rmdir(folder(id));
         return failed;
     }
-    if (!installing && copying && !old.previous.digest.isEmpty() && matches(id,old.previous))
+    if (!installing && copying && !old.previous.digest.isEmpty() && matches(id,old.previous)) {
         QFile::remove(executable(id,old.previous));
+        retireIcon(id,old.previous);
+    }
     return {};
 }
 
@@ -234,7 +268,7 @@ void addInstalled(Catalog &catalog) {
         app.scope = "user";
         app.desktop = entry.desktop();
         app.graphical = app.installed = true;
-        app.icon = "application-x-executable";
+        app.icon = menuIcon(entry);
         app.summary = Koi::tr("Local AppImage");
         entry.host = host;
         app.image = std::make_shared<Entry>(entry);
