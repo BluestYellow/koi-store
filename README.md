@@ -29,6 +29,8 @@ Open **Koi Store** from the launcher or run `koi-store` as your regular user. AP
 
 ## Review changes before installing
 
+In development builds, opening **Updates** checks installed software using the local APT index and enabled sources. Use the refresh button or **F5** to include a repository refresh. The gear opens **Update Preferences**. Background checks remain optional.
+
 Koi shows which Flatpak runtime an app needs and which dependencies APT plans to install or update. You can inspect Flatpak permissions, compare installation scopes, and [select individual updates](screenshots/review-updates.png).
 
 | Flatpak download and runtime | Debian package changes |

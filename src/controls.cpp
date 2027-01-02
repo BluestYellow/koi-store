@@ -3,6 +3,7 @@
 #include "surface.h"
 #include "design.h"
 #include <QButtonGroup>
+#include <QFile>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QPainter>
@@ -16,6 +17,8 @@
 #include <ui/dialog_window.h>
 #include <ui/embedded_window.h>
 #include <ui/header_button.h>
+#include <ui/header_button_group.h>
+#include <ui/icon.h>
 #include <ui/label.h>
 #include <ui/color_provider.h>
 #include <QScreen>
@@ -156,24 +159,75 @@ QWidget *arrows(const QString &previous, const QString &next, bool canBack, bool
     return group;
 }
 
-QPushButton *headerButton(HeaderAction action) {
-    const bool close = action == HeaderAction::Close;
+RefreshButtons refreshButtons(bool updates) {
+    auto group = new QWidget;
+    auto row = new QHBoxLayout(group);
+    row->setSpacing(0);
+#ifdef STORE_CUTEFISH_CONTROLS
+    constexpr int pad = ui::window_controls::kShadowMargin;
+    row->setContentsMargins(pad,pad,pad,pad);
+    auto plate = std::make_unique<ui::HeaderButtonGroup>();
+    // The refresh glyph has more whitespace around its strokes than the gear.
+    auto refresh = plate->addButton("refresh",18);
+    ui::HeaderButton *options = nullptr;
+    if (updates) {
+        static const auto gear = [] {
+            QFile svg(":/preferences.svg");
+            if (svg.open(QIODevice::ReadOnly))
+                ui::Icon::registerGlyph("koi-preferences",svg.readAll().toStdString());
+            return "koi-preferences";
+        }();
+        options = plate->addButton(gear,14);
+    }
+    auto surface = new Surface(group,std::move(plate),pad);
+    group->setFixedWidth(group->minimumWidth());
+    auto check = new Segment;
+    auto preferences = updates ? new Segment : nullptr;
+    surface->bind(check,refresh);
+    if (preferences) surface->bind(preferences,options);
+    surface->prepare = [check,refresh] { refresh->setEnabled(check->isEnabled()); };
+#else
+    row->setContentsMargins(0,0,0,0);
+    constexpr int side = 30;
+    group->setFixedSize(updates ? 2*side : side,side);
+    auto segment = [](const QString &icon) {
+        auto button = new QPushButton;
+        button->setIcon(QIcon(icon));
+        button->setIconSize({16,16});
+        button->setFixedSize(side,side);
+        return button;
+    };
+    auto check = segment(":/refresh.svg");
+    auto preferences = updates ? segment(":/preferences.svg") : nullptr;
+#endif
+    check->setObjectName(updates ? "checkUpdates" : "refreshCatalog");
+    check->setAccessibleName(updates ? Koi::tr("Check for Updates") : Koi::tr("Refresh catalog"));
+    check->setToolTip(updates ? Koi::tr("Check for Updates and refresh APT (F5)") : Koi::tr("Refresh catalog (F5)"));
+    row->addWidget(check,1);
+    if (preferences) {
+        preferences->setObjectName("updatePreferences");
+        preferences->setAccessibleName(Koi::tr("Update Preferences"));
+        preferences->setToolTip(preferences->accessibleName());
+        row->addWidget(preferences,1);
+    }
+    return {group,check,preferences};
+}
+
+QPushButton *closeButton() {
     auto b = new QPushButton;
     b->setAutoDefault(false);
-    b->setAccessibleName(close ? Koi::tr("Close") : Koi::tr("Refresh catalog"));
-    b->setToolTip(close ? Koi::tr("Close") : Koi::tr("Refresh catalog (F5)"));
+    b->setAccessibleName(Koi::tr("Close"));
+    b->setToolTip(b->accessibleName());
 #ifdef STORE_CUTEFISH_CONTROLS
     // Use Cutefish's dedicated dialog artwork, even with colored window controls.
-    auto control = std::make_unique<ui::HeaderButton>(close ? "dialog-close" : "",
-                                                       close ? ui::window_controls::kButton : 32);
-    if (!close) control->setGlyph("refresh");
-    else control->setWindowControl(true);
+    auto control = std::make_unique<ui::HeaderButton>("dialog-close",ui::window_controls::kButton);
+    control->setWindowControl(true);
     auto target = control.get();
-    auto surface = new Surface(b,std::move(control),close ? ui::window_controls::kShadowMargin : 0);
+    auto surface = new Surface(b,std::move(control),ui::window_controls::kShadowMargin);
     b->setFixedWidth(b->minimumWidth());
     surface->bind(b,target);
 #else
-    b->setIcon(b->style()->standardIcon(close ? QStyle::SP_DialogCloseButton : QStyle::SP_BrowserReload));
+    b->setIcon(b->style()->standardIcon(QStyle::SP_DialogCloseButton));
 #endif
     return b;
 }
@@ -341,6 +395,12 @@ void useScrollBar(QAbstractScrollArea *area) {
     auto native = control.get();
     auto surface = new Surface(bar,std::move(control),0);
     surface->follow(bar,native);
+    surface->prepare = [bar,native] {
+        const auto inset = ui::ScrollBar::inset;
+        const auto corner = ui::ScrollBar::cornerPadding(ui::Theme::current().windowRadius);
+        const int bottom = bar->mapTo(bar->window(),QPoint(0,bar->height())).y();
+        native->setPadding(inset,qMax(inset,corner - (bar->window()->height()-bottom)));
+    };
 #else
     Q_UNUSED(area);
 #endif

@@ -74,6 +74,6 @@ QString runOnce(const QString &file, const QString &digest, bool extract);
 bool repairCandidate(const Revision &image, Host host, const App &app);
 bool safeRepair(const App &app, const InstallPlan &plan);
 
-void addInstalled(Catalog &catalog);
+void addInstalled(Catalog &catalog, bool includeDisabled = false);
 }
 }

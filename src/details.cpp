@@ -194,7 +194,7 @@ void Window::detail(QVBoxLayout *body, const App &app) {
                       Koi::tr("No private cache or temporary folder was found."));
     connect(clean,&QPushButton::clicked,this,[this,app] { cleanup(app); });
     actions->addWidget(clean);
-    auto remove = button(Koi::tr("Remove…"),"remove");
+    auto remove = button(Koi::tr("Remove"),"remove");
     whenIdle(remove,app.managed() && !app.protectedPackage);
     connect(remove,&QPushButton::clicked,this,[this,app] { change(app,Action::Remove); });
     actions->addWidget(remove);

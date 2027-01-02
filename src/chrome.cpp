@@ -80,6 +80,16 @@ private:
         return QWidget::eventFilter(object,event);
     }
 #ifdef STORE_CUTEFISH_CONTROLS
+    void paintEvent(QPaintEvent *) override {
+        namespace ui = cutefish::ui;
+        auto color = QColor::fromRgba(ui::color(ui::ColorId::HeaderSeparator).argb());
+        const qreal scale = devicePixelRatioF();
+        color.setAlphaF(color.alphaF() * qMin(1.0,scale / 2));
+        QPainter painter(this);
+        painter.setPen(QPen(color,0));
+        const qreal x = width()/2 - 0.5/scale;
+        painter.drawLine(QLineF(x,0,x,height()));
+    }
     cutefish::ui::PointerEvent pointer(QMouseEvent *event, int clicks = 1) const {
         const auto point = event->globalPosition();
         return {.position={point.x(),point.y()},.clickCount=clicks};

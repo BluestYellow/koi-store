@@ -17,6 +17,13 @@ using namespace Store;
 
 void Window::reload(bool refresh, bool updates, QString completion, bool automatic) {
     if (loading) return;
+    if (updates && !automatic && !selected && section == Filter::Updates) {
+        if (catalogLoaded) {
+            startPageCheck(true);
+            render();
+        }
+        return;
+    }
     const bool monitorOnly = !smoke && !isVisible() && autoMode &&
                              (catalog.monitorOnly || automatic || catalogSerial != 0);
     const bool startup = catalogSerial == 0 && !monitorOnly;
@@ -61,7 +68,7 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         if (!previous.apps.isEmpty()) data.retainUpdates(previous,updates,scope,completed);
         if (automatic && mode == 2 && data.checkedSource(Source::Flatpak)) checkAutomaticAccess(data);
         return data;
-    },[this,updates,completion,checking,scope,automatic,serial,startup](Store::Catalog data) {
+    },[this,updates,completion,checking,scope,automatic,serial,startup,refresh](Store::Catalog data) {
         if (serial != catalogSerial) return;
         if (!startup) busy({});
         if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
@@ -71,13 +78,12 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         if (!startup) completedUpdates.clear();
         catalog = std::move(data);
         if (!smoke) catalog.preferredChannel = QSettings().value("preferredChannel").toString();
+        checked = pageAttempted = false;
         if (updates && !scope) {
-            checked = catalog.warnings.isEmpty();
-            if (checked) {
-                lastCheck = QDateTime::currentDateTime();
-                if (!smoke) QSettings().setValue("updates/lastCheck",lastCheck);
-            }
-        } else if (!catalog.warnings.isEmpty() || scope) checked = false;
+            localApt = !refresh;
+            checkOnEntry = false;
+            recordCheck(true);
+        }
         restartNeeded |= QFileInfo::exists("/run/reboot-required");
         if (catalog.monitorOnly || (!smoke && autoMode && !isVisible())) {
             if (automatic && requests.isEmpty()) finishScheduledCheck();

@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QComboBox>
 #include <QSettings>
+#include <QSemaphore>
 #include <QDBusConnection>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -93,8 +94,9 @@ void Window::verifyAbout(const QString &name) {
 }
 
 void Window::verifySidebar() {
-    UI_CHECK(navigation.size() == 3 && navigation.at(0).first == Filter::Discover &&
-             navigation.at(1).first == Filter::Installed && navigation.at(2).first == Filter::Updates);
+    UI_CHECK(navigation.size() == 4 && navigation.at(0).first == Filter::Discover &&
+             navigation.at(1).first == Filter::Installed && navigation.at(2).first == Filter::Updates &&
+             navigation.at(3).second->text() == "Activity");
     for (const auto &[filter,b] : std::as_const(navigation)) {
         UI_CHECK(b->focusPolicy() == Qt::TabFocus);
         UI_CHECK(b->isChecked() == (filter == section));
@@ -112,6 +114,9 @@ void Window::verifyDialog(const QString &name) {
         auto cancel = dialog->findChild<QPushButton *>("cancel");
         UI_CHECK(cancel && cancel->isDefault());
         UI_CHECK(cancel && cancel->width() > 40 && cancel->height() > 20);
+#ifdef STORE_CUTEFISH_CONTROLS
+        UI_CHECK(cancel && cancel->parentWidget()->height() == dialog->height());
+#endif
         if (!saveDir.isEmpty()) UI_CHECK(dialog->grab().save(saveDir + "/" + name + ".png"));
         if (cancel) cancel->click();
         else { UI_CHECK(false); dialog->reject(); }
@@ -178,6 +183,9 @@ void Window::verifyInstall(const QString &name, bool local) {
         if (!install || !cancel) { UI_CHECK(false); dialog->reject(); return; }
         auto review = dialog->findChild<QScrollArea *>();
         if (!review) { UI_CHECK(false); dialog->reject(); return; }
+        UI_CHECK(review->mapTo(dialog,QPoint(review->width(),0)).x() == dialog->width());
+        for (auto card : review->findChildren<QFrame *>("panel"))
+            UI_CHECK(card->layout()->contentsMargins() == QMargins(16,12,16,12));
         UI_CHECK(!cancel->hasFocus() && !install->hasFocus() && dialog->findChild<QPushButton *>("technicalDetails") != nullptr);
         UI_CHECK(!dialog->findChildren<QWidget *>("detailValue").isEmpty());
         QStringList labels;
@@ -497,6 +505,13 @@ void Window::verifyContrast() {
     UI_CHECK(Design::contrast(Qt::white,theme.accent) >= 4.5);
 #ifdef STORE_CUTEFISH_CONTROLS
     UI_CHECK(Design::contrast(Qt::white,theme.danger) >= 4.5);
+    // A row separator must stay one physical pixel at fractional and high scales.
+    auto line = centralWidget()->findChild<QFrame *>("rule");
+    if (line && line->isVisible()) {
+        auto pixels = line->grab().toImage();
+        if (pixels.height() > 1)
+            UI_CHECK(pixels.pixelColor(pixels.width()/2,0) != pixels.pixelColor(pixels.width()/2,1));
+    }
 #endif
 }
 
@@ -642,30 +657,119 @@ void Window::verifySources(const QString &name) {
 
 void Window::verifyUpdates(int searchTop) {
     auto header = layout->itemAt(0)->widget();
-    auto check = header->findChild<QPushButton *>("action");
+    auto check = header->findChild<QPushButton *>("checkUpdates");
     auto history = header->findChild<QWidget *>("history");
-    if (!check || !history) { UI_CHECK(false); return; }
+    auto settings = header->findChild<QPushButton *>("updatePreferences");
+    if (!check || !history || !settings) { UI_CHECK(false); return; }
+    UI_CHECK(check->text().isEmpty() && check->accessibleName() == "Check for Updates");
+    UI_CHECK(settings->text().isEmpty() && settings->accessibleName() == "Update Preferences");
+    UI_CHECK(check->toolTip().contains("F5") && settings->toolTip() == settings->accessibleName());
+    UI_CHECK((check->focusPolicy() & Qt::TabFocus) && (settings->focusPolicy() & Qt::TabFocus));
+    auto group = check->parentWidget();
+    UI_CHECK(group != header && group == settings->parentWidget());
+    UI_CHECK(check->size() == settings->size() &&
+             check->mapTo(header,QPoint(check->width(),0)) == settings->mapTo(header,QPoint()));
+    UI_CHECK(settings->mapTo(this,QPoint(settings->width(),0)).x() <= width() - 12);
+    const int center = check->mapTo(header,check->rect().center()).y();
     if (integrated) {
+        UI_CHECK(group->size() == history->size());
         auto close = centralWidget()->findChild<QAbstractButton *>("captionClose");
         UI_CHECK(close && qAbs(close->mapTo(this,close->rect().center()).y() -
                            check->mapTo(this,check->rect().center()).y()) <= 1);
         UI_CHECK(search->mapTo(this,QPoint()).y() == searchTop);
     }
     UI_CHECK(header->height() == 40);
-    UI_CHECK(qAbs(check->geometry().center().y() - header->rect().center().y()) <= 1);
+    UI_CHECK(qAbs(center - header->rect().center().y()) <= 1);
     UI_CHECK(width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18);
-    UI_CHECK(qAbs(check->geometry().center().y() - history->geometry().center().y()) <= 1);
+    UI_CHECK(qAbs(center - history->geometry().center().y()) <= 1);
 
+    // A lone refresh occupies the same square as the rightmost Updates action.
+    const QRect rightAction(settings->mapTo(this,QPoint()),settings->size());
+    const QSize singlePlate = group->size() - QSize(check->width(),0);
     auto snapshot = std::exchange(catalog,Catalog{});
+    const auto originalSection = section;
+    for (auto page : {Filter::Discover,Filter::AllApps,Filter::Installed,Filter::System,
+                      Filter::Packages,Filter::Flatpak,Filter::Debian,Filter::Brew}) {
+        section = page;
+        render(QList<int>{});
+        QApplication::processEvents();
+        auto bar = layout->itemAt(0)->widget();
+        UI_CHECK(!bar->findChild<QPushButton *>("updatePreferences"));
+        QPushButton *refresh = nullptr;
+        for (auto button : bar->findChildren<QPushButton *>())
+            if (button->accessibleName() == "Refresh catalog") refresh = button;
+        if (!refresh) { UI_CHECK(false); continue; }
+        UI_CHECK(refresh->isVisible() && refresh->isEnabled() && refresh->toolTip().contains("F5"));
+        UI_CHECK(refresh->focusPolicy() & Qt::TabFocus);
+        UI_CHECK(QRect(refresh->mapTo(this,QPoint()),refresh->size()) == rightAction);
+        UI_CHECK(refresh->parentWidget()->size() == singlePlate);
+    }
+    section = originalSection;
     const bool wasChecked = std::exchange(checked,false);
+    const auto previousCheck = lastCheck;
+    const auto previousAttempt = pageAttempted;
+    pageAttempted = false;
+    catalog.incomplete = {Source::Flatpak};
     render();
     UI_CHECK(capture(darkPreview ? "update-sources-dark" : "update-sources"));
-    const auto labels = container->findChildren<QLabel *>();
-    UI_CHECK(std::any_of(labels.cbegin(),labels.cend(),[](auto label) {
-        const auto text = label->text();
-        return label->isVisible() && text.contains("Flatpak") && text.contains("APT") &&
-               text.contains("Homebrew") && text.contains("AppImage");
-    }));
+    auto title = [&] {
+        for (auto l : container->findChildren<QLabel *>("emptyTitle"))
+            if (l->isVisible()) return l->text();
+        return QString();
+    };
+    auto readableTitle = [&] {
+        for (auto l : container->findChildren<QLabel *>("emptyTitle"))
+            if (l->isVisible()) return l->height() >= l->heightForWidth(l->width());
+        return false;
+    };
+    UI_CHECK(title() != "Update check incomplete");
+    UI_CHECK(readableTitle());
+    const bool loaded = std::exchange(catalogLoaded,false);
+    render();
+    QApplication::processEvents();
+    UI_CHECK(title() == "Finding installed software…" && readableTitle());
+    catalogLoaded = loaded;
+    checkingSources = {Source::Apt,Source::Flatpak};
+    sourceCount = checkingSources.size();
+    render();
+    UI_CHECK(capture(darkPreview ? "checking-empty-dark" : "checking-empty"));
+    UI_CHECK(title() == "Checking for updates…");
+    checkingSources.clear();
+    pageAttempted = true;
+    render();
+    UI_CHECK(capture(darkPreview ? "partial-dark" : "partial"));
+    UI_CHECK(title() == "Update check incomplete");
+    catalog.incomplete.clear();
+    lastCheck = QDateTime::currentDateTime();
+    localApt = checked = true;
+    render();
+    UI_CHECK(capture(darkPreview ? "current-dark" : "current"));
+    UI_CHECK(title() == "No updates available");
+    for (auto button : container->findChildren<QPushButton *>("action"))
+        UI_CHECK(!button->isVisible());
+    App pending;
+    pending.name = "Text Editor";
+    pending.id = "editor";
+    pending.version = "1.0";
+    pending.next = "1.1";
+    pending.icon = "accessories-text-editor";
+    pending.arch = "amd64";
+    pending.installed = true;
+    pending.updateBytes = 1300000;
+    catalog.apps = {pending};
+    catalog.confirmedUpdates = {Source::Apt};
+    catalog.prepareIndex();
+    render();
+    UI_CHECK(capture(darkPreview ? "pending-dark" : "pending"));
+    QPushButton *review = nullptr;
+    for (auto b : container->findChildren<QPushButton *>("action"))
+        if (b->isVisible()) review = b;
+    UI_CHECK(review && review->text() == "Update All" && review->isEnabled() &&
+             review->mapTo(this,QPoint()).y() >= layout->itemAt(0)->widget()->mapTo(this,QPoint(0,40)).y() &&
+             review->mapTo(this,QPoint(0,review->height())).y() <= list->mapTo(this,QPoint()).y());
+    UI_CHECK(list && list->horizontalScrollBar()->maximum() == 0 && width() >= minimumWidth());
+    lastCheck = previousCheck;
+    pageAttempted = previousAttempt;
     catalog = std::move(snapshot);
     checked = wasChecked;
     render();
@@ -756,7 +860,7 @@ void Window::verifyActions(const QString &name) {
     auto actions = area ? area->widget()->findChild<QHBoxLayout *>("appActions") : nullptr;
     if (!actions || actions->count() != (darkPreview ? 4 : 5)) { UI_CHECK(false); return; }
     int right = -1, center = -1;
-    QStringList labels{"Open","Clear Cache","Remove…"};
+    QStringList labels{"Open","Clear Cache","Remove"};
     if (!darkPreview) labels.insert(1,"Check for Updates");
     UI_CHECK(area->widget()->findChildren<QPushButton *>("action").size() == 1);
     for (int i = 0; i < labels.size(); ++i) {
@@ -764,13 +868,16 @@ void Window::verifyActions(const QString &name) {
         if (!b) { UI_CHECK(false); continue; }
         UI_CHECK(b->isEnabled() && b->text() == labels[i] && b->geometry().left() > right);
         if (labels[i] == "Clear Cache") UI_CHECK(b->objectName() == "secondary");
-        if (labels[i] == "Remove…") UI_CHECK(b->objectName() == "remove");
+        if (labels[i] == "Remove") UI_CHECK(b->objectName() == "remove");
         if (i) UI_CHECK(qAbs(center - b->geometry().center().y()) <= 1);
         center = b->geometry().center().y();
         right = b->geometry().right();
     }
     UI_CHECK(right < area->viewport()->width());
+    UI_CHECK(area->mapTo(this,QPoint(area->width(),0)).x() == width());
     if (darkPreview) {
+        UI_CHECK(changeButton && changeButton->text() == "Check source first");
+        UI_CHECK(changeButton && changeButton->width() >= changeButton->fontMetrics().horizontalAdvance(changeButton->text()) + 16);
         queue.current.emplace(app,Action::Remove);
         busy("Removing Player",true,&app);
         UI_CHECK(changeButton && changeButton->text() == "Removing…" && !changeButton->isEnabled());
@@ -1092,9 +1199,11 @@ bool Window::verifyBrowsing() {
     } else UI_CHECK(false);
     historyButton("previous",false);
     historyButton("next",false);
-    for (auto title : scrollArea->findChildren<QLabel *>("collectionTitle"))
+    for (auto title : scrollArea->findChildren<QLabel *>("collectionTitle")) {
         UI_CHECK(!title->toolTip().isEmpty() && title->accessibleDescription() == title->toolTip() &&
               !title->text().contains("+ ratings"));
+        UI_CHECK(title->x() == 16);
+    }
     const auto rows = scrollArea->findChildren<QPushButton *>("collectionRow");
     UI_CHECK(rows.size() == 4);
     for (auto choice : rows) UI_CHECK(!choice->accessibleName().isEmpty() && !choice->accessibleDescription().isEmpty());
@@ -1240,6 +1349,125 @@ void Window::verifySearchFlow() {
     container->setFocus();
 }
 
+void Window::verifyPageChecks() {
+    const auto original = catalog;
+    const auto previousCheck = lastCheck;
+    const auto previousMonitor = monitorCheck;
+    const auto wasChecked = checked;
+    const auto wasAttempted = pageAttempted;
+    const auto wasLocal = localApt;
+    catalog = {};
+    checked = false;
+    lastCheck = QDateTime::currentDateTime();
+    App editor;
+    editor.id = editor.name = "Editor";
+    editor.installed = true;
+    editor.version = "1";
+    App unconfigured;
+    unconfigured.source = Source::AppImage;
+    unconfigured.installed = true;
+    auto image = std::make_shared<Image::Entry>();
+    image->suggestion = "https://example.org/app.AppImage";
+    unconfigured.image = image;
+    catalog.apps = {editor,unconfigured};
+    catalog.prepareIndex();
+    auto gate = std::make_shared<QSemaphore>();
+    std::atomic<int> calls = 0, forced = 0;
+    simulateCheck = [&,gate,editor](Source source,bool force) {
+        ++calls;
+        if (force) ++forced;
+        Catalog result;
+        result.confirmedUpdates.insert(source);
+        if (source == Source::Apt) {
+            result.apps = {editor};
+            result.apps[0].next = "2";
+        } else if (source == Source::Flatpak && !force) gate->tryAcquire(1,5000);
+        if (source == Source::Flatpak && force) result.warnings << "Offline";
+        return result;
+    };
+    auto waitFor = [](auto ready) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!ready() && timer.elapsed() < 2500)
+            QApplication::processEvents(QEventLoop::WaitForMoreEvents,10);
+        return ready();
+    };
+    catalogLoaded = false;
+    navigate(Filter::Updates);
+    UI_CHECK(!loading && calls == 0);
+    catalogLoaded = true;
+    render();
+    UI_CHECK(loading);
+    if (loading) {
+        UI_CHECK(waitFor([&] { return list && model && model->rowCount() == 1; }));
+        UI_CHECK(loading && !checked && catalog.pendingUpdates().size() == 1);
+        UI_CHECK(capture("checking-updates"));
+        auto header = layout->itemAt(0)->widget();
+        auto check = header->findChild<QPushButton *>("checkUpdates");
+        auto preferences = header->findChild<QPushButton *>("updatePreferences");
+        UI_CHECK(check && !check->isEnabled() && preferences && preferences->isEnabled());
+        auto bar = container->findChild<QProgressBar *>("updateProgress");
+        UI_CHECK(bar && bar->isVisible() && bar->value() == 50 && bar->accessibleName().contains("Flatpak"));
+        UI_CHECK(footer->isHidden());
+        navigate(Filter::Installed);
+        back();
+        UI_CHECK(section == Filter::Updates && loading);
+        forward();
+        QPointer<QWidget> installedHeader = layout->itemAt(0)->widget();
+        gate->release();
+        UI_CHECK(waitFor([&] { return !loading; }));
+        UI_CHECK(section == Filter::Installed && checked && calls == 2 && forced == 0);
+        UI_CHECK(installedHeader && installedHeader == layout->itemAt(0)->widget());
+        UI_CHECK(monitorCheck == previousMonitor);
+        const auto lastSuccess = lastCheck;
+        navigate(Filter::Updates);
+        render();
+        UI_CHECK(!loading && calls == 2);
+        auto refresh = layout->itemAt(0)->widget()->findChild<QPushButton *>("checkUpdates");
+        UI_CHECK(refresh && refresh->isEnabled());
+        if (refresh) refresh->click();
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(!checked && lastCheck == lastSuccess && catalog.incomplete.contains(Source::Flatpak));
+        UI_CHECK(calls == 4 && forced == 2 && catalog.canUpdate(catalog.apps.first()));
+        dismiss->click();
+        UI_CHECK(capture("partial-pending"));
+        const auto labels = container->findChildren<QLabel *>();
+        UI_CHECK(std::any_of(labels.cbegin(),labels.cend(),[](auto label) {
+            return label->isVisible() && label->text().contains("Flatpak") &&
+                   label->text().contains("incomplete",Qt::CaseInsensitive);
+        }));
+        UI_CHECK(!queue.current && autoMode == 0);
+        for (auto shortcut : findChildren<QShortcut *>())
+            if (shortcut->key() == QKeySequence(QKeySequence::Refresh)) {
+                shortcut->activated();
+                break;
+            }
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(calls == 6 && forced == 4);
+        gate->release();
+        navigate(Filter::Installed);
+        back();
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(checked && calls == 8 && forced == 4);
+        lastCheck = lastCheck.addSecs(-900);
+        gate->release();
+        navigate(Filter::Updates);
+        UI_CHECK(loading && waitFor([&] { return !loading; }));
+        UI_CHECK(checked && calls == 10 && forced == 4 && monitorCheck == previousMonitor);
+    }
+    gate->release();
+    UI_CHECK(pool.waitForDone(6000) && catalogs.waitForDone(6000));
+    QApplication::processEvents();
+    simulateCheck = {};
+    catalog = original;
+    checked = wasChecked;
+    pageAttempted = wasAttempted;
+    localApt = wasLocal;
+    lastCheck = previousCheck;
+    notice({});
+    navigate(Filter::Discover);
+}
+
 void Window::verifyUpdatePreferences(int searchTop) {
     {
         const auto snapshot = catalog;
@@ -1264,13 +1492,37 @@ void Window::verifyUpdatePreferences(int searchTop) {
     container->setFocus();
     UI_CHECK(capture("updates"));
     verifyUpdates(searchTop);
+    auto preferences = layout->itemAt(0)->widget()->findChild<QPushButton *>("updatePreferences");
+    if (!preferences || !preferences->isEnabled()) { UI_CHECK(false); return; }
     QTimer::singleShot(0,this,[&] {
         auto dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (!dlg) { UI_CHECK(false); return; }
+        UI_CHECK(dlg->windowTitle() == Koi::tr("Update Preferences"));
+        if (integrated) {
+            bool centered = false;
+            for (auto title : dlg->findChildren<QLabel *>()) {
+                if (title->text() != dlg->windowTitle()) continue;
+                centered = title->alignment().testFlag(Qt::AlignHCenter) &&
+                    qAbs(title->mapTo(dlg,title->rect().center()).x() - dlg->rect().center().x()) <= 1;
+            }
+            UI_CHECK(centered);
+        }
+        auto cancel = dlg->findChild<QPushButton *>("cancel");
+        auto save = dlg->findChild<QPushButton *>("action");
+        UI_CHECK(cancel && save && cancel->isDefault());
+        if (cancel && save) {
+            int gap = save->x() - cancel->x() - cancel->width();
+#ifdef STORE_CUTEFISH_CONTROLS
+            gap += 4; // Each embedded button reserves two pixels for its focus outline.
+#endif
+            UI_CHECK(gap == 8);
+        }
+        auto notes = dlg->findChild<QScrollArea *>();
+        UI_CHECK(notes && notes->mapTo(dlg,QPoint(notes->width(),0)).x() == dlg->width());
         if (!saveDir.isEmpty()) UI_CHECK(dlg->grab().save(saveDir + "/automatic.png"));
         dlg->reject();
     });
-    updateOptions();
+    preferences->click();
     const auto originalFont = qApp->font();
     auto largeFont = originalFont;
     largeFont.setPointSize(14);
@@ -1280,6 +1532,10 @@ void Window::verifyUpdatePreferences(int searchTop) {
         if (!modal) { UI_CHECK(false); return; }
         auto picker = modal->findChild<QComboBox *>();
         UI_CHECK(picker && picker->width() >= picker->fontMetrics().horizontalAdvance(picker->itemText(2)) + 36);
+        auto text = modal->findChild<QScrollArea *>();
+        UI_CHECK(text && text->widget() && text->horizontalScrollBar()->maximum() == 0);
+        if (text && text->widget()) for (auto l : text->widget()->findChildren<QLabel *>())
+            UI_CHECK(l->height() >= l->heightForWidth(l->width()));
         if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/preferences-large.png"));
         modal->reject();
     });
@@ -1367,7 +1623,7 @@ void Window::verifyDarkTheme(Store::Deb apt, int searchTop) {
 
 void Window::verifyActivityQueue() {
     {
-        // Exercise the production dispatcher and Activity window without
+        // Exercise the production dispatcher and Activity page without
         // touching a real provider, history file, or notification service.
         App editor;
         editor.id = "org.example.QueueEditor";
@@ -1387,27 +1643,45 @@ void Window::verifyActivityQueue() {
         catalog.apps.append(player);
         queue.pending.append(Job{editor,Action::Update});
         busy("In progress",true,&player);
-        QTimer::singleShot(0,this,[&] {
-            auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!modal) { UI_CHECK(false); return; }
-            auto filter = modal->findChild<QComboBox *>();
-            if (!filter) { UI_CHECK(false); modal->reject(); return; }
-            auto visible = [&](const QString &word) {
-                for (auto caption : modal->findChildren<QLabel *>())
-                    if (caption->isVisible() && caption->text().contains(word)) return true;
-                return false;
-            };
-            UI_CHECK(visible("Queued") && !visible("No matching activity"));
-            for (int index : {2,1}) {
-                filter->setCurrentIndex(index);
-                filter->activated(index);
-                QApplication::processEvents();
-                UI_CHECK(!visible("Queued") && !visible("In progress") && visible("No matching activity"));
+        if (navigation.size() != 4) { UI_CHECK(false); return; }
+        auto timeline = navigation.at(3).second;
+        const auto previous = section;
+        timeline->click();
+        QApplication::processEvents();
+        UI_CHECK(!QApplication::activeModalWidget() && timeline->isChecked() && !list);
+        UI_CHECK(!layout->itemAt(0)->widget()->findChild<QPushButton *>("refreshCatalog"));
+        auto visible = [&](const QString &word) {
+            for (auto caption : scrollArea->findChildren<QLabel *>())
+                if (caption->isVisible() && caption->text().contains(word)) return true;
+            return false;
+        };
+        auto choose = [&](const QString &name) {
+            for (auto b : container->findChildren<QPushButton *>()) {
+                if (b->isVisible() && b->text() == name) {
+                    b->click();
+                    QApplication::processEvents();
+                    return;
+                }
             }
-            modal->reject();
-        });
-        activityDialog();
-        queue.pending.clear();
+            UI_CHECK(false);
+        };
+        UI_CHECK(scrollArea && visible("Queued") && footer->isVisible());
+        for (auto name : {"Completed","Needs attention"}) {
+            choose(name);
+            UI_CHECK(!visible("Queued") && visible("No matching activity"));
+        }
+        choose("All activity");
+        UI_CHECK(visible("Queued"));
+        choose("Cancel");
+        UI_CHECK(queue.pending.isEmpty() && !visible("Queued"));
+        back();
+        UI_CHECK(section == previous && !timeline->isChecked());
+        forward();
+        UI_CHECK(timeline->isChecked());
+        navigate(Filter::Discover);
+        for (auto shortcut : findChildren<QShortcut *>())
+            if (shortcut->key() == QKeySequence("Ctrl+J")) shortcut->activated();
+        UI_CHECK(timeline->isChecked() && !QApplication::activeModalWidget());
         busy({});
         simulateJob = [player](const Job &job) {
             return job.app.id == player.id ? Result{false,"The source is offline."} : Result{true,{}};
@@ -1422,22 +1696,31 @@ void Window::verifyActivityQueue() {
         enqueue({Job{editor,Action::Update},Job{player,Action::Update},Job{editor,Action::Update}});
         finish();
         UI_CHECK(failures.size() == 1 && log.records.size() == 2 && statusMessage.startsWith("1 completed, 1 failed"));
-        QTimer::singleShot(0,this,[&] {
-            auto modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!modal) { UI_CHECK(false); return; }
-            if (!saveDir.isEmpty()) UI_CHECK(modal->grab().save(saveDir + "/activity-dark.png"));
-            UI_CHECK(modal->findChildren<QLabel *>("activityTime").size() == 2);
-            UI_CHECK(modal->findChildren<QLabel *>("activityOutcome").size() == 2);
-            UI_CHECK(modal->findChildren<QLabel *>("activityReason").size() == 1);
-            int playerRows = 0;
-            for (auto caption : modal->findChildren<QLabel *>())
-                if (caption->text().startsWith(player.name)) ++playerRows;
-            UI_CHECK(playerRows == 1 && modal->findChild<QComboBox *>());
-            auto retry = modal->findChild<QPushButton *>("retry");
-            if (retry) retry->click();
-            else { UI_CHECK(false); modal->reject(); }
-        });
-        activityDialog();
+        UI_CHECK(capture("activity-dark"));
+        UI_CHECK(scrollArea && scrollArea->mapTo(this,QPoint(scrollArea->width(),0)).x() == width());
+        auto cards = scrollArea->findChildren<QFrame *>("panel");
+        UI_CHECK(cards.size() == 2 && cards.at(1)->y() - cards.first()->geometry().bottom() - 1 == 12);
+        for (auto heading : scrollArea->findChildren<QLabel *>()) {
+            if (heading->text() != "History" || cards.isEmpty()) continue;
+            UI_CHECK(heading->x() == cards.first()->x() + 16);
+            UI_CHECK(cards.first()->y() - heading->geometry().bottom() - 1 == 8);
+        }
+        darkPreview = false;
+        resize(minimumSize());
+        updateTheme();
+        UI_CHECK(capture("activity-narrow"));
+        UI_CHECK(scrollArea && scrollArea->horizontalScrollBar()->maximum() == 0);
+        UI_CHECK(visible("Update failed") && visible("Update completed"));
+        choose("Completed");
+        UI_CHECK(!visible("Update failed") && visible("Update completed"));
+        choose("Needs attention");
+        UI_CHECK(visible("Update failed") && !visible("Update completed"));
+        choose("All activity");
+        UI_CHECK(scrollArea->horizontalScrollBar()->maximum() == 0);
+        UI_CHECK(scrollArea->findChildren<QLabel *>("activityTime").size() == 2);
+        UI_CHECK(scrollArea->findChildren<QLabel *>("activityOutcome").size() == 2);
+        UI_CHECK(scrollArea->findChildren<QLabel *>("activityReason").size() == 1);
+        choose("Review and Retry");
         UI_CHECK(selected && selected->key() == player.key());
         simulateJob = [](const Job &) { return Result{true,{}}; };
         enqueue({Job{player,Action::Update}});
@@ -1573,6 +1856,7 @@ void Window::verifyUi() {
     UI_CHECK(capture("sidebar"));
     verifySidebar();
     const auto searchTop = search->mapTo(this,QPoint()).y();
+    verifyPageChecks();
     verifyUpdatePreferences(searchTop);
     verifyBatch("batch");
     navigate(Filter::Discover);
@@ -1703,7 +1987,7 @@ void Window::verifyAppImage(const QString &suffix) {
     UI_CHECK(!actions.contains("Check for Updates") && !actions.contains("Clear Cache"));
     auto open = actions.value("Open");
     auto replace = actions.value("Replace from File");
-    auto remove = actions.value("Remove…");
+    auto remove = actions.value("Remove");
     if (!open || !replace || !remove) { UI_CHECK(false); return; }
     UI_CHECK(open->objectName() == "action" && replace->objectName() == "secondary" && remove->objectName() == "remove");
     UI_CHECK(page->findChild<QHBoxLayout *>("appActions"));

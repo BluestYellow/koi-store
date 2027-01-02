@@ -54,7 +54,7 @@ void Window::aboutDialog() {
 
     const QUrl repository(QStringLiteral("https://github.com/BluestYellow/koi-store"));
     details.append(repository.toString());
-    auto actions = row(body);
+    auto actions = dialogActions(body);
     auto copy = button(Koi::tr("Copy Details"),"text");
     actions->addWidget(copy,1);
     auto reset = new QTimer(copy);

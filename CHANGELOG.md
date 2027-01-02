@@ -9,9 +9,20 @@
 - Check approved AppImage sources in Updates and receive scheduled notifications. Review GitHub releases, zsync feeds, and direct HTTPS downloads before updating individual apps.
 - Open the installation folder from an AppImage’s Location link and highlight the current file in supported file managers.
 
+### Changed
+
+- Center Cutefish dialog titles, simplify short confirmations, and align cards, scroll bars, and separators across the store.
+- Browse Activity in the main window. Filter the history and return to the catalog while a task runs.
+- Shorten the Remove and Update All button labels while keeping the confirmation and review steps.
+- Opening Updates checks installed software and shows results as each source responds. The page reuses successful results for 15 minutes. Use the refresh button or F5 to check again and refresh the APT index.
+- Find the same refresh control on the right of each catalog header. In Updates, it shares a segmented control with preferences. Choose Update All next to the update count to review changes.
+
 ### Fixed
 
 - Let Cutefish draw the Koi Store icon background once in the dock and launcher.
+- Keep update status messages and source checks readable. Scroll long descriptions in Update Preferences on small screens.
+- Update system Flatpaks without requesting a root-only commit override. Reject changes to the reviewed revision.
+- Keep a filtered provider error in Activity for failed updates when available.
 - Prevent AppImage downgrades, skip rejected rebuilds and check linked AppRun targets before replacing an installation.
 - Recover missing AppImage copies, preserve the launch preference during manual replacement and recognize shortcuts from preview builds.
 - Keep the keyboard focus outline on the current control when tabbing through an AppImage review. Cancel remains the default without a permanent outline.

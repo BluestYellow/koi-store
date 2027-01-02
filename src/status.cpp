@@ -56,7 +56,7 @@ void Window::buildFooter(QVBoxLayout *main) {
         messageDialog(this,QApplication::applicationDisplayName(),statusDetails);
     });
     content->addWidget(showDetails);
-    dismiss = Controls::headerButton(Controls::HeaderAction::Close);
+    dismiss = Controls::closeButton();
     dismiss->setAccessibleName(Koi::tr("Dismiss notification"));
     dismiss->setToolTip(Koi::tr("Dismiss"));
     connect(dismiss,&QPushButton::clicked,this,[this] { notice({}); });
@@ -123,6 +123,8 @@ void Window::syncAction() {
     if (scheduled && !current) changeButton->setText(queue.contains(*selected) ? Koi::tr("Queued") : Koi::tr("Done"));
     const bool uncertain = selected->installed && !selected->next.isEmpty() && !catalog.canUpdate(*selected);
     if (uncertain && !scheduled) changeButton->setText(Koi::tr("Check source first"));
+    // The embedded button's initial size hint only covers its original caption.
+    changeButton->setMinimumWidth(qMax(88,changeButton->fontMetrics().horizontalAdvance(changeButton->text()) + 32));
     changeButton->setEnabled(!uncertain && (!loading || queue.current.has_value()) && !scheduled &&
                              (!inspecting && (selected->installed ? details.plan.blocked.isEmpty() : details.canInstall())));
 }
@@ -154,11 +156,15 @@ void Window::whenIdle(QPushButton *button, bool available) {
 
 void Window::busy(QString message, bool changing, const App *app) {
     loading = !message.isEmpty();
+    if (!loading && checkOnEntry) QTimer::singleShot(0,this,[this] {
+        if (checkOnEntry && !loading && catalogLoaded && isVisible()) render();
+    });
     if (!loading && !autoMode && !smoke && !isVisible()) {
         QTimer::singleShot(0,this,[this] {
             if (!loading && !autoMode && !isVisible() && !QApplication::activeModalWidget()) QApplication::quit();
         });
     }
+    const bool updateQueue = writing || changing;
     writing = changing;
     syncRequests();
     for (auto button : centralWidget()->findChildren<QPushButton *>())
@@ -170,4 +176,5 @@ void Window::busy(QString message, bool changing, const App *app) {
     activity = {app ? Koi::tr("Preparing…") : ""};
     syncFooter();
     syncAction();
+    if (updateQueue) refreshActivity();
 }

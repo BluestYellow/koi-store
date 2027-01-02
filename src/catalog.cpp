@@ -206,6 +206,7 @@ QList<int> Catalog::search(Filter filter, QString query) const {
             seenUpdates.insert(a.updateId());
         }
         switch (filter) {
+        case Filter::Activity: return {}; // Activity displays jobs, not catalog entries.
         case Filter::Discover: if (!a.graphical && query.isEmpty()) continue; break;
         case Filter::AllApps: if (!a.graphical) continue; break;
         case Filter::Installed: if (!a.installed || !a.graphical) continue; break;

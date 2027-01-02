@@ -57,21 +57,10 @@ void Window::openImage(const QString &file,std::shared_ptr<const Image::Entry> t
 void Window::reviewImage(const Image::Review &review,Image::Host host,std::shared_ptr<const Image::Entry> target) {
     QDialog dialog(this);
     const auto &image = review.image;
-    auto layout = dialogBody(dialog,Koi::tr("Review AppImage"));
+    auto layout = dialogBody(dialog,Koi::tr("Review AppImage"),true);
     dialog.setFixedWidth(dialogWidth(*this,490));
     auto area = new QScrollArea;
-    area->setWidgetResizable(true);
-    area->setFrameShape(QFrame::NoFrame);
-    area->setStyleSheet("QScrollArea { background: transparent; border: none; }");
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    Controls::useScrollBar(area);
-    auto content = new QWidget;
-    auto body = new QVBoxLayout(content);
-    body->setContentsMargins(2,2,2,2);
-    body->setSpacing(10);
-    area->setWidget(content);
-    content->setAutoFillBackground(false);
-    layout->addWidget(area,1);
+    auto body = dialogScroll(layout,area);
     auto heading = label(image.name,19,QFont::DemiBold);
     heading->setWordWrap(true);
     auto title = row(body);
@@ -116,7 +105,7 @@ void Window::reviewImage(const Image::Review &review,Image::Host host,std::share
         connect(repair,&QPushButton::clicked,&dialog,[&dialog] { dialog.done(3); });
     }
     body->addStretch();
-    auto actions = row(layout);
+    auto actions = dialogActions(layout);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     actions->addWidget(cancel);
@@ -222,17 +211,11 @@ QList<Image::Request> Window::chooseImageSources() {
     }
     if (choices.isEmpty()) return {};
     QDialog dialog(this);
-    auto body = dialogBody(dialog,Koi::tr("AppImage Updates"));
+    auto body = dialogBody(dialog,Koi::tr("AppImage Updates"),true);
     dialog.setFixedWidth(dialogWidth(*this,520));
-    body->addWidget(paragraph(Koi::tr("Choose which AppImages to check for updates. Only select sources you trust. You can change these choices on each app’s page."),false));
+    dialogBlock(body)->addWidget(paragraph(Koi::tr("Choose which AppImages to check for updates. Only select sources you trust. You can change these choices on each app’s page."),false));
     auto area = new QScrollArea;
-    area->setWidgetResizable(true);
-    area->setFrameShape(QFrame::NoFrame);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    Controls::useScrollBar(area);
-    auto sheet = new QWidget;
-    auto rows = new QVBoxLayout(sheet);
-    rows->setContentsMargins(0,0,8,0);
+    auto rows = dialogScroll(body,area);
     QList<QCheckBox *> checks;
     for (const auto &request : std::as_const(choices)) {
         const auto &entry = request.target;
@@ -248,10 +231,7 @@ QList<Image::Request> Window::chooseImageSources() {
         checks << choice;
     }
     rows->addStretch();
-    area->setWidget(sheet);
-    sheet->setAutoFillBackground(false);
-    body->addWidget(area,1);
-    auto buttons = row(body);
+    auto buttons = dialogActions(body);
     auto skip = button(Koi::tr("Skip for Now"),"cancel");
     auto save = button(Koi::tr("Save and Check"),"action");
     buttons->addWidget(skip);
@@ -281,7 +261,7 @@ void Window::editImageSource(const Image::Entry &entry) {
     input->setObjectName("imageSource");
     input->setCursorPosition(0);
     body->addWidget(paragraph(Koi::tr("GitHub checks the latest stable release. Direct AppImage links only detect changes in file size.")));
-    auto buttons = row(body);
+    auto buttons = dialogActions(body);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     buttons->addWidget(cancel);
     cancel->setDefault(true);
@@ -315,7 +295,7 @@ void Window::imageDetail(QVBoxLayout *body,QHBoxLayout *actions,const App &app,c
                                                 Koi::tr("AppImages (*.AppImage *.appimage)"));
         if (!file.isEmpty() && !loading) openImage(file,entry);
     });
-    auto remove = button(Koi::tr("Remove…"),"remove");
+    auto remove = button(Koi::tr("Remove"),"remove");
     whenIdle(remove);
     actions->addWidget(remove);
     actions->addStretch();
