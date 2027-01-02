@@ -1588,13 +1588,16 @@ void Window::verifyAppImage(const QString &suffix) {
     app.graphical = app.installed = true;
     app.scope = "user";
     app.name = "Example Editor";
+    app.icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+        "icons/Cutefish/apps/scalable/accessories-text-editor.svg");
     app.arch = "amd64";
     app.version = "2.0";
     app.id = Image::newId();
     auto record = std::make_shared<Image::Entry>();
     record->id = app.id;
     record->current = {app.name,app.version,QString(64,'a'),true,true,true,12345678};
-    record->previous = {app.name,"1.0",QString(64,'b'),false,true,false,12000000};
+    if (darkPreview) record->previous = {app.name,"1.0",QString(64,'b'),false,true,false,12000000};
+    else record->host = {true,true,true};
     app.image = record;
     QTimer::singleShot(0,this,[this,suffix] {
         auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -1620,9 +1623,37 @@ void Window::verifyAppImage(const QString &suffix) {
     UI_CHECK(!loading && !writing);
     showApp(app,{},false);
     UI_CHECK(capture("appimage"+suffix));
-    QStringList actions;
-    for (auto button : centralWidget()->findChildren<QPushButton *>())
-        if (button->isVisible()) actions << button->text();
-    UI_CHECK(actions.contains("Replace from File") && actions.contains("Roll Back") && actions.contains("Open"));
+    auto area = qobject_cast<QScrollArea *>(scrollArea.data());
+    if (!area || !area->widget()) { UI_CHECK(false); return; }
+    UI_CHECK(area->horizontalScrollBar()->maximum() == 0);
+    auto page = area->widget();
+    QHash<QString,QPushButton *> actions;
+    for (auto button : page->findChildren<QPushButton *>())
+        if (button->isVisible()) actions.insert(button->text(),button);
+    UI_CHECK(actions.contains("Roll Back") == !record->previous.digest.isEmpty());
     UI_CHECK(!actions.contains("Check for Updates") && !actions.contains("Clear Cache"));
+    auto open = actions.value("Open");
+    auto replace = actions.value("Replace from File");
+    auto remove = actions.value("Remove…");
+    if (!open || !replace || !remove) { UI_CHECK(false); return; }
+    UI_CHECK(open->objectName() == "action" && replace->objectName() == "secondary" && remove->objectName() == "remove");
+    UI_CHECK(page->findChild<QHBoxLayout *>("appActions"));
+    QLabel *title = nullptr;
+    for (auto label : page->findChildren<QLabel *>())
+        if (label->text() == app.name) title = label;
+    UI_CHECK(title && title->x() == open->x() && title->geometry().bottom() < open->y());
+    const int gap = replace->x() - open->geometry().right();
+    UI_CHECK(gap > 0 && remove->x() - replace->geometry().right() == gap);
+    UI_CHECK(open->y() == replace->y() && replace->y() == remove->y());
+    UI_CHECK(remove->geometry().right() < area->viewport()->width());
+    auto facts = page->findChild<QVBoxLayout *>("productFacts");
+    auto mode = page->findChild<QCheckBox *>("withoutFuse");
+    UI_CHECK(mode && mode->isChecked() && mode->isEnabled());
+    if (!facts || !mode) { UI_CHECK(false); return; }
+    UI_CHECK(facts->parentWidget()->geometry().bottom() < mode->mapTo(page,QPoint()).y());
+    QStringList values;
+    for (auto field : facts->parentWidget()->findChildren<QWidget *>("detailValue"))
+        values << field->accessibleName();
+    UI_CHECK(values.contains(app.version) && values.contains(QLocale().formattedDataSize(record->current.bytes)));
+    UI_CHECK(values.contains("x86-64") && values.join('\n').contains(record->current.digest+".AppImage"));
 }

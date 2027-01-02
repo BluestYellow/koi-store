@@ -127,10 +127,8 @@ void Window::detail(QVBoxLayout *body, const App &app) {
     if (!app.installed && !summary.isEmpty()) text->addWidget(paragraph(summary,false));
     text->addWidget(paragraph(review.source));
     heading->addLayout(text,1);
-    if (app.source == Source::AppImage) {
-        imageDetail(body,app);
-        return;
-    }
+    const bool appImage = app.source == Source::AppImage;
+    if (appImage && (!app.installed || !app.image)) return;
     const auto variants = catalog.alternatives(app);
     if (variants.size() > 1) {
         auto sources = row(body);
@@ -170,14 +168,18 @@ void Window::detail(QVBoxLayout *body, const App &app) {
         return;
     }
 
-    const bool canClean = !inspecting && std::any_of(paths.cbegin(),paths.cend(),[](const Folder &p) { return p.disposable; });
     auto actions = row(text,6);
     actions->setObjectName("appActions");
-    if (!app.desktop.isEmpty() || (app.source == Source::Flatpak && !app.isRuntime)) {
+    if (appImage || !app.desktop.isEmpty() || (app.source == Source::Flatpak && !app.isRuntime)) {
         auto open = button(Koi::tr("Open"),app.next.isEmpty() ? "action" : "secondary");
         open->setMinimumWidth(60);
+        if (appImage) whenIdle(open);
         connect(open,&QPushButton::clicked,this,[this,app] { launch(app); });
         actions->addWidget(open);
+    }
+    if (appImage) {
+        imageDetail(body,actions,app,review);
+        return;
     }
     if (app.next.isEmpty() && app.managed()) {
         auto check = button(Koi::tr("Check for Updates"),"secondary");
@@ -185,6 +187,7 @@ void Window::detail(QVBoxLayout *body, const App &app) {
         connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
         actions->addWidget(check);
     }
+    const bool canClean = !inspecting && std::any_of(paths.cbegin(),paths.cend(),[](const Folder &p) { return p.disposable; });
     auto clean = button(Koi::tr("Clear Cache"),"secondary");
     whenIdle(clean,canClean);
     clean->setToolTip(inspecting ? Koi::tr("Checking app folders…") : canClean ? Koi::tr("Clear private cache and temporary files") :

@@ -28,9 +28,8 @@ std::optional<App> repairFor(const Catalog &catalog,const Image::Revision &image
     return {};
 }
 
-QCheckBox *launchChoice(QVBoxLayout *body,const Image::Revision &image,Image::Host host,bool installing) {
+QCheckBox *launchChoice(QVBoxLayout *box,const Image::Revision &image,Image::Host host,bool installing) {
     const auto status = Image::check(image,host);
-    auto box = panel(body);
     auto mode = Controls::checkBox(Koi::tr("Run without FUSE"));
     mode->setObjectName("withoutFuse");
     mode->setEnabled(image.extract);
@@ -94,7 +93,7 @@ void Window::reviewImage(const Image::Review &review,Image::Host host,std::share
     }
     body->addWidget(paragraph(Koi::tr("Only run software you trust. This app can access your personal files."),false));
     body->addWidget(paragraph(Koi::tr("Koi keeps the original. Copies use a separate location and may use a different profile.")));
-    auto mode = launchChoice(body,image,host,true);
+    auto mode = launchChoice(panel(body),image,host,true);
     auto technical = Controls::disclosure(Koi::tr("File details"));
     body->addWidget(technical);
     auto facts = paragraph(Koi::tr("Install folder") + "\n" + Image::root() + "\nSHA-256  " + image.digest);
@@ -200,15 +199,9 @@ void Window::repairImage(const Image::Revision &image, App candidate) {
     });
 }
 
-void Window::imageDetail(QVBoxLayout *body,const App &app) {
+void Window::imageDetail(QVBoxLayout *body,QHBoxLayout *actions,const App &app,const PackageReview &review) {
     const auto entry = app.image;
-    if (!entry) return;
     const auto &image = entry->current;
-    auto actions = row(body);
-    auto open = button(Koi::tr("Open"),"action");
-    whenIdle(open);
-    connect(open,&QPushButton::clicked,this,[this,app] { launch(app); });
-    actions->addWidget(open);
     auto replace = button(Koi::tr("Replace from File"),"secondary");
     whenIdle(replace);
     actions->addWidget(replace);
@@ -218,10 +211,10 @@ void Window::imageDetail(QVBoxLayout *body,const App &app) {
                                                 Koi::tr("AppImages (*.AppImage *.appimage)"));
         if (!file.isEmpty() && !loading) openImage(file,entry);
     });
-    actions->addStretch();
     auto remove = button(Koi::tr("Remove…"),"remove");
     whenIdle(remove);
     actions->addWidget(remove);
+    actions->addStretch();
     connect(remove,&QPushButton::clicked,this,[this,entry] {
         if (smoke || loading) return;
         auto message = Koi::tr("Remove the managed versions and menu shortcut? Your original files and settings will stay in place.");
@@ -230,8 +223,10 @@ void Window::imageDetail(QVBoxLayout *body,const App &app) {
         if (messageDialog(this,Koi::tr("Remove %1?").arg(entry->current.name),message,Koi::tr("Remove"),true))
             saveImage({Image::Change::Remove,*entry});
     });
-    body->addWidget(label(Koi::tr("Launch options"),16,QFont::DemiBold));
-    auto mode = launchChoice(body,image,entry->host,false);
+    packageSummary(body,app,details,review);
+    auto options = panel(body);
+    options->addWidget(label(Koi::tr("Launch options"),15,QFont::DemiBold));
+    auto mode = launchChoice(options,image,entry->host,false);
     mode->setEnabled(image.extract && !loading);
     connect(mode,&QCheckBox::clicked,this,[this,entry,mode](bool enabled) {
         mode->setChecked(entry->current.withoutFuse);
@@ -240,18 +235,15 @@ void Window::imageDetail(QVBoxLayout *body,const App &app) {
     if (auto candidate = repairFor(catalog,image,entry->host)) {
         auto repair = button(Koi::tr("Review Legacy FUSE Support"),"secondary");
         whenIdle(repair);
-        body->addWidget(repair,0,Qt::AlignLeft);
+        options->addWidget(repair,0,Qt::AlignLeft);
         connect(repair,&QPushButton::clicked,this,[this,image,candidate] { repairImage(image,*candidate); });
     }
-    body->addWidget(label(Koi::tr("Installed version"),16,QFont::DemiBold));
-    auto files = panel(body);
-    files->addWidget(paragraph(version(image),false));
-    auto location = entry->path();
-    if (location.startsWith(QDir::homePath()+"/")) location.replace(0,QDir::homePath().size(),"~");
-    files->addWidget(paragraph(location));
     if (!entry->previous.digest.isEmpty()) {
-        auto prior = row(files);
-        prior->addWidget(paragraph(Koi::tr("Previous") + "  ·  " + version(entry->previous)),1);
+        auto prior = row(panel(body));
+        auto info = new QVBoxLayout;
+        info->addWidget(label(Koi::tr("Previous version"),15,QFont::DemiBold));
+        info->addWidget(paragraph(version(entry->previous)));
+        prior->addLayout(info,1);
         auto rollback = button(Koi::tr("Roll Back"),"secondary");
         whenIdle(rollback);
         prior->addWidget(rollback);

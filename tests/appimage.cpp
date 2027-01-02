@@ -139,6 +139,11 @@ int main(int argc, char **argv) {
     CHECK(inventory.search(Store::Filter::Installed,"demo").size() == 1);
     CHECK(inventory.search(Store::Filter::Discover,"demo").size() == 1);
     CHECK(inventory.apps.front().provider() == "AppImage" && inventory.pendingUpdates().isEmpty());
+    const auto summary = Store::Preview{}.review(inventory.apps.front());
+    CHECK(summary.source == "AppImage · Current user");
+    CHECK(summary.facts.contains({"Installed",first.current.version}));
+    CHECK(summary.facts.contains({"Architecture","x86-64"}));
+    CHECK(summary.facts.contains({"On disk",QLocale().formattedDataSize(first.current.bytes)}));
     const auto icon = inventory.apps.front().icon;
     CHECK(QFileInfo(icon).isAbsolute() && QImage(icon).pixelColor(0,0) == Qt::blue);
     QFile launcher(first.desktop());

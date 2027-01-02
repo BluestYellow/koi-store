@@ -1,4 +1,5 @@
 #include "store.h"
+#include "appimage.h"
 #include "i18n.h"
 #include "brewsetup.h"
 #include "ratings.h"
@@ -648,6 +649,19 @@ PackageReview Preview::review(const App &app, const QString &digest) const {
     const bool flatpak = app.source == Source::Flatpak;
     result.summary = summary.isEmpty() || (app.graphical && !app.summary.isEmpty()) ? app.summary : summary;
     result.source = app.provider();
+    if (app.source == Source::AppImage && app.image) {
+        const auto &image = app.image->current;
+        auto location = app.image->path();
+        if (location.startsWith(QDir::homePath()+"/")) location.replace(0,QDir::homePath().size(),"~");
+        result.source += Koi::tr(" · Current user");
+        result.facts = {
+            {Koi::tr("Installed"),image.version.isEmpty() ? Koi::tr("Unknown version") : image.version},
+            {Koi::tr("On disk"),QLocale().formattedDataSize(image.bytes)},
+            {Koi::tr("Architecture"),"x86-64"},
+            {Koi::tr("Location"),location}
+        };
+        return result;
+    }
     if (flatpak) {
         result.source += " · " + (app.flathub && app.origin == "flathub" ? "Flathub" : app.origin);
         if (app.installed) result.source += app.scope == "system" ? Koi::tr(" · All users") : Koi::tr(" · Current user");

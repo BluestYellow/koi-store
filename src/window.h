@@ -114,7 +114,7 @@ private:
     void openImage(const QString &file, std::shared_ptr<const Store::Image::Entry> target = {});
     void reviewImage(const Store::Image::Review &review, Store::Image::Host host,
                      std::shared_ptr<const Store::Image::Entry> target = {});
-    void imageDetail(QVBoxLayout *body, const App &app);
+    void imageDetail(QVBoxLayout *body, QHBoxLayout *actions, const App &app, const Store::PackageReview &review);
     void saveImage(const Store::Image::Request &request);
     void repairImage(const Store::Image::Revision &image, App candidate);
     void launch(const App &app);
