@@ -227,19 +227,10 @@ void Window::reviewSource(Remote remote, RemoteAction action, const QString &ver
 
 void Window::sourcesDialog(const Sources &available) {
     QDialog dialog(this);
-    auto body = dialogBody(dialog,Koi::tr("Software Sources"));
+    auto body = dialogBody(dialog,Koi::tr("Software Sources"),true);
     dialog.resize(qMin(680,width()-32),qMin(640,height()-32));
     auto area = new QScrollArea;
-    area->setWidgetResizable(true);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    Controls::useScrollBar(area);
-    auto sheet = new QWidget;
-    sheet->setObjectName("sheet");
-    auto items = new QVBoxLayout(sheet);
-    items->setContentsMargins(6,4,6,4);
-    items->setSpacing(12);
-    area->setWidget(sheet);
-    body->addWidget(area,1);
+    auto items = dialogScroll(body,area);
     auto preference = panel(items);
     auto header = row(preference);
     header->addWidget(label(Koi::tr("Preferred source"),14,QFont::DemiBold));
@@ -356,7 +347,7 @@ void Window::sourcesDialog(const Sources &available) {
     items->addStretch();
     auto done = button(Koi::tr("Done"),"action");
     connect(done,&QPushButton::clicked,&dialog,&QDialog::accept);
-    body->addWidget(done,0,Qt::AlignRight);
+    dialogBlock(body)->addWidget(done,0,Qt::AlignRight);
     dialog.exec();
 }
 
@@ -390,7 +381,7 @@ void Window::reviewFlatpakFile(FlatpakFile file) {
     lines << "SHA-256  ·  " + file.digest;
     body->addWidget(Controls::document(lines.join("\n\n")));
     body->addWidget(paragraph(Koi::tr("Only proceed if you trust the publisher. This file can add software sources and signing keys. A checksum does not verify the publisher."),false));
-    auto buttons = row(body);
+    auto buttons = dialogActions(body);
     auto cancel = button(Koi::tr("Cancel"),"cancel");
     cancel->setDefault(true);
     cancel->setFocus();

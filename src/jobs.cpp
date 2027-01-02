@@ -1,3 +1,4 @@
+#include "appimage.h"
 #include "activity.h"
 #include "i18n.h"
 #include <QDir>
@@ -6,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QRegularExpression>
 
 namespace Store {
 QString Job::verb() const {
@@ -20,6 +22,7 @@ QString Job::verb() const {
 
 QString Job::installedVersion(const QString &brew) const {
     if (action == Action::Remove || !validId(app.id)) return {};
+    if (app.source == Source::AppImage) return Image::lookup(app.id).current.version;
     if (app.source == Source::Flatpak) {
         const auto result = run("flatpak",{"info","--"+app.scope,"--show-commit",app.flatpakRef()},3000);
         const auto commit = result.text.trimmed();
@@ -79,6 +82,25 @@ static QString diagnosticCode(const Result &result) {
     return "provider";
 }
 
+// Keep one diagnostic line, never a command transcript. Drop the rest
+// of the line at the first path, URL, credential or markup boundary.
+static QString updateError(const Job &job, const Result &result) {
+    if (job.action != Action::Update || !job.operation.isEmpty() || result.ok || result.canceled) return {};
+    static const QRegularExpression diagnostic(
+        R"(\b(error|failed|failure|denied|invalid|cannot|can't|could not|unable|missing|no|not|unavailable|timed out|timeout|mismatch|aborted|refused|unsupported|changed|expired|corrupt|requires?)\b)",
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression sensitive(
+        R"(\S*[/\\@?=<>]|[\p{Cc}\p{Cf}]|\b(token|password|passwd|secret|authorization|bearer|cookie|api[-_ ]?key|credentials?)\b|[a-z0-9_-]{32,})",
+        QRegularExpression::CaseInsensitiveOption);
+    for (auto line : result.text.left(4096).split('\n')) {
+        const auto boundary = line.indexOf(sensitive);
+        if (boundary >= 0) line.truncate(boundary);
+        line = line.simplified().left(320);
+        if (diagnostic.match(line).hasMatch()) return line;
+    }
+    return {};
+}
+
 QString recoveryHint(const QJsonObject &record) {
     const auto code = record["diagnostic"].toString();
     if (code.isEmpty()) return record["reason"].toString(); // Previously saved, sanitized messages.
@@ -91,13 +113,15 @@ QString recoveryHint(const QJsonObject &record) {
     else if (code == "dependencies") hint = Koi::tr("Dependency problem. Review the package plan.");
     else hint = Koi::tr("Provider failed. Refresh the source and review the package.");
     const int exitCode = record["exitCode"].toInt(-1);
-    return exitCode < 0 ? hint : Koi::tr("%1 (exit code %2)").arg(hint).arg(exitCode);
+    if (exitCode >= 0) hint = Koi::tr("%1 (exit code %2)").arg(hint).arg(exitCode);
+    const auto detail = record["updateError"].toString();
+    return detail.isEmpty() ? hint : detail + "\n" + hint;
 }
 
 void ActivityLog::append(const Job &job, const Result &result) {
     const auto &app = job.app;
-    // No local file paths, remote URLs, permissions, or command output in the log.
-    records.prepend(QJsonObject{{"time",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+    // Keep the full provider response in memory only.
+    QJsonObject record{{"time",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
         {"event",job.eventId},{"auxiliary",!job.operation.isEmpty()},{"action",job.verb()},{"name",app.name.left(120)},{"id",app.id.left(256)},
         {"source",app.provider()},{"scope",app.scope},{"origin",app.origin.left(128)},
         {"branch",app.source == Source::Flatpak ? app.ref.section('/',2) : QString()},
@@ -105,7 +129,10 @@ void ActivityLog::append(const Job &job, const Result &result) {
         {"installedVersion",result.observedVersion.left(100)},
         {"cleanup",result.cleanup == Cleanup::Skipped ? "skipped" : result.cleanup == Cleanup::Trashed ? "trashed" : ""},
         {"diagnostic",diagnosticCode(result)},{"exitCode",result.exitCode},
-        {"success",result.ok},{"canceled",result.canceled},{"restart",result.restart}});
+        {"success",result.ok},{"canceled",result.canceled},{"restart",result.restart}};
+    const auto detail = updateError(job,result);
+    if (!detail.isEmpty()) record.insert("updateError",detail);
+    records.prepend(record);
     while (records.size() > 100) records.removeLast();
 }
 

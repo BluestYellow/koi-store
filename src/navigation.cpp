@@ -17,6 +17,7 @@ QString Window::titleFor(Filter section) {
     switch (section) {
     case Filter::Installed: case Filter::System: case Filter::Packages: return Koi::tr("Installed");
     case Filter::AllApps: return Koi::tr("All Apps");
+    case Filter::Activity: return Koi::tr("Activity");
     case Filter::Updates: return Koi::tr("Updates");
     case Filter::Flatpak: return Koi::tr("Flatpak");
     case Filter::Brew: return Koi::tr("Homebrew");
@@ -62,7 +63,7 @@ void Window::build() {
         query = text;
         searchGroup = -1;
         scrollPosition = 0;
-        if (section == Filter::Updates || section == Filter::Flatpak || section == Filter::Brew) section = Filter::Discover;
+        if (section == Filter::Activity || section == Filter::Updates || section == Filter::Flatpak || section == Filter::Brew) section = Filter::Discover;
         if (section == Filter::Discover && query.trimmed().isEmpty()) {
             debounce.stop();
             render();
@@ -99,9 +100,8 @@ void Window::build() {
     nav(Filter::Discover,"discover");
     nav(Filter::Installed,"installed");
     nav(Filter::Updates,"updates");
-    auto timeline = sidebarButton(Koi::tr("Activity"),"activity");
-    timeline->setToolTip(Koi::tr("Activity (Ctrl+J)"));
-    connect(timeline,&QPushButton::clicked,this,&Window::activityDialog);
+    nav(Filter::Activity,"activity");
+    navigation.last().second->setToolTip(Koi::tr("Activity (Ctrl+J)"));
     side->addStretch();
     auto manage = sidebarButton(Koi::tr("Software Sources"),"sources");
     whenIdle(manage);
@@ -123,7 +123,7 @@ void Window::build() {
     container = new QWidget;
     container->setObjectName("page");
     layout = new QVBoxLayout(container);
-    layout->setContentsMargins(15,integrated ? 0 : 8,12,8);
+    layout->setContentsMargins(16,integrated ? 0 : 8,0,8);
     layout->setSpacing(6);
     main->addWidget(container,1);
     buildFooter(main);
@@ -179,6 +179,7 @@ void Window::navigate(Filter next, const QString &topic) {
     clearSelection();
     scrollPosition = 0;
     section = next;
+    checkOnEntry = section == Filter::Updates && checkingSources.isEmpty();
     query.clear();
     search->clear();
     render();
@@ -192,6 +193,7 @@ void Window::travel(QList<Page> &from, QList<Page> &to) {
     const auto page = from.takeLast();
     resultKey = page.resultKey;
     section = page.section;
+    checkOnEntry = section == Filter::Updates && page.key.isEmpty() && checkingSources.isEmpty();
     focusResults = false;
     collection = page.collection;
     order = page.order;

@@ -9,7 +9,7 @@
     <name>bluex and Koi Store contributors</name>
   </developer>
   <description>
-    <p>Compare apps from Flatpak and Debian, check which permissions they request and see what will change before you install them. You can also search for command-line tools from Homebrew.</p>
+    <p>Compare apps from Flatpak and Debian, check which permissions they request and see what will change before you install them. You can also manage local AppImages and search for command-line tools from Homebrew.</p>
     <p>Review available updates by source, choose which ones to apply and follow each operation in the activity history.</p>
   </description>
   <launchable type="desktop-id">org.koi.Store.desktop</launchable>
@@ -19,6 +19,14 @@
   <url type="help">https://github.com/BluestYellow/koi-store/blob/main/docs/user-guide.md</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.27.0" date="2027-01-02">
+      <url>https://github.com/BluestYellow/koi-store/releases/tag/v0.27.0</url>
+      <description>
+        <p>Install local AppImages, choose update sources, and roll back to a previous version.</p>
+        <p>Check installed software by source and browse the queue and history in Activity.</p>
+        <p>Fix native builds with Qt 6.10 and offer an experimental Qt package for other Debian desktops.</p>
+      </description>
+    </release>
     <release version="0.26.2" date="2026-12-28">
       <url>https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2</url>
       <description>

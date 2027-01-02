@@ -1,4 +1,5 @@
 #include "updatepolicy.h"
+#include "appimage.h"
 #include "store.h"
 #include "packagepolicy.h"
 #include "brewsetup.h"
@@ -664,6 +665,11 @@ static void verifyUpdates() {
     CHECK(automaticCandidate(trusted));
     trusted.revision = QString(64,'a');
     CHECK(flatpakArgs(trusted,Action::Update).contains("--commit=" + trusted.revision));
+    auto systemRuntime = runtime;
+    systemRuntime.scope = "system";
+    systemRuntime.revision = trusted.revision;
+    const auto systemArgs = flatpakArgs(systemRuntime,Action::Update);
+    CHECK(systemArgs.contains("--system") && !systemArgs.contains("--commit=" + trusted.revision));
     Catalog schedule;
     trusted.unchangedAccess = true;
     schedule.apps = {trusted};
@@ -680,6 +686,11 @@ static void verifyUpdates() {
     CHECK(!automaticCandidate(trusted));
     const auto now = QDateTime::currentDateTime();
     CHECK(checkDue({},now) && !checkDue(now.addSecs(-3600),now) && checkDue(now.addSecs(-21600),now));
+    CHECK(pageCheckDue({},now) && pageCheckDue(now.addSecs(1),now));
+    CHECK(!pageCheckDue(now.addSecs(-899),now) && pageCheckDue(now.addSecs(-900),now));
+    CHECK(aptCheck(false,{}) == AptCheck::Local && aptCheck(false,"available") == AptCheck::Local);
+    CHECK(aptCheck(true,{}) == AptCheck::Refresh && aptCheck(true,"up-to-date") == AptCheck::Refresh);
+    CHECK(aptCheck(true,"installing") == AptCheck::Busy && aptCheck(false,"checking") == AptCheck::Busy);
     CHECK(canCheckAlongsideDesktop("idle") && !canCheckAlongsideDesktop("installing"));
     JobQueue queue;
     CHECK(queue.enqueue({app,Action::Update}));
@@ -708,6 +719,15 @@ static void verifyUpdates() {
     CHECK(recoveryHint(provider).contains("exit code 1"));
     CHECK(recoveryHint({{"reason","Previous message"}}) == "Previous message");
     CHECK(!provider.contains("output") && !provider.contains("path"));
+
+    log.append(*queue.current,{false,"Can't update to a specific commit without root permissions\nhttps://user:secret@test /private/path"});
+    CHECK(log.save(path));
+    const auto failureRecord = ActivityLog::load(path).records.first().toObject();
+    CHECK(recoveryHint(failureRecord).contains("specific commit without root permissions"));
+    CHECK(!QJsonDocument(failureRecord).toJson().contains("secret"));
+    log.append(*queue.current,{false,"Download failed at https://user:secret@test /private/path token=secret"});
+    const auto detail = recoveryHint(log.records.first().toObject());
+    CHECK(detail.contains("Download failed") && !detail.contains("secret") && !detail.contains("/private"));
 
     App launcher;
     launcher.id = "sample";
@@ -1009,7 +1029,89 @@ esac
     CHECK(transact(fish,Action::Install,brew).ok && QFile::exists(brew + ".called"));
 }
 
+static void verifyPageResults() {
+    App apt;
+    apt.id = "editor";
+    apt.arch = "amd64";
+    apt.name = "Editor";
+    apt.installed = true;
+    apt.version = "1";
+    apt.protectedPackage = true;
+    App launcher = apt;
+    launcher.desktop = "editor.desktop";
+    App flat = apt;
+    flat.source = Source::Flatpak;
+    flat.scope = "user";
+    flat.origin = "remote";
+    flat.ref = "editor/x86_64/stable";
+    flat.next = "2";
+    Catalog page;
+    page.apps = {apt,launcher,flat};
+    page.prepareIndex();
+    const auto keys = page.byKey;
+
+    Catalog data;
+    data.confirmedUpdates.insert(Source::Apt);
+    data.apps = {apt};
+    data.apps[0].next = "3";
+    data.apps[0].securityArchive = true;
+    data.apps[0].protectedPackage = false;
+    mergeUpdates(page,Source::Apt,data);
+    CHECK(page.apps[0].next == "3" && page.apps[1].next == "3");
+    CHECK(page.apps[0].protectedPackage && page.apps[1].desktop == launcher.desktop);
+    CHECK(page.pendingUpdates().size() == 2 && page.pendingUpdates().first().securityArchive);
+    CHECK(page.canUpdate(page.apps[1]) && page.byKey == keys);
+    data.apps[0].next.clear();
+    mergeUpdates(page,Source::Apt,data);
+    CHECK(page.pendingUpdates().size() == 1 && page.apps[1].next.isEmpty());
+
+    data.confirmedUpdates = {Source::Flatpak};
+    data.apps = {flat};
+    data.apps[0].catalogCommit = "123456789abc";
+    data.apps[0].next = "4";
+    for (auto field : {&App::scope,&App::origin,&App::ref,&App::version}) {
+        auto changed = data;
+        changed.apps[0].*field = "different";
+        mergeUpdates(page,Source::Flatpak,changed);
+        CHECK(!page.canUpdate(page.apps[2]) && page.incomplete.contains(Source::Flatpak));
+        CHECK(page.apps[2].next == "2" && !page.warnings.isEmpty());
+    }
+    mergeUpdates(page,Source::Flatpak,data);
+    CHECK(page.apps[2].next == "4" && page.canUpdate(page.apps[2]));
+    CHECK(page.apps[2].catalogCommit == "123456789abc");
+    data.warnings << "offline";
+    data.apps.clear();
+    mergeUpdates(page,Source::Flatpak,data);
+    CHECK(page.apps[2].next == "4" && !page.canUpdate(page.apps[2]));
+    CHECK(page.checkedSource(Source::Apt));
+
+    App image = apt;
+    image.source = Source::AppImage;
+    auto installed = std::make_shared<Image::Entry>();
+    installed->source = "https://example.org/release";
+    installed->host.device = true;
+    image.image = installed;
+    page.apps << image;
+    page.prepareIndex();
+    auto offer = std::make_shared<Image::Entry>(*installed);
+    offer->checked = true;
+    offer->host = {};
+    offer->offer.url = *installed->source;
+    offer->offer.version = "2";
+    data = {};
+    data.apps = {image};
+    data.apps[0].image = offer;
+    data.apps[0].next = "2";
+    data.confirmedUpdates = {Source::AppImage};
+    mergeUpdates(page,Source::AppImage,data);
+    CHECK(page.canUpdate(page.apps.last()) && page.apps.last().image->host.device);
+    offer->current.digest = "replaced";
+    mergeUpdates(page,Source::AppImage,data);
+    CHECK(!page.canUpdate(page.apps.last()) && page.incomplete.contains(Source::AppImage));
+}
+
 static void verify() {
+    verifyPageResults();
     verifyTaskRanking();
     verifyDiscoverSearch();
     verifyBrewSetup();
@@ -1232,6 +1334,7 @@ case "$*" in
  remotes*) printf 'fixture\thttps://example.org/repo\t\n' ;;
  remote-ls*--updates*) printf '%s\n' "$KOI_UPDATE_LIST" ;;
  remote-ls*)
+    if test -n "$KOI_PROBE"; then : > "$KOI_PROBE"; fi
     if test -n "$KOI_BARRIER"; then
         : > "$KOI_BARRIER/$2"
         for n in 1 2 3 4 5 6 7 8 9 10; do
@@ -1267,6 +1370,14 @@ esac
     CHECK(parallel.apps.last().catalogCommit == "abcd01237890" &&
           parallel.apps.last().origin == "fixture" && parallel.apps.last().toolkit == Toolkit::Qt6);
     CHECK(!parallel.warnings.join(" ").contains("Flatpak cache"));
+    qputenv("KOI_PROBE",home.toUtf8()+"/browse-called");
+    qputenv("KOI_UPDATE_LIST",valid);
+    const auto quick = checkInstalled(Source::Flatpak,AptCheck::Local,{});
+    CHECK(quick.monitorOnly && quick.indexedSize == -1 && quick.checkedSource(Source::Flatpak));
+    CHECK(quick.apps.size() == 2 && quick.pendingUpdates().size() == 2);
+    CHECK(quick.apps.first().scope == "user" && quick.apps.last().scope == "system");
+    CHECK(!QFile::exists(home + "/browse-called"));
+    qunsetenv("KOI_PROBE");
     auto baseline = listed(valid);
     CHECK(baseline.checkedSource(Source::Flatpak) && baseline.pendingUpdates().size() == 1);
     auto verifyLostInventory = [](const Catalog &before, Catalog broken, Source source) {
@@ -1397,9 +1508,8 @@ esac
     noManager.retainUpdates(catalog,true,{},{});
     CHECK(noManager.pendingUpdates().size() == 1 && noManager.pendingUpdates().first().lastKnownOnly);
     CHECK(noManager.incomplete.contains(Source::Brew) && !noManager.warnings.isEmpty());
-    Catalog compact;
-    compact.monitorOnly = true;
-    addBrew(compact,true,fake);
+    const auto compact = checkInstalled(Source::Brew,AptCheck::Local,fake);
+    CHECK(compact.monitorOnly && compact.indexedSize == -1);
     CHECK(compact.apps.size() == 1 && compact.checkedSource(Source::Brew));
     CHECK(compact.pendingUpdates().first().updateId() == fish.updateId());
     CHECK(Job(fish,Action::Update).installedVersion(fake) == "1.0");

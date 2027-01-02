@@ -18,12 +18,37 @@ done
 python3 tests/history.py HEAD
 ```
 
+## Stage the two Debian packages
+
+After both suites pass, keep the native filename and label the Qt archive as experimental. Both archives have the same Debian package name and version. Distribute them as separate downloads, never as competing entries in one APT index.
+
+```sh
+set -eu
+for variant in native qt
+do
+    (cd "build/$variant" && cpack -G DEB)
+done
+dest=build/packages/0.27.0
+mkdir -p "$dest"
+cp build/native/koi-store_0.27.0-1_amd64.deb "$dest/"
+cp build/qt/koi-store_0.27.0-1_amd64.deb "$dest/koi-store-generic-experimental_0.27.0-1_amd64.deb"
+cd "$dest"
+sha256sum koi-store_0.27.0-1_amd64.deb koi-store-generic-experimental_0.27.0-1_amd64.deb > SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
 ## What the checks cover
 
+- Test Activity from the sidebar and Ctrl+J, including Back and Forward, queued cancellation, live completion, filters, and review before retrying. Check dialog titles and action spacing in both themes. Use a short screen and a larger font to verify that Update Preferences keeps the buttons visible while the description scrolls.
+- Updates tests hold a simulated source open while another finishes. Check the partial list, inline progress, history navigation, recent result reuse and explicit retry. Review the pending, current, checking and partial captures in both builds. In a disposable desktop session, compare a normal visit with F5. Only the latter should request an APT refresh. While Cutefish is installing, verify that Koi defers APT and reports the other sources.
+- The image-updates test uses local responses to cover ELF update hints, source validation, release selection, zsync headers, direct links, catalog refresh, notification eligibility, prerelease ordering and equivalent numeric versions. The AppImage lifecycle test also covers canceled transfers, changed releases, bad checksums, updates and rollback. Desktop tests exercise explicit update selection and source editing. No publisher connection is required.
+- The AppImage test builds disposable gzip and Zstandard images, checks the private reader, and verifies installation, launch preferences, menu startup, replacement, rollback and cleanup. It also checks linked AppRun targets, missing revisions, rejected rebuilds, preview shortcut migration and the transition from background checks to the full catalog. It requires squashfs-tools and usable bubblewrap user namespaces. A skipped test in a restricted container leaves this integration unverified. Run the [offline lab](appimage-lab.md) separately for real runtimes.
+- In the AppImage review, desktop tests tab through the options and actions in both directions. They compare each control with its original appearance after it loses focus and check that Enter and Escape safely dismiss the review on opening.
+- The file-location test uses a private session bus, a simulated file manager, and a disposable installation path. It checks mouse and keyboard activation, text copying, file selection, directory fallback, and a missing directory.
 - The engine checks identity, plan changes, failure states, cache boundaries and activity records. The isolated Flatpak test builds a local repository and exercises installation, updates, cancellation and removal.
 - The activation test uses a private session bus and traces a simulated Flatpak provider at idle, during the first check and after activation. In a disposable offline environment with installed packages, run `store-tests --monitor-inventory` and `store-tests --catalog-memory` to compare the two catalog modes. Desktop scenarios use offscreen rendering, both color schemes, narrow layouts and simulated jobs. A separate run exercises 150 percent scaling.
 - The package test extracts the Debian archive, checks metadata, icons, manuals, dependencies and the production binary, and exercises manual startup without installing anything. Desktop file and AppStream validation require their respective command-line tools.
-- Check `ctest --test-dir build/native -N` for all ten tests. Minimal builds can omit platform-specific checks. Earlier revisions use the suites available at that revision.
+- Check `ctest --test-dir build/native -N` for all thirteen tests. Minimal builds can omit platform-specific checks. Earlier revisions use the suites available at that revision.
 
 ## Reproduce the disposable desktop check
 

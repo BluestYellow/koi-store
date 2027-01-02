@@ -1,9 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="18 18 92 92">
   <title>Koi Store</title>
   <defs>
-    <linearGradient id="tile" x2="0" y2="1">
-      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#ebf1fa"/>
-    </linearGradient>
     <linearGradient id="coral" x2=".25" y2="1">
       <stop stop-color="#ff9863"/><stop offset="1" stop-color="#fc3657"/>
     </linearGradient>
@@ -23,12 +20,6 @@
       <stop stop-color="#ff9439"/><stop offset="1" stop-color="#ff481d"/>
     </linearGradient>
   </defs>
-
-  <rect x="6" y="9" width="116" height="116" rx="33" fill="#233757" opacity=".09"/>
-  <rect x="8" y="10" width="112" height="114" rx="32" fill="#182d54" opacity=".15"/>
-  <rect x="8" y="7" width="112" height="114" rx="31" fill="#d1d9e4"/>
-  <rect x="8" y="6" width="112" height="113" rx="31" fill="url(#tile)" stroke="#132242" stroke-opacity=".07"/>
-  <rect x="9" y="7" width="110" height="111" rx="30" fill="none" stroke="#ffffff" stroke-width="2"/>
 
   <!-- App tiles inside the basket -->
   <rect x="20" y="43" width="88" height="22" rx="10" fill="#0957be"/>

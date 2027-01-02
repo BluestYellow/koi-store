@@ -35,8 +35,13 @@ QPushButton *picture(const QPixmap &pixmap);
 
 QWidget *arrows(const QString &previous, const QString &next, bool canBack, bool canForward,
                 std::function<void()> back, std::function<void()> forward);
-enum class HeaderAction { Refresh, Close };
-QPushButton *headerButton(HeaderAction action);
+struct RefreshButtons {
+    QWidget *group;
+    QPushButton *refresh;
+    QPushButton *preferences;
+};
+RefreshButtons refreshButtons(bool updates);
+QPushButton *closeButton();
 QPushButton *button(const QString &text, const QString &kind);
 QLineEdit *search(QVBoxLayout *layout, const QString &query);
 QWidget *tabs(const QStringList &labels, std::function<void(int)> select);

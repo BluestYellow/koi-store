@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+## [0.27.0](https://github.com/BluestYellow/koi-store/releases/tag/v0.27.0) - 2027-01-02
+
+### Added
+
+- Review and install local x86-64 Type 2 AppImages without mounting them. Open them from the menu or manage them in Installed. The app page groups Open, Replace from File, and Remove under the app name and shows file details, launch options, and rollback when available.
+- Review optional legacy FUSE library support separately from AppImage installation.
+- Check approved AppImage sources in Updates and receive scheduled notifications. Review GitHub releases, zsync feeds, and direct HTTPS downloads before updating individual apps.
+- Open the installation folder from an AppImage’s Location link and highlight the current file in supported file managers.
+
+### Changed
+
+- Center Cutefish dialog titles, simplify short confirmations, and align cards, scroll bars, and separators across the store.
+- Browse Activity in the main window. Filter the history and return to the catalog while a task runs.
+- Shorten the Remove and Update All button labels while keeping the confirmation and review steps.
+- Opening Updates checks installed software and shows results as each source responds. The page reuses successful results for 15 minutes. Use the refresh button or F5 to check again and refresh the APT index.
+- Find the same refresh control on the right of each catalog header. In Updates, it shares a segmented control with preferences. Choose Update All next to the update count to review changes.
+
+### Fixed
+
+- Let Cutefish draw the Koi Store icon background once in the dock and launcher.
+- Keep update status messages and source checks readable. Scroll long descriptions in Update Preferences on small screens.
+- Update system Flatpaks without requesting a root-only commit override. Reject changes to the reviewed revision.
+- Keep a filtered provider error in Activity for failed updates when available.
+- Prevent AppImage downgrades, skip rejected rebuilds and check linked AppRun targets before replacing an installation.
+- Recover missing AppImage copies, preserve the launch preference during manual replacement and recognize shortcuts from preview builds.
+- Keep the keyboard focus outline on the current control when tabbing through an AppImage review. Cancel remains the default without a permanent outline.
+- Show each FUSE warning on its own line so the review stays readable when a scrollbar appears.
+- Locate the private Qt GUI target for Cutefish Wayland builds on Qt 6.10 and later. Thanks to [Christian Manivong](https://github.com/BluestYellow/koi-store/pull/4) for the fix.
+
+### Packaging
+
+- Provide an experimental Qt build for Debian 13 amd64 without Cutefish dependencies or recommendations. GNOME 48 compatibility is unverified.
+
 ## [0.26.2](https://github.com/BluestYellow/koi-store/releases/tag/v0.26.2) - 2026-12-28
 
 ### Added
@@ -37,7 +70,9 @@
 - License Koi Store under BSD-3-Clause and include the license in the Debian package.
 - Publish an amd64 package for Cutefish on Debian 13 with a SHA-256 checksum.
 
-## Earlier development builds
+## Development builds
+
+The entries below document local builds separately from the linked release notes above. The Debian changelog also records 0.25.0-1, an internal package used for upgrade testing.
 
 ### 0.17.1
 
@@ -123,7 +158,7 @@
 
 - Grouped matching AppStream IDs in Discover and All Apps. The source selector keeps each installation, remote, architecture, and branch distinct.
 
-### Earlier work
+### Other early changes
 
 - Shortened installation confirmations to highlight downloads, package changes, permissions, and warnings. Technical details start collapsed for every source.
 - Replaced the generic deep cleanup warning for APT and Homebrew with an explanation of package-only removal.
@@ -137,20 +172,20 @@
 - Visible stable Flathub apps now show icons and short descriptions from Flathub in Discover, catalog lists, and app details. The store caches them for offline use.
 - Discover shows top-rated Qt 6 apps and a separate daily rotation, followed by **Show All Apps**. Ratings remain available offline after a successful download.
 
-## 0.3.2 — 2026-12-27
+### 0.3.2 - 2026-12-27
 
 - Replaced the illustrated Discover banner and custom cards with grouped Cutefish rows. Select any row to open the package review.
 - Adopted Cutefish lists, labels, images, sidebar artwork and divider, confirmation alerts, and scrollable text areas. Package information and file access use the desktop’s theme colors and spacing.
 - Centered the Updates action with the header controls and increased its top and right margins. The search field stays in place between sections.
 
-## 0.3.1 — 2026-12-27
+### 0.3.1 - 2026-12-27
 
 - Replaced the separate back links with Cutefish Back and Forward controls. History restores the section, search, scroll position, and package identity.
 - Integrated the desktop's search field, segmented filters, buttons, progress indicator, scroll bars, and dialog controls. The sidebar can be resized and reset.
 - Applied the system font size, accent, and theme colors. Packages without artwork use desktop file icons.
 - Verified the Homebrew page on Cutefish Wayland and checked both color schemes offscreen, including a local package at 150% scale. Privileged package operations were not exercised.
 
-## 0.3.0 — 2026-12-27
+### 0.3.0 - 2026-12-27
 
 - Added pre-installation reviews with package sizes, publisher details, descriptions, screenshots, release notes, and website links when available.
 - Separated Flatpak app and runtime estimates and added a summary and full manifest of requested permissions.
@@ -158,18 +193,18 @@
 - Added direct catalog navigation with `--show-app`. Discover cards now open reviews through **View**.
 - Tested live Kate metadata, a disposable Flatpak repository, local Debian files, and simulated Homebrew output. Live Homebrew and privileged package changes remain unverified.
 
-## 0.2.1 — 2026-12-27
+### 0.2.1 - 2026-12-27
 
 - Removed the focus border around result lists when returning from app details. Keyboard navigation and item selection still work.
 
-## 0.2.0 — 2026-12-27
+### 0.2.0 - 2026-12-27
 
 - Integrated native Cutefish controls into the sidebar and aligned the page header with the controls.
 - Added title dragging, double-click to maximize or restore, and resize handles for integrated windows.
 - Updated the launcher icon and simplified sidebar navigation.
 - Kept system decorations for other desktops and builds without Cutefish Toolkit.
 
-## 0.1.0 — 2026-12-27
+### 0.1.0 - 2026-12-27
 
 First local preview for Cutefish 1.0 and Debian 13 on amd64.
 
@@ -178,6 +213,6 @@ First local preview for Cutefish 1.0 and Debian 13 on amd64.
 - Added app storage inspection, scoped cache cleanup, update checks, and guarded removal.
 - Added CMake presets, a Debian package, automated tests, and a GitHub Actions workflow.
 
-### Validation limits
+#### Validation limits
 
 The local Flatpak lifecycle ran against an isolated repository. PackageKit installations were simulated. Homebrew was tested with a fixture. Real privileged package changes, a live Homebrew installation, and remote CI have not been verified. Toolkit and folder detection are estimates.

@@ -1,3 +1,4 @@
+#include "imageupdates.h"
 #include "store.h"
 #include "i18n.h"
 #include "brewsetup.h"
@@ -18,7 +19,9 @@
 
 namespace Store {
 QString App::key() const {
-    return QString::number(int(source)) + "|" + scope + "|" + origin + (isRuntime ? "|runtime/" : "|") + ref + "|" + id + "|" + arch + "|" + desktop +
+    // The AppImage UUID identifies the installation even in the headless monitor.
+    return QString::number(int(source)) + "|" + scope + "|" + origin + (isRuntime ? "|runtime/" : "|") + ref + "|" + id + "|" + arch + "|" +
+           (source == Source::AppImage ? QString() : desktop) +
            (source == Source::Apt && desktop.isEmpty() && listing ? "|" + listing->component : QString());
 }
 
@@ -117,6 +120,7 @@ QString App::provider() const {
     case Source::Apt: return "Debian / APT";
     case Source::Brew: return "Homebrew";
     case Source::File: return "Local Debian package";
+    case Source::AppImage: return "AppImage";
     case Source::Desktop: return system ? "System" : "Local launcher";
     }
     return {};
@@ -202,6 +206,7 @@ QList<int> Catalog::search(Filter filter, QString query) const {
             seenUpdates.insert(a.updateId());
         }
         switch (filter) {
+        case Filter::Activity: return {}; // Activity displays jobs, not catalog entries.
         case Filter::Discover: if (!a.graphical && query.isEmpty()) continue; break;
         case Filter::AllApps: if (!a.graphical) continue; break;
         case Filter::Installed: if (!a.installed || !a.graphical) continue; break;
@@ -696,9 +701,9 @@ Catalog readSources(const Reader &flatpak, const Reader &debian, const Reader &h
     return catalog;
 }
 
-Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background, CatalogReady progress) {
+Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool background, CatalogReady progress, const QString &imageId) {
     const auto includes = [&](Source source) { return !only || source == *only; };
-    return readSources([&](Catalog &data) {
+    auto catalog = readSources([&](Catalog &data) {
         addFlatpaks(data, refresh && includes(Source::Flatpak), checkUpdates && includes(Source::Flatpak));
     },[&](Catalog &data) {
         if (refresh && !background && checkUpdates && includes(Source::Apt)) {
@@ -706,9 +711,12 @@ Catalog load(bool refresh, bool checkUpdates, std::optional<Source> only, bool b
             if (!result.ok) data.warnings << "APT refresh — " + result.text;
         }
         addDebian(data);
+        Image::addInstalled(data);
     },[&](Catalog &data) {
         addBrew(data, checkUpdates && includes(Source::Brew), brewPath());
     },std::move(progress),background);
+    if (checkUpdates && includes(Source::AppImage)) Image::checkUpdates(catalog,imageId);
+    return catalog;
 }
 
 void sortCatalog(Catalog &catalog) {

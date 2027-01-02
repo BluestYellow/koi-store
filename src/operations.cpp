@@ -17,6 +17,13 @@ using namespace Store;
 
 void Window::reload(bool refresh, bool updates, QString completion, bool automatic) {
     if (loading) return;
+    if (updates && !automatic && !selected && section == Filter::Updates) {
+        if (catalogLoaded) {
+            startPageCheck(true);
+            render();
+        }
+        return;
+    }
     const bool monitorOnly = !smoke && !isVisible() && autoMode &&
                              (catalog.monitorOnly || automatic || catalogSerial != 0);
     const bool startup = catalogSerial == 0 && !monitorOnly;
@@ -45,12 +52,23 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
     };
     Catalog previous;
     if (!startup) previous.apps = catalog.pendingUpdates();
-    async([refresh,updates,scope,automatic,monitorOnly,mode=autoMode,progress,previous,completed=completedUpdates] {
-        auto data = Store::load(refresh,updates,scope,monitorOnly,progress);
+    const auto choices = !smoke && !automatic && updates && !scope ? chooseImageSources() : QList<Image::Request>{};
+    const auto imageId = scope == Source::AppImage ? selected->id : QString();
+    async([refresh,updates,scope,automatic,monitorOnly,imageId,choices,mode=autoMode,progress,previous,completed=completedUpdates] {
+        QStringList errors;
+        for (const auto &choice : choices) {
+            const auto error = Image::apply(choice);
+            if (!error.isEmpty()) errors << choice.target.current.name+" — "+error;
+        }
+        auto data = Store::load(refresh,updates,scope,monitorOnly,progress,imageId);
+        if (!errors.isEmpty()) {
+            data.incomplete.insert(Source::AppImage);
+            data.warnings += errors;
+        }
         if (!previous.apps.isEmpty()) data.retainUpdates(previous,updates,scope,completed);
         if (automatic && mode == 2 && data.checkedSource(Source::Flatpak)) checkAutomaticAccess(data);
         return data;
-    },[this,updates,completion,checking,scope,automatic,serial,startup](Store::Catalog data) {
+    },[this,updates,completion,checking,scope,automatic,serial,startup,refresh](Store::Catalog data) {
         if (serial != catalogSerial) return;
         if (!startup) busy({});
         if (scrollArea) scrollPosition = scrollArea->verticalScrollBar()->value();
@@ -60,13 +78,12 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
         if (!startup) completedUpdates.clear();
         catalog = std::move(data);
         if (!smoke) catalog.preferredChannel = QSettings().value("preferredChannel").toString();
+        checked = pageAttempted = false;
         if (updates && !scope) {
-            checked = catalog.warnings.isEmpty();
-            if (checked) {
-                lastCheck = QDateTime::currentDateTime();
-                if (!smoke) QSettings().setValue("updates/lastCheck",lastCheck);
-            }
-        } else if (!catalog.warnings.isEmpty() || scope) checked = false;
+            localApt = !refresh;
+            checkOnEntry = false;
+            recordCheck(true);
+        }
         restartNeeded |= QFileInfo::exists("/run/reboot-required");
         if (catalog.monitorOnly || (!smoke && autoMode && !isVisible())) {
             if (automatic && requests.isEmpty()) finishScheduledCheck();
@@ -111,6 +128,11 @@ void Window::reload(bool refresh, bool updates, QString completion, bool automat
 
 void Window::change(App app, Action action, Store::Deb deb) {
     if (smoke || (loading && !queue.current) || queue.contains(app)) return;
+    if (app.source == Source::AppImage) {
+        if (action == Action::Update && catalog.canUpdate(app) && !reviewUpdates({app}).isEmpty())
+            enqueue({Job{app,Action::Update}});
+        return;
+    }
     if (action == Action::Remove) {
         async([app] { return Store::reviewRemoval(app); },
               [this,app,serial=generation](Store::RemovalReview review) {
@@ -147,8 +169,12 @@ void Window::change(App app, Action action, Store::Deb deb) {
 void Window::installFile(const QString &path) {
     if (loading || smoke) return;
     const auto file = path.isEmpty() ? QFileDialog::getOpenFileName(this,Koi::tr("Open Package"),
-        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),Koi::tr("Software") + " (*.deb *.flatpak *.flatpakref *.flatpakrepo)") : path;
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),Koi::tr("Software") + " (*.AppImage *.appimage *.deb *.flatpak *.flatpakref *.flatpakrepo)") : path;
     if (file.isEmpty()) return;
+    if (file.endsWith(".appimage",Qt::CaseInsensitive)) {
+        openImage(file);
+        return;
+    }
     busy(Koi::tr("Reading package metadata…"));
     if (!file.endsWith(".deb",Qt::CaseInsensitive)) {
         async([file] { return inspectFlatpak(file); },[this](FlatpakFile data) {
@@ -170,7 +196,10 @@ void Window::installFile(const QString &path) {
 
 void Window::launch(const App &app) {
     if (smoke) return;
-    if (app.source == Source::Flatpak)
+    if (app.source == Source::AppImage) {
+        if (!QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--launch-appimage",app.id}))
+            notice(Koi::tr("Could not start the AppImage launcher."));
+    } else if (app.source == Source::Flatpak)
         watchLaunch("flatpak",{"run","--"+app.scope,app.ref},app.name);
     else watchLaunch("gio",{"launch",app.desktop},app.name);
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "design.h"
+#include "appimage.h"
 #include "activity.h"
 #include "sources.h"
 #include "discovercache.h"
@@ -92,6 +93,14 @@ private:
     void loadImage();
     void clearSelection();
     void reload(bool refresh = false, bool updates = false, QString completion = {}, bool automatic = false);
+    void updateSidebarCount();
+    void updateSummary();
+    void startPageCheck(bool force);
+    void receivePageCheck(Store::Source source, const Store::Catalog &result);
+    void recordCheck(bool countForMonitor);
+    bool checkOnEntry = false, pageAttempted = false, localApt = false;
+    QList<Store::Source> checkingSources;
+    int sourceCount = 0;
     void configureMonitor();
     void discardBrowseCatalog();
     void scheduledCheck();
@@ -100,7 +109,7 @@ private:
     int autoMode = 0;
     bool polling = false, nativeUpdates = false;
     QTimer schedule;
-    QDateTime nextAttempt;
+    QDateTime nextAttempt, monitorCheck;
     void buildFooter(QVBoxLayout *main);
     void syncFooter();
     void updateProgress(const Store::Progress &event);
@@ -110,6 +119,14 @@ private:
     void notice(const QString &message, const QString &details = {});
     void catalogWarning(const QString &completion, bool updates);
     void installFile(const QString &path);
+    void openImage(const QString &file, std::shared_ptr<const Store::Image::Entry> target = {});
+    void reviewImage(const Store::Image::Review &review, Store::Image::Host host,
+                     std::shared_ptr<const Store::Image::Entry> target = {});
+    QList<Store::Image::Request> chooseImageSources();
+    void editImageSource(const Store::Image::Entry &entry);
+    void imageDetail(QVBoxLayout *body, QHBoxLayout *actions, const App &app, const Store::PackageReview &review);
+    void saveImage(const Store::Image::Request &request);
+    void repairImage(const Store::Image::Revision &image, App candidate);
     void launch(const App &app);
     void watchLaunch(const QString &program, const QStringList &args, const QString &name);
     void change(App app, Action action, Store::Deb deb = {});
@@ -121,7 +138,9 @@ private:
     void perform(App app, const QString &operation, const QString &message, Work work,
                  std::function<void(Store::Result)> finish);
     void aboutDialog();
-    void activityDialog();
+    void activityPage();
+    void refreshActivity();
+    int activityFilter = 0;
     void manageSources();
     void reviewSource(Store::Remote remote, Store::RemoteAction action, const QString &verb, QDialog *dialog = nullptr);
     void sourceSuggestions(QVBoxLayout *body);
@@ -139,6 +158,8 @@ private:
     int skippedCleanups = 0, successes = 0, errors = 0, cancellations = 0;
 #ifdef STORE_UI_TESTS
     std::function<Store::Result(const Store::Job &)> simulateJob;
+    std::function<Store::Catalog(Store::Source,bool)> simulateCheck;
+    void verifyPageChecks();
 #endif
     bool historySaved = true;
     QStringList outcomes;
@@ -174,6 +195,7 @@ private:
     Store::Deb debianFixture();
     void verifyPreviewFlow();
     void verifyUi();
+    void verifyAppImage(const QString &suffix);
 #endif
     Design::Theme theme;
     QThreadPool pool, previews, listingWorkers;

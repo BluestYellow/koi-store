@@ -4,9 +4,9 @@ import subprocess
 import sys
 
 required = {
-    "engine", "flatpak-lifecycle", "activation", "documentation", "desktop",
+    "engine", "appimages", "image-updates", "flatpak-lifecycle", "activation", "documentation", "desktop",
     "desktop-scaled", "packaged-store", "production-cli", "appstream-metadata",
-    "desktop-entries",
+    "desktop-entries", "file-location",
 }
 inventory = subprocess.check_output(
     ["ctest", "--test-dir", sys.argv[1], "--show-only=json-v1"], text=True

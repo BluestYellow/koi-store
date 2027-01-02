@@ -484,6 +484,7 @@ QPushButton *ratedAppRow(const Store::App &source, const QString &score, const Q
     b->setAccessibleName(app.name + " — " + subtitle + ". View details");
 #ifdef STORE_CUTEFISH_CONTROLS
     auto entry = std::make_unique<AppEntry>();
+    entry->setMargins({16,0,16,0});
     auto row = entry.get();
     const auto update = [=] { row->bind(app,scale,score,votes,picture); };
     attachEntry(b,std::move(entry));

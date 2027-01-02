@@ -37,7 +37,12 @@ struct InstallPlan {
 };
 
 struct PackageReview {
-    using Rows = QList<QPair<QString,QString>>;
+    struct Row {
+        QString label, value;
+        QString revealPath = {};
+        bool operator==(const Row &) const = default;
+    };
+    using Rows = QList<Row>;
     Rows facts, technical;
     QString source, summary;
 };

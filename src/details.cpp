@@ -52,7 +52,7 @@ void Window::showApp(App app, Store::Deb local, bool remember) {
     selected = app;
     paths.clear();
     reviewed = std::move(local);
-    inspecting = app.source != Source::File;
+    inspecting = app.source != Source::File && app.source != Source::AppImage;
     details = reviewed.preview;
     if (!app.installed && inspecting) {
         details.version = app.version;
@@ -62,7 +62,7 @@ void Window::showApp(App app, Store::Deb local, bool remember) {
         }
     }
     render();
-    if (app.installed) inspectFolders(app);
+    if (app.installed && inspecting) inspectFolders(app);
     else if (inspecting) {
         async([app,brew=catalog.brew,offline=smoke && !qEnvironmentVariableIsSet("STORE_TEST_LIVE")] {
             auto info = Store::preview(app,brew,offline);
@@ -127,6 +127,8 @@ void Window::detail(QVBoxLayout *body, const App &app) {
     if (!app.installed && !summary.isEmpty()) text->addWidget(paragraph(summary,false));
     text->addWidget(paragraph(review.source));
     heading->addLayout(text,1);
+    const bool appImage = app.source == Source::AppImage;
+    if (appImage && (!app.installed || !app.image)) return;
     const auto variants = catalog.alternatives(app);
     if (variants.size() > 1) {
         auto sources = row(body);
@@ -166,14 +168,18 @@ void Window::detail(QVBoxLayout *body, const App &app) {
         return;
     }
 
-    const bool canClean = !inspecting && std::any_of(paths.cbegin(),paths.cend(),[](const Folder &p) { return p.disposable; });
     auto actions = row(text,6);
     actions->setObjectName("appActions");
-    if (!app.desktop.isEmpty() || (app.source == Source::Flatpak && !app.isRuntime)) {
+    if (appImage || !app.desktop.isEmpty() || (app.source == Source::Flatpak && !app.isRuntime)) {
         auto open = button(Koi::tr("Open"),app.next.isEmpty() ? "action" : "secondary");
         open->setMinimumWidth(60);
+        if (appImage) whenIdle(open,!app.image->currentMissing);
         connect(open,&QPushButton::clicked,this,[this,app] { launch(app); });
         actions->addWidget(open);
+    }
+    if (appImage) {
+        imageDetail(body,actions,app,review);
+        return;
     }
     if (app.next.isEmpty() && app.managed()) {
         auto check = button(Koi::tr("Check for Updates"),"secondary");
@@ -181,13 +187,14 @@ void Window::detail(QVBoxLayout *body, const App &app) {
         connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
         actions->addWidget(check);
     }
+    const bool canClean = !inspecting && std::any_of(paths.cbegin(),paths.cend(),[](const Folder &p) { return p.disposable; });
     auto clean = button(Koi::tr("Clear Cache"),"secondary");
     whenIdle(clean,canClean);
     clean->setToolTip(inspecting ? Koi::tr("Checking app folders…") : canClean ? Koi::tr("Clear private cache and temporary files") :
                       Koi::tr("No private cache or temporary folder was found."));
     connect(clean,&QPushButton::clicked,this,[this,app] { cleanup(app); });
     actions->addWidget(clean);
-    auto remove = button(Koi::tr("Remove…"),"remove");
+    auto remove = button(Koi::tr("Remove"),"remove");
     whenIdle(remove,app.managed() && !app.protectedPackage);
     connect(remove,&QPushButton::clicked,this,[this,app] { change(app,Action::Remove); });
     actions->addWidget(remove);
