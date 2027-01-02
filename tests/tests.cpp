@@ -665,6 +665,11 @@ static void verifyUpdates() {
     CHECK(automaticCandidate(trusted));
     trusted.revision = QString(64,'a');
     CHECK(flatpakArgs(trusted,Action::Update).contains("--commit=" + trusted.revision));
+    auto systemRuntime = runtime;
+    systemRuntime.scope = "system";
+    systemRuntime.revision = trusted.revision;
+    const auto systemArgs = flatpakArgs(systemRuntime,Action::Update);
+    CHECK(systemArgs.contains("--system") && !systemArgs.contains("--commit=" + trusted.revision));
     Catalog schedule;
     trusted.unchangedAccess = true;
     schedule.apps = {trusted};
@@ -714,6 +719,15 @@ static void verifyUpdates() {
     CHECK(recoveryHint(provider).contains("exit code 1"));
     CHECK(recoveryHint({{"reason","Previous message"}}) == "Previous message");
     CHECK(!provider.contains("output") && !provider.contains("path"));
+
+    log.append(*queue.current,{false,"Can't update to a specific commit without root permissions\nhttps://user:secret@test /private/path"});
+    CHECK(log.save(path));
+    const auto failureRecord = ActivityLog::load(path).records.first().toObject();
+    CHECK(recoveryHint(failureRecord).contains("specific commit without root permissions"));
+    CHECK(!QJsonDocument(failureRecord).toJson().contains("secret"));
+    log.append(*queue.current,{false,"Download failed at https://user:secret@test /private/path token=secret"});
+    const auto detail = recoveryHint(log.records.first().toObject());
+    CHECK(detail.contains("Download failed") && !detail.contains("secret") && !detail.contains("/private"));
 
     App launcher;
     launcher.id = "sample";

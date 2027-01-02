@@ -294,6 +294,12 @@ InstallPlan debianPlan(const App &app) {
     return plan;
 }
 
+// System updates resolve the remote head. verifyTarget still rejects any
+// commit other than the one approved in the review dialog.
+static QByteArray updatePin(const App &app) {
+    return app.scope == "user" ? app.revision.toLatin1() : QByteArray{};
+}
+
 QStringList flatpakArgs(const App &app, Action action) {
     if (app.source != Source::Flatpak || !validId(app.id) || !validId(app.arch) ||
         (app.scope != "user" && app.scope != "system") ||
@@ -305,7 +311,7 @@ QStringList flatpakArgs(const App &app, Action action) {
     if (action == Action::Update && !app.revision.isEmpty()) {
         static const QRegularExpression commit(R"(\A[0-9a-f]{64}\z)");
         if (!commit.match(app.revision).hasMatch()) return {};
-        args << "--commit=" + app.revision;
+        if (!updatePin(app).isEmpty()) args << "--commit=" + app.revision;
     }
     if (action == Action::Install) {
         if (!validId(app.origin)) return {};
@@ -397,8 +403,13 @@ Result managedFlatpak(const App &app, Action action, ProgressCallback progress, 
     g_autoptr(GError) error = nullptr;
     auto failure = [&]() {
         const bool stopped = stop.stop_requested() && error && g_error_matches(error,G_IO_ERROR,G_IO_ERROR_CANCELLED);
-        return Result{false,stopped ? Koi::tr("Canceled.") : error ? QString::fromUtf8(error->message)
-                                                         : Koi::tr("Flatpak did not finish the operation."),false,stopped};
+        if (stopped) return canceled();
+        if (!error) return Result{false,Koi::tr("Flatpak did not finish the operation.")};
+        auto message = QString::fromUtf8(error->message);
+        if (action == Action::Update)
+            message = Koi::tr("Flatpak error (%1, %2) — %3")
+                .arg(QString::fromUtf8(g_quark_to_string(error->domain)),QString::number(error->code),message);
+        return Result{false,message};
     };
     if (progress) progress({Koi::tr("Checking dependencies…"),-1,{},true});
     g_autoptr(FlatpakInstallation) installation = app.scope == "user" ?
@@ -411,7 +422,7 @@ Result managedFlatpak(const App &app, Action action, ProgressCallback progress, 
     flatpak_transaction_set_no_interaction(transaction,true);
     g_signal_connect(transaction,"new-operation",G_CALLBACK(flatpakOperation),&progress);
     const auto ref = app.flatpakRef().toUtf8();
-    const auto revision = app.revision.toLatin1();
+    const auto revision = updatePin(app);
     if (action == Action::Install) {
         if (!flatpak_transaction_add_install(transaction,app.origin.toUtf8(),ref,nullptr,&error)) return failure();
     } else if (action == Action::Update) {

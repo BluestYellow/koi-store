@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <QCoreApplication>
 #include <QDir>
+#include <QJsonObject>
 #include <QFile>
 #include <QTemporaryDir>
 #include <stdexcept>
@@ -293,6 +294,14 @@ int main(int argc, char **argv) {
             if (update.isRuntime && update.ref == platform && update.scope == "user" && update.origin == "fixture") {
                 foundPlatform = true;
                 reviewFlatpakAccess(update);
+                auto missing = update;
+                missing.revision = QString(64,'0');
+                const auto rejected = transact(missing,Action::Update,{});
+                require(!rejected.ok && rejected.text.contains("Flatpak error"),rejected.text);
+                ActivityLog history;
+                history.append({missing,Action::Update},rejected);
+                const auto hint = recoveryHint(history.records.first().toObject());
+                require(hint.contains("Flatpak error") && !hint.contains(root),hint);
                 auto outcome = transact(update,Action::Update,{});
                 require(outcome.ok,outcome.text);
             }
