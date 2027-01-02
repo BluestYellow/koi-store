@@ -12,7 +12,7 @@
 ### Changed
 
 - Opening Updates checks installed software and shows results as each source responds. The page reuses successful results for 15 minutes. Use the refresh button or F5 to check again and refresh the APT index.
-- Find refresh and preferences together in the Updates header. Update All opens a review next to the update count.
+- Refresh and preferences share a segmented control on the right of the Updates header. Choose Update All next to the update count to review changes.
 
 ### Fixed
 

@@ -645,23 +645,29 @@ void Window::verifyUpdates(int searchTop) {
     auto header = layout->itemAt(0)->widget();
     auto check = header->findChild<QPushButton *>("checkUpdates");
     auto history = header->findChild<QWidget *>("history");
-    if (!check || !history) { UI_CHECK(false); return; }
     auto settings = header->findChild<QPushButton *>("updatePreferences");
+    if (!check || !history || !settings) { UI_CHECK(false); return; }
     UI_CHECK(check->text().isEmpty() && check->accessibleName() == "Check for Updates");
-    UI_CHECK(settings && settings->accessibleName() == "Update Preferences" &&
-             settings->mapTo(this,QPoint()).x() >= check->mapTo(this,QPoint(check->width(),0)).x() &&
-             settings->mapTo(this,settings->rect().center()).y() == check->mapTo(this,check->rect().center()).y() &&
-             settings->mapTo(this,QPoint(settings->width(),0)).x() <= width() - 12);
+    UI_CHECK(settings->text().isEmpty() && settings->accessibleName() == "Update Preferences");
+    UI_CHECK(check->toolTip().contains("F5") && settings->toolTip() == settings->accessibleName());
+    UI_CHECK((check->focusPolicy() & Qt::TabFocus) && (settings->focusPolicy() & Qt::TabFocus));
+    auto group = check->parentWidget();
+    UI_CHECK(group != header && group == settings->parentWidget());
+    UI_CHECK(check->size() == settings->size() &&
+             check->mapTo(header,QPoint(check->width(),0)) == settings->mapTo(header,QPoint()));
+    UI_CHECK(settings->mapTo(this,QPoint(settings->width(),0)).x() <= width() - 12);
+    const int center = check->mapTo(header,check->rect().center()).y();
     if (integrated) {
+        UI_CHECK(group->size() == history->size());
         auto close = centralWidget()->findChild<QAbstractButton *>("captionClose");
         UI_CHECK(close && qAbs(close->mapTo(this,close->rect().center()).y() -
                            check->mapTo(this,check->rect().center()).y()) <= 1);
         UI_CHECK(search->mapTo(this,QPoint()).y() == searchTop);
     }
     UI_CHECK(header->height() == 40);
-    UI_CHECK(qAbs(check->geometry().center().y() - header->rect().center().y()) <= 1);
+    UI_CHECK(qAbs(center - header->rect().center().y()) <= 1);
     UI_CHECK(width() - check->mapTo(this,QPoint(check->width(),0)).x() >= 18);
-    UI_CHECK(qAbs(check->geometry().center().y() - history->geometry().center().y()) <= 1);
+    UI_CHECK(qAbs(center - history->geometry().center().y()) <= 1);
 
     auto snapshot = std::exchange(catalog,Catalog{});
     const bool wasChecked = std::exchange(checked,false);
@@ -1345,6 +1351,10 @@ void Window::verifyPageChecks() {
         UI_CHECK(waitFor([&] { return list && model && model->rowCount() == 1; }));
         UI_CHECK(loading && !checked && catalog.pendingUpdates().size() == 1);
         UI_CHECK(capture("checking-updates"));
+        auto header = layout->itemAt(0)->widget();
+        auto check = header->findChild<QPushButton *>("checkUpdates");
+        auto preferences = header->findChild<QPushButton *>("updatePreferences");
+        UI_CHECK(check && !check->isEnabled() && preferences && preferences->isEnabled());
         auto bar = container->findChild<QProgressBar *>("updateProgress");
         UI_CHECK(bar && bar->isVisible() && bar->value() == 50 && bar->accessibleName().contains("Flatpak"));
         UI_CHECK(footer->isHidden());
@@ -1431,13 +1441,16 @@ void Window::verifyUpdatePreferences(int searchTop) {
     container->setFocus();
     UI_CHECK(capture("updates"));
     verifyUpdates(searchTop);
+    auto preferences = layout->itemAt(0)->widget()->findChild<QPushButton *>("updatePreferences");
+    if (!preferences || !preferences->isEnabled()) { UI_CHECK(false); return; }
     QTimer::singleShot(0,this,[&] {
         auto dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (!dlg) { UI_CHECK(false); return; }
+        UI_CHECK(dlg->windowTitle() == Koi::tr("Update Preferences"));
         if (!saveDir.isEmpty()) UI_CHECK(dlg->grab().save(saveDir + "/automatic.png"));
         dlg->reject();
     });
-    updateOptions();
+    preferences->click();
     const auto originalFont = qApp->font();
     auto largeFont = originalFont;
     largeFont.setPointSize(14);

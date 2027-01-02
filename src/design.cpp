@@ -160,6 +160,10 @@ QString style(const Theme &t) {
         QPushButton:pressed { background: %7; }
         QPushButton:focus { border-color: %6; outline: none; }
         QPushButton:disabled { color: %5; }
+        QPushButton#checkUpdates { padding: 0; border-radius: 15px; border-top-right-radius: 0;
+            border-bottom-right-radius: 0; border-right-color: %4; }
+        QPushButton#updatePreferences { padding: 0; border-radius: 15px; border-top-left-radius: 0;
+            border-bottom-left-radius: 0; }
         QPushButton#nav { padding: 4px; text-align: left; background: transparent; }
         QPushButton#nav:hover { background: %10; }
         QPushButton#nav:checked, QPushButton#nav:pressed { background: %7; }

@@ -129,7 +129,7 @@ void Window::render(std::optional<QList<int>> matches) {
     auto bar = new QHBoxLayout(header);
     const bool updates = !selected && section == Filter::Updates;
     if (!checkingSources.isEmpty()) footer->setVisible(!updates);
-    bar->setContentsMargins(0,0,updates ? 6 : 0,0);
+    bar->setContentsMargins(0,0,updates ? 3 : 0,0);
     header->setFixedHeight(40);
     layout->addWidget(header);
     const bool home = section == Filter::Discover && query.trimmed().isEmpty();
@@ -142,20 +142,11 @@ void Window::render(std::optional<QList<int>> matches) {
     bar->addWidget(title);
     bar->addStretch();
     if (updates) {
-        auto actions = new QHBoxLayout;
-        actions->setSpacing(4);
-        bar->addLayout(actions);
-        auto check = Controls::headerButton(Controls::HeaderAction::Refresh);
-        check->setObjectName("checkUpdates");
-        whenIdle(check,catalogLoaded);
-        check->setAccessibleName(Koi::tr("Check for Updates"));
-        check->setToolTip(Koi::tr("Check for Updates and refresh APT (F5)"));
-        connect(check,&QPushButton::clicked,this,[this] { reload(true,true); });
-        actions->addWidget(check);
-        auto preferences = Controls::headerButton(Controls::HeaderAction::Preferences);
-        preferences->setObjectName("updatePreferences");
-        connect(preferences,&QPushButton::clicked,this,&Window::updateOptions);
-        actions->addWidget(preferences);
+        auto actions = Controls::updateButtons();
+        whenIdle(actions.check,catalogLoaded);
+        connect(actions.check,&QPushButton::clicked,this,[this] { reload(true,true); });
+        connect(actions.preferences,&QPushButton::clicked,this,&Window::updateOptions);
+        bar->addWidget(actions.group);
     } else if (!selected) {
         if (section == Filter::Brew && !catalog.brew.isEmpty()) {
             auto update = button(Koi::tr("Update Homebrew…"),"secondary");

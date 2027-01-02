@@ -17,6 +17,7 @@
 #include <ui/dialog_window.h>
 #include <ui/embedded_window.h>
 #include <ui/header_button.h>
+#include <ui/header_button_group.h>
 #include <ui/icon.h>
 #include <ui/label.h>
 #include <ui/color_provider.h>
@@ -158,34 +159,71 @@ QWidget *arrows(const QString &previous, const QString &next, bool canBack, bool
     return group;
 }
 
+UpdateButtons updateButtons() {
+    auto group = new QWidget;
+    auto row = new QHBoxLayout(group);
+    row->setSpacing(0);
+#ifdef STORE_CUTEFISH_CONTROLS
+    static const auto gear = [] {
+        QFile svg(":/preferences.svg");
+        if (svg.open(QIODevice::ReadOnly))
+            ui::Icon::registerGlyph("koi-preferences",svg.readAll().toStdString());
+        return "koi-preferences";
+    }();
+    constexpr int pad = ui::window_controls::kShadowMargin;
+    row->setContentsMargins(pad,pad,pad,pad);
+    auto plate = std::make_unique<ui::HeaderButtonGroup>();
+    // The refresh glyph has more whitespace around its strokes than the gear.
+    auto refresh = plate->addButton("refresh",18);
+    auto options = plate->addButton(gear,14);
+    auto surface = new Surface(group,std::move(plate),pad);
+    group->setFixedWidth(group->minimumWidth());
+    auto check = new Segment;
+    auto preferences = new Segment;
+    surface->bind(check,refresh);
+    surface->bind(preferences,options);
+    surface->prepare = [check,refresh] { refresh->setEnabled(check->isEnabled()); };
+#else
+    row->setContentsMargins(0,0,0,0);
+    row->setSizeConstraint(QLayout::SetFixedSize);
+    auto check = new QPushButton;
+    auto preferences = new QPushButton;
+    check->setIcon(QIcon(":/refresh.svg"));
+    preferences->setIcon(QIcon(":/preferences.svg"));
+    for (auto button : {check,preferences}) {
+        button->setIconSize({16,16});
+        button->setFixedSize(36,30);
+    }
+#endif
+    check->setObjectName("checkUpdates");
+    check->setAccessibleName(Koi::tr("Check for Updates"));
+    check->setToolTip(Koi::tr("Check for Updates and refresh APT (F5)"));
+    preferences->setObjectName("updatePreferences");
+    preferences->setAccessibleName(Koi::tr("Update Preferences"));
+    preferences->setToolTip(preferences->accessibleName());
+    row->addWidget(check,1);
+    row->addWidget(preferences,1);
+    return {group,check,preferences};
+}
+
 QPushButton *headerButton(HeaderAction action) {
     const bool close = action == HeaderAction::Close;
-    const bool preferences = action == HeaderAction::Preferences;
     auto b = new QPushButton;
     b->setAutoDefault(false);
-    b->setAccessibleName(close ? Koi::tr("Close") : preferences ? Koi::tr("Update Preferences") : Koi::tr("Refresh catalog"));
+    b->setAccessibleName(close ? Koi::tr("Close") : Koi::tr("Refresh catalog"));
     b->setToolTip(action == HeaderAction::Refresh ? Koi::tr("Refresh catalog (F5)") : b->accessibleName());
 #ifdef STORE_CUTEFISH_CONTROLS
     // Use Cutefish's dedicated dialog artwork, even with colored window controls.
     auto control = std::make_unique<ui::HeaderButton>(close ? "dialog-close" : "",
                                                        close ? ui::window_controls::kButton : 32);
     if (close) control->setWindowControl(true);
-    else if (preferences) {
-        static const auto glyph = [] {
-            QFile svg(":/preferences.svg");
-            if (svg.open(QIODevice::ReadOnly))
-                ui::Icon::registerGlyph("koi-preferences",svg.readAll().toStdString());
-            return "koi-preferences";
-        }();
-        control->setGlyph(glyph);
-    } else control->setGlyph("refresh");
+    else control->setGlyph("refresh");
     auto target = control.get();
     auto surface = new Surface(b,std::move(control),close ? ui::window_controls::kShadowMargin : 0);
     b->setFixedWidth(b->minimumWidth());
     surface->bind(b,target);
 #else
-    if (preferences) b->setIcon(QIcon::fromTheme("configure",QIcon(":/preferences.svg")));
-    else b->setIcon(b->style()->standardIcon(close ? QStyle::SP_DialogCloseButton : QStyle::SP_BrowserReload));
+    b->setIcon(b->style()->standardIcon(close ? QStyle::SP_DialogCloseButton : QStyle::SP_BrowserReload));
 #endif
     return b;
 }
