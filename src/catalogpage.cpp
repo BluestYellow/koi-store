@@ -330,7 +330,7 @@ void Window::updateSummary() {
         layout->addStretch();
         return;
     }
-    auto review = button(Koi::tr("Update All…"),"action");
+    auto review = button(Koi::tr("Update All"),"action");
     whenIdle(review,catalogLoaded && std::any_of(pending.cbegin(),pending.cend(),
         [this](const App &app) { return catalog.canUpdate(app); }));
     review->setAccessibleName(Koi::tr("Review and select updates"));

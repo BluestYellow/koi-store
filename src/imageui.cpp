@@ -315,7 +315,7 @@ void Window::imageDetail(QVBoxLayout *body,QHBoxLayout *actions,const App &app,c
                                                 Koi::tr("AppImages (*.AppImage *.appimage)"));
         if (!file.isEmpty() && !loading) openImage(file,entry);
     });
-    auto remove = button(Koi::tr("Remove…"),"remove");
+    auto remove = button(Koi::tr("Remove"),"remove");
     whenIdle(remove);
     actions->addWidget(remove);
     actions->addStretch();

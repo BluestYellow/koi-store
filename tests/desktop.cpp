@@ -739,7 +739,7 @@ void Window::verifyUpdates(int searchTop) {
     QPushButton *review = nullptr;
     for (auto b : container->findChildren<QPushButton *>("action"))
         if (b->isVisible()) review = b;
-    UI_CHECK(review && review->text() == "Update All…" && review->isEnabled() &&
+    UI_CHECK(review && review->text() == "Update All" && review->isEnabled() &&
              review->mapTo(this,QPoint()).y() >= layout->itemAt(0)->widget()->mapTo(this,QPoint(0,40)).y() &&
              review->mapTo(this,QPoint(0,review->height())).y() <= list->mapTo(this,QPoint()).y());
     UI_CHECK(list && list->horizontalScrollBar()->maximum() == 0 && width() >= minimumWidth());
@@ -835,7 +835,7 @@ void Window::verifyActions(const QString &name) {
     auto actions = area ? area->widget()->findChild<QHBoxLayout *>("appActions") : nullptr;
     if (!actions || actions->count() != (darkPreview ? 4 : 5)) { UI_CHECK(false); return; }
     int right = -1, center = -1;
-    QStringList labels{"Open","Clear Cache","Remove…"};
+    QStringList labels{"Open","Clear Cache","Remove"};
     if (!darkPreview) labels.insert(1,"Check for Updates");
     UI_CHECK(area->widget()->findChildren<QPushButton *>("action").size() == 1);
     for (int i = 0; i < labels.size(); ++i) {
@@ -843,7 +843,7 @@ void Window::verifyActions(const QString &name) {
         if (!b) { UI_CHECK(false); continue; }
         UI_CHECK(b->isEnabled() && b->text() == labels[i] && b->geometry().left() > right);
         if (labels[i] == "Clear Cache") UI_CHECK(b->objectName() == "secondary");
-        if (labels[i] == "Remove…") UI_CHECK(b->objectName() == "remove");
+        if (labels[i] == "Remove") UI_CHECK(b->objectName() == "remove");
         if (i) UI_CHECK(qAbs(center - b->geometry().center().y()) <= 1);
         center = b->geometry().center().y();
         right = b->geometry().right();
@@ -1905,7 +1905,7 @@ void Window::verifyAppImage(const QString &suffix) {
     UI_CHECK(!actions.contains("Check for Updates") && !actions.contains("Clear Cache"));
     auto open = actions.value("Open");
     auto replace = actions.value("Replace from File");
-    auto remove = actions.value("Remove…");
+    auto remove = actions.value("Remove");
     if (!open || !replace || !remove) { UI_CHECK(false); return; }
     UI_CHECK(open->objectName() == "action" && replace->objectName() == "secondary" && remove->objectName() == "remove");
     UI_CHECK(page->findChild<QHBoxLayout *>("appActions"));
